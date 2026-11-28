@@ -55,3 +55,5 @@ tests/                           the plugins' tests (pytest), with fakes in test
 ```
 
 The `proton` plugin must be loaded from a local clone, not installed: see [plugins/proton/README.md](plugins/proton/README.md#2-load-the-plugin-from-a-local-clone).
+
+<!-- staging test: this PR is closed, not merged -->
