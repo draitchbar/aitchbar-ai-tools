@@ -1,0 +1,19 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.vscode/
+.idea/
+
+# Local Claude Code state
+.claude/settings.local.json
+
+# Never commit OneNote exports or tokens
+onenote-export/
+token.json
+pending.json
+
+# Python
+__pycache__/

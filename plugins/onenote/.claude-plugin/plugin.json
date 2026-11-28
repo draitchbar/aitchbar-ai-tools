@@ -1,0 +1,8 @@
+{
+  "name": "onenote",
+  "description": "Read-only access to your OneNote notebooks (personal Microsoft account) via Microsoft Graph: list notebooks, sections and pages, search titles, export pages with attachments and images. Windows and Linux; needs PowerShell 7.",
+  "author": {
+    "name": "draitchbar"
+  },
+  "keywords": ["onenote", "microsoft-graph", "notes", "read-only"]
+}

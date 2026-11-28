@@ -1,0 +1,18 @@
+{
+  "enabledPlugins": {
+    "proton@aitchbar-ai-tools": false
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/no-push-main.sh\""
+          }
+        ]
+      }
+    ]
+  }
+}

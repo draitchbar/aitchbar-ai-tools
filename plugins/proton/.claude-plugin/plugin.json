@@ -1,0 +1,8 @@
+{
+  "name": "proton",
+  "description": "Read-only access to Proton Drive through the official proton-drive CLI: list folders, show file info and size, find files changed since a date, download single files into your cache. Blocks Claude from running the CLI directly. Linux and Windows (Git Bash).",
+  "author": {
+    "name": "draitchbar"
+  },
+  "keywords": ["proton", "proton-drive", "files", "read-only"]
+}

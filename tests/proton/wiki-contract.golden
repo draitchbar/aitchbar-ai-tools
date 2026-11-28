@@ -1,0 +1,14 @@
+# changed 2026-10-20, two roots
+proton: skipped a node whose name cannot be decrypted, in /my-files/Archive/2026
+f 2026-10-20 12:00 21 /my-files/Archive/a "quoted" name.pdf
+f 2026-10-20 15:21 12 /my-files/Archive/2026/contract.pdf
+p 2026-10-21 09:30 5 /my-files/Archive/Notes
+f 2026-10-22 08:00 10 /my-files/Projects/manual.pdf
+f 2026-10-25 07:00 8 /my-files/Archive/2026/sub\/slash/deep.pdf
+proton: walked 3 folders
+# download with --to and --base
+proton: downloaded to <HOME>/.cache/wiki-sources/w/drive/2026/sub\/slash/deep.pdf
+# refusals: exit codes
+outside root 1
+unknown op 1
+to outside cache 1

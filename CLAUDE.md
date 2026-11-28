@@ -1,0 +1,14 @@
+# aitchbar-ai-tools
+
+A Claude Code plugin marketplace (`.claude-plugin/marketplace.json`, one folder per plugin under `plugins/`). See README.md.
+
+## Rules for editing this repo
+- Keep LF line endings (`.gitattributes`: `* text=auto eol=lf`). Never introduce CRLF: Windows machines load the plugins straight from their clone.
+- Shell scripts are POSIX-style bash that must run under Linux bash and Git Bash on Windows: no `jq`, no GNU-only flags beyond what Git Bash ships. Python, where a plugin uses it, is standard library only, 3.9 or later, started through a launcher that fails closed. The tests are Python too and may use pytest (pinned in CI, 8.4.2: the last for 3.9); the plugins never do. PowerShell scripts (onenote) need PowerShell 7.
+- Any change to a plugin's scripts or hooks needs a matching test in `tests/test_*.py` and a green `python -m pytest tests` before committing. Tests never call a real CLI or account; they use fakes (`tests/<plugin>/`).
+- Never push to `main`: work on a branch and open a PR, squash-merged. The `main` ruleset on GitHub enforces this; two local guardrails catch it before the push: `.githooks/pre-push` (per clone: `git config core.hooksPath .githooks`) and the Claude hook `.claude/hooks/no-push-main.sh` (`.claude/settings.json`). CI (`.github/workflows/ci.yml`) runs the email check (below), the suite (Linux and Windows with Git Bash, Python 3.13), plus `ruff check .` (`ruff.toml`) and `shellcheck` on every `*.sh` file, `tests/proton/fake-proton-drive` and `.githooks/pre-push`. Run both linters before pushing. `.github/workflows/claude-review.yml` has Claude review each PR (comments only; needs the repo secret `CLAUDE_CODE_OAUTH_TOKEN`).
+- The repo is public: commit emails must be anonymous. Author, committer and every email in a commit message (`Co-Authored-By:` trailers) are GitHub noreply addresses (`<id>+<user>@users.noreply.github.com`), or `noreply@anthropic.com` / `noreply@github.com`. No `Claude-Session:` trailers or Claude session links. `scripts/check-commit-emails.sh` checks this in the pre-push hook and in CI; never push with `--no-verify`. Contributor rules: `CONTRIBUTING.md`.
+- Readers are read-only. The `proton` plugin's read-only rests on the reader's operation allowlist (`drive.py`, started by `drive.sh`) and its own hook (`plugins/proton/scripts/guard.sh`); don't weaken either without saying so in the commit message. Both are guardrails, not a security boundary.
+- `tests/proton/wiki-contract.golden` is what wiki-tools' `proton-files` contract (`plugins/wiki/sources/proton-files/SOURCE.md` there) relies on. Change it only together with that contract.
+- The `proton` plugin is disabled in this repo (`.claude/settings.json`): its hook would refuse every edit here that mentions the CLI.
+- Remote is the public GitHub repo `draitchbar/aitchbar-ai-tools`. Machines load the plugins from a local clone (README), not from `/plugin install`.

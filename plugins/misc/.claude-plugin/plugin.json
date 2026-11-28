@@ -1,0 +1,8 @@
+{
+  "name": "misc",
+  "description": "Small everyday helpers. tldr: an extremely concise, scannable TL;DR of a Claude response, pasted text or a file.",
+  "author": {
+    "name": "draitchbar"
+  },
+  "keywords": ["tldr", "summary", "concise"]
+}

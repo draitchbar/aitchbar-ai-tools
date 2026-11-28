@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# Stand-in for the proton-drive CLI, used by the tests (tests/conftest.py) via PATH.
+# Prints the help text recorded from cli-drive@0.9.0 and echoes every other
+# call as "FAKE <args>", so tests never touch a real Proton account.
+# FAKE_PD_SIGNEDOUT=1 makes every list fail as a signed-out CLI would.
+# FAKE_PD_SYNTAX=changed simulates a CLI whose download syntax changed.
+# FAKE_PD_ENV=1 reports the MSYS path-conversion settings it was run with,
+# on stderr, so a test can check drive.sh turns Git Bash's conversion off.
+
+[ "${FAKE_PD_ENV:-}" != 1 ] || printf 'FAKE env MSYS_NO_PATHCONV=%s MSYS2_ARG_CONV_EXCL=%s\n' "${MSYS_NO_PATHCONV:-}" "${MSYS2_ARG_CONV_EXCL:-}" >&2
+
+# FAKE_PD_LOCKED=<n> with FAKE_PD_LOCK_COUNT=<file>: the first n filesystem
+# calls (not help) fail as cli-drive@0.9.0 does when several start at once
+# and collide in its cache database (recorded 2026-11-12): a banner on
+# stderr, the SQLiteError on stdout, exit 1.
+if [ -n "${FAKE_PD_LOCKED:-}" ]; then
+  case "$*" in
+    *--help*) ;;
+    "filesystem "*)
+      n=$(( $(cat "$FAKE_PD_LOCK_COUNT" 2>/dev/null || echo 0) + 1 ))
+      echo "$n" > "$FAKE_PD_LOCK_COUNT"
+      if [ "$n" -le "$FAKE_PD_LOCKED" ]; then
+        echo "===============================================" >&2
+        cat <<'EOF'
+ 7 | export class SQLiteCache implements ProtonDriveCache<string> {
+ 8 |     private db: Database;
+ 9 | 
+10 |     constructor(cacheFile: string) {
+11 |         this.db = new Database(cacheFile, { create: true });
+12 |         this.db.run(`PRAGMA journal_mode = WAL`);
+                     ^
+SQLiteError: database is locked
+      errno: 261,
+ byteOffset: -1,
+       code: "SQLITE_BUSY_RECOVERY"
+EOF
+        exit 1
+      fi
+      ;;
+  esac
+fi
+
+if [ "${FAKE_PD_SIGNEDOUT:-}" = 1 ]; then
+  case "$*" in "filesystem list"*) echo "Error: not logged in" >&2; exit 1 ;; esac
+fi
+
+case "$*" in
+  version)
+    echo "Proton Drive CLI cli-drive@0.9.0+fake"
+    ;;
+  "filesystem --help")
+    cat <<'EOF'
+Usage:
+    filesystem list [-t TYPE] path
+    filesystem info path
+    filesystem size path
+    filesystem create-folder parentPath name
+    filesystem upload [-f STRATEGY] [-d STRATEGY] [-t] localPath... parentPath
+    filesystem download [-f STRATEGY] [-d STRATEGY] path... localFolder
+    filesystem rename path newName
+    filesystem copy [-n NAME] sourcePath... targetParentPath
+    filesystem move sourcePath... targetParentPath
+    filesystem trash path...
+    filesystem restore path...
+    filesystem delete path...
+    filesystem empty-trash
+Command not found: filesystem --help
+EOF
+    ;;
+  "filesystem download --help")
+    if [ "${FAKE_PD_SYNTAX:-}" = changed ]; then
+      echo "    filesystem download [-o OVERWRITE] localFolder path..."
+    else
+      cat <<'EOF'
+Usage:
+    filesystem download [-f STRATEGY] [-d STRATEGY] path... localFolder
+    -f, --file-conflict-strategy STRATEGY
+                             * remove: Delete the local file or folder and
+                             download the remote copy.
+EOF
+    fi
+    ;;
+  "filesystem list --json "*|"filesystem info --json "*)
+    if [ "${FAKE_PD_TREE:-}" != 1 ]; then
+      case "$*" in
+        "filesystem list"*) printf 'FAKE %s\n' "$*"; exit 0 ;;
+      esac
+    else
+      # A canned tree for `drive.sh changed`, recorded in the shape of
+      # cli-drive@0.9.0 (one node per line; uids and digests left out).
+      # FAKE_PD_FORMAT=changed drops modificationTime, as a changed CLI might.
+      node() { # TYPE NAME MODIFIED [MEDIATYPE]
+        m=",\"modificationTime\":\"$3\""
+        [ "${FAKE_PD_FORMAT:-}" != changed ] || m=""
+        case "$1" in
+          folder) printf '{"uid":"u","name":{"ok":true,"value":"%s"},"type":"folder","isShared":false,"creationTime":"2026-01-01T00:00:00.000Z"%s,"folder":{"isImported":false}}' "$2" "$m" ;;
+          *) printf '{"uid":"u","name":{"ok":true,"value":"%s"},"type":"file","mediaType":"%s","creationTime":"2026-01-01T00:00:00.000Z"%s,"totalStorageSize":999,"activeRevision":{"state":"active","claimedSize":%s}}' "$2" "${4:-application/pdf}" "$m" "${#2}" ;;
+        esac
+      }
+      p=$4
+      # For the parallel walk: FAKE_PD_LOG=<file> appends every call;
+      # FAKE_PD_SLOW=<path>:<path>... makes those calls sleep
+      # FAKE_PD_SLOW_S seconds (default 0.5); FAKE_PD_FAIL=<path>:... makes
+      # list of those paths fail.
+      [ -z "${FAKE_PD_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_PD_LOG"
+      case ":${FAKE_PD_SLOW:-}:" in *":$p:"*) sleep "${FAKE_PD_SLOW_S:-0.5}" ;; esac
+      if [ "$2" = list ]; then
+        case ":${FAKE_PD_FAIL:-}:" in *":$p:"*) echo "Error: fake failure" >&2; exit 1 ;; esac
+      fi
+      case "$*" in
+        "filesystem info"*)
+          case "$p" in
+            /my-files/Archive|/my-files/Odd|/my-files/Wide|/my-files/Archive/2026|'/my-files/Archive/2026/sub\/slash') node folder "${p##*/}" 2026-01-01T00:00:00.000Z ;;
+            /my-files/Projects/manual.pdf) node file manual.pdf 2026-10-22T08:00:00.000Z ;;
+            *) node file "${p##*/}" 2026-01-01T00:00:00.000Z ;;
+          esac
+          echo; exit 0 ;;
+      esac
+      echo '['
+      case "$p" in
+        /my-files/Archive)
+          node folder 2026 2026-01-01T00:00:00.000Z; echo ,
+          node file old.pdf 2026-09-01T10:00:00.000Z; echo ,
+          node file 'a \"quoted\" name.pdf' 2026-10-20T12:00:00.000Z; echo ,
+          node file Notes 2026-10-21T09:30:00.000Z application/vnd.proton.doc; echo
+          ;;
+        /my-files/Archive/2026)
+          node file contract.pdf 2026-10-20T15:21:07.000Z; echo ,
+          node folder 'sub\/slash' 2026-01-01T00:00:00.000Z; echo ,
+          printf '{"uid":"u","name":{"ok":false,"error":"x"},"type":"file"}\n'
+          ;;
+        /my-files/Odd)
+          # A name with a JSON-escaped newline: it must stay on one line.
+          node file 'line\nbreak.pdf' 2026-10-26T10:00:00.000Z; echo
+          ;;
+        '/my-files/Archive/2026/sub\/slash')
+          node file deep.pdf 2026-10-25T07:00:00.000Z; echo
+          ;;
+        /my-files/Wide)
+          # Eight sibling folders: more than the reader's six workers.
+          for w in w1 w2 w3 w4 w5 w6 w7 w8; do node folder $w 2026-01-01T00:00:00.000Z; echo ,; done
+          node file top.pdf 2026-10-30T10:00:00.000Z; echo
+          ;;
+        /my-files/Wide/w1)
+          printf '{"uid":"u","name":{"ok":false,"error":"x"},"type":"file"},\n'
+          node file a1.pdf 2026-10-28T10:00:00.000Z; echo ,
+          node folder deep 2026-01-01T00:00:00.000Z; echo
+          ;;
+        /my-files/Wide/w1/deep)
+          node file d.pdf 2026-10-29T10:00:00.000Z; echo
+          ;;
+        /my-files/Wide/w2)
+          printf '{"uid":"u","name":{"ok":false,"error":"x"},"type":"file"},\n'
+          node file a2.pdf 2026-10-27T10:00:00.000Z; echo
+          ;;
+        /my-files/Wide/w3)
+          node file a3.pdf 2026-10-26T10:00:00.000Z; echo
+          ;;
+      esac
+      echo ']'
+      exit 0
+    fi
+    # Paths with a file extension are files, everything else is a folder.
+    case "${*##*/}" in
+      *.*) printf '{"uid":"u1","name":{"ok":true,"value":"x"},"type":"file","activeRevision":{"state":"active"}}\n' ;;
+      *)   printf '{"uid":"u2","name":{"ok":true,"value":"x"},"type":"folder","folder":{"isImported":false}}\n' ;;
+    esac
+    ;;
+  *)
+    printf 'FAKE %s\n' "$*"
+    ;;
+esac

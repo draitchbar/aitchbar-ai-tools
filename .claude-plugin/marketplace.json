@@ -1,0 +1,24 @@
+{
+  "name": "aitchbar-ai-tools",
+  "owner": {
+    "name": "draitchbar"
+  },
+  "description": "Claude Code plugins: read-only readers for OneNote and Proton Drive, and small everyday helpers.",
+  "plugins": [
+    {
+      "name": "onenote",
+      "source": "./plugins/onenote",
+      "description": "Read-only access to your OneNote notebooks (personal Microsoft account) via Microsoft Graph: list notebooks, sections and pages, search titles, export pages with attachments and images. Windows and Linux; needs PowerShell 7."
+    },
+    {
+      "name": "proton",
+      "source": "./plugins/proton",
+      "description": "Read-only access to Proton Drive through the official proton-drive CLI: list folders, file info and size, files changed since a date, single-file downloads into your cache. Blocks Claude from running the CLI directly. Linux and Windows (Git Bash)."
+    },
+    {
+      "name": "misc",
+      "source": "./plugins/misc",
+      "description": "Small everyday helpers. tldr: an extremely concise, scannable TL;DR of a Claude response, pasted text or a file."
+    }
+  ]
+}

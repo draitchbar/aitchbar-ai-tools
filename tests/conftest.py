@@ -1,0 +1,239 @@
+"""Shared pytest setup for the repo's tests: python -m pytest tests (pytest 8.4.2, as CI)
+
+Everything under test runs as it does for a user, as a subprocess: the proton
+reader (drive.sh, its launcher and drive.py) against a fake proton-drive CLI
+(tests/proton/fake-proton-drive, first on PATH; never the real CLI or an
+account), the proton guard hook and the repo's push guards against hook
+inputs, all through a real bash (Git Bash on Windows, never WSL's bash).
+
+Each test carries the name of the check it replaced in the old bash runner
+(tests/run-tests.sh), in a `checks` marker.
+
+Paths: tests work in pytest's temp folder and hand paths to scripts in
+Python's form with forward slashes (C:/... on Windows), which is how
+drive.py prints them back.
+"""
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+TESTS = Path(__file__).resolve().parent
+REPO = TESTS.parent
+PLUGIN = REPO / "plugins" / "proton"
+IS_WIN = os.name == "nt"
+
+
+def posix(p):
+    """A path with forward slashes, as tests hand it to scripts."""
+    return str(p).replace("\\", "/")
+
+
+PLUGIN_P = posix(PLUGIN)
+DRIVE = PLUGIN_P + "/scripts/drive.sh"
+GUARD = PLUGIN_P + "/scripts/guard.sh"
+
+
+# --- options and markers ---------------------------------------------------
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "checks(*names): the bash runner's check names this test replaces")
+
+
+def case(name, *values):
+    """One parametrized case named after its bash check. The name goes in a
+    marker, unescaped (pytest escapes backslashes in ids)."""
+    return pytest.param(*values, id=name, marks=pytest.mark.checks(name))
+
+
+# --- bash --------------------------------------------------------------------
+
+def _find_bash():
+    if not IS_WIN:
+        b = shutil.which("bash")
+        if not b:
+            pytest.exit("no bash on PATH", 3)
+        return b
+    for b in (os.environ.get("CLAUDE_CODE_GIT_BASH_PATH"), os.environ.get("AITCHBAR_TEST_BASH")):
+        if b and os.path.isfile(b):
+            return b
+    # Git Bash beside git: <git>/mingw64/libexec/git-core -> <git>/bin/bash.exe
+    # (bin/, which sets up PATH; never WSL's System32\bash.exe).
+    try:
+        ex = subprocess.run(["git", "--exec-path"], stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, check=True).stdout.decode().strip()
+        b = Path(ex).parents[2] / "bin" / "bash.exe"
+        if b.is_file():
+            return str(b)
+    except (OSError, subprocess.CalledProcessError, IndexError):
+        pass
+    pytest.exit("Git Bash not found: set CLAUDE_CODE_GIT_BASH_PATH or AITCHBAR_TEST_BASH", 3)
+
+
+BASH = _find_bash()
+# sh as hooks run it: dash or bash on Linux, Git's sh.exe (bash) on Windows.
+SH = str(Path(BASH).parent / "sh.exe") if IS_WIN else (shutil.which("sh") or BASH)
+
+# Variables a developer's or a Claude session's environment may carry that
+# would change what the scripts do.
+_DROP = ("CLAUDECODE", "CLAUDE_PLUGIN_DATA", "CLAUDE_PLUGIN_ROOT", "CLAUDE_PROJECT_DIR",
+         "CLAUDE_CONFIG_DIR", "XDG_CACHE_HOME", "MSYS_NO_PATHCONV", "MSYS2_ARG_CONV_EXCL",
+         "MSYS2_ENV_CONV_EXCL", "GIT_DIR", "GIT_WORK_TREE")
+
+
+def _base_env():
+    return {k: v for k, v in os.environ.items() if k not in _DROP and not k.startswith("FAKE_PD_")}
+
+
+def _env(extra):
+    env = _base_env()
+    for k, v in (extra or {}).items():
+        if v is None:
+            env.pop(k, None)
+        else:
+            env[k] = v
+    return env
+
+
+class Result:
+    def __init__(self, rc, out=b"", err=b"", merged=None):
+        self.rc, self.out, self.err = rc, out, err
+        self.merged = out + err if merged is None else merged
+
+    @staticmethod
+    def text(b):
+        """Bytes as a $(...) in bash gives them: trailing newlines dropped."""
+        return b.decode("utf-8", errors="surrogateescape").rstrip("\n")
+
+    def __repr__(self):
+        return "Result(rc=%r, out=%r, err=%r)" % (self.rc, self.out, self.err)
+
+
+# Git Bash started from a native program parses its own command line:
+# unquoted wildcards are globbed, @file is read as a response file, and \"
+# outside quotes throws the quoting out of step (found in wiki-tools on
+# Windows, 2026-11-14). So on Windows the arguments of an MSYS program (bash,
+# sh) go through a NUL-separated file that this fixed driver reads; it then
+# starts the program from bash, where arguments pass unchanged.
+_DRIVER = 'mapfile -d "" -t a < "$1"; rm -f "$1"; exec "${a[@]}"\n'
+_MSYS = ("bash.exe", "sh.exe", "dash.exe")
+
+
+@pytest.fixture(scope="session")
+def run(tmp_path_factory):
+    """run(argv, cwd=None, env=None, input=b"", merged=False) -> Result.
+    argv[0] "bash" or "sh" means the test bash or sh. env: changes to the
+    test environment (None unsets). merged=True: one stream, in order."""
+    d = tmp_path_factory.mktemp("argv")
+    driver = d / "driver.sh"
+    driver.write_bytes(_DRIVER.encode())
+    n = [0]
+
+    def _wrap(argv):
+        if not IS_WIN or Path(argv[0]).name.lower() not in _MSYS:
+            return argv
+        n[0] += 1
+        f = d / ("a%d" % n[0])
+        # <git>/bin/bash.exe (and sh.exe) are Git's native launchers, which
+        # parse the command line again; the driver starts the MSYS program
+        # itself, <git>/usr/bin/<name>, which inherits the launcher's PATH.
+        p = Path(argv[0])
+        if p.parent == Path(BASH).parent:
+            u = p.parent.parent / "usr" / "bin" / p.name
+            if u.is_file():
+                p = u
+        argv = [posix(p)] + argv[1:]
+        f.write_bytes(b"".join(a.encode("utf-8", errors="surrogateescape") + b"\0" for a in argv))
+        return [BASH, posix(driver), posix(f)]
+
+    def _run(argv, cwd=None, env=None, input=b"", merged=False):
+        a0 = {"bash": BASH, "sh": SH}.get(argv[0], str(argv[0]))
+        argv = _wrap([a0] + [str(a) for a in argv[1:]])
+        if isinstance(input, str):
+            input = input.encode("utf-8")
+        e = _env(env)
+        if merged:
+            r = subprocess.run(argv, cwd=cwd, env=e, input=input,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            return Result(r.returncode, merged=r.stdout)
+        r = subprocess.run(argv, cwd=cwd, env=e, input=input, capture_output=True)
+        return Result(r.returncode, r.stdout, r.stderr)
+    return _run
+
+
+def bash_out(run, script, *args, env=None, cwd=None):
+    """The text a bash snippet prints (stdout and stderr), as $(...) gives it."""
+    return Result.text(run(["bash", "-c", script, "_"] + list(args), cwd=cwd, env=env, merged=True).merged)
+
+
+# --- the proton reader against the fake CLI -----------------------------------
+
+A = "/my-files/Archive"
+PLAN = "/my-files/Projects/alpha/plan 2026"
+W = "/my-files/Wide"
+DL = "FAKE filesystem download --json -f remove -d merge"
+
+
+class Proton:
+    """One temp folder for the session, as the bash runner had: a home whose
+    cache the reader downloads into, and the fake CLI first on PATH."""
+
+    def __init__(self, run, tmp):
+        self.run = run
+        # Long names on Windows (not RUNNER~1), as Python prints them back.
+        self.tmp = Path(os.path.realpath(str(tmp)))
+        self.fakebin = self.tmp / "bin"
+        self.H = self.tmp / "home"
+        self.C = self.H / ".cache"
+        self.fakebin.mkdir(parents=True)
+        self.H.mkdir()
+        fake = self.fakebin / "proton-drive"
+        shutil.copyfile(str(TESTS / "proton" / "fake-proton-drive"), str(fake))
+        os.chmod(str(fake), 0o755)
+        self.path = str(self.fakebin) + os.pathsep + os.environ.get("PATH", "")
+        r = run(["bash", "-c", 'p=$(command -v proton-drive) && [ "$p" -ef "$1" ]', "_", posix(fake)],
+                env={"PATH": self.path})
+        if r.rc != 0:
+            pytest.exit("ABORT: the fake proton-drive is not first on PATH; refusing to run Proton tests against a real CLI.", 1)
+        # Local paths as drive.py sees and prints them.
+        self.tmpl, self.Hl, self.Cl = posix(self.tmp), posix(self.H), posix(self.C)
+
+    def env(self, **extra):
+        e = {"HOME": self.Hl, "XDG_CACHE_HOME": "", "PATH": self.path}
+        e.update(extra)
+        return e
+
+    def drive(self, *args, merged=True, **env):
+        return self.run(["bash", DRIVE] + list(args), cwd=str(self.tmp), env=self.env(**env), merged=merged)
+
+    def pd(self, *args, **env):
+        """drive.sh's output, stdout and stderr (pd in the bash runner)."""
+        return Result.text(self.drive(*args, **env).merged)
+
+    def pdx(self, *args, **env):
+        """drive.sh's exit code (pdx)."""
+        return str(self.drive(*args, **env).rc)
+
+    def pdtree(self, *args, **env):
+        """drive.sh against the fake's canned tree (pdtree)."""
+        return self.pd(*args, FAKE_PD_TREE="1", **env)
+
+    def pdmsg(self, *args):
+        """The last line drive.sh prints (pdmsg)."""
+        return last(self.pd(*args))
+
+
+def last(text):
+    return text.split("\n")[-1]
+
+
+def first(text):
+    return text.split("\n")[0]
+
+
+@pytest.fixture(scope="session")
+def proton(run, tmp_path_factory):
+    return Proton(run, tmp_path_factory.mktemp("proton"))
