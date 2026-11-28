@@ -32,7 +32,8 @@ Each plugin's README has its prerequisites and setup steps for Windows and Linux
 ## License and contributing
 
 MIT ([LICENSE](LICENSE)). Anyone may read, fork and use the code; issues and pull requests are for invited
-collaborators ([CONTRIBUTING.md](CONTRIBUTING.md)).
+collaborators ([CONTRIBUTING.md](CONTRIBUTING.md)). Anyone can report a security issue privately: see
+[SECURITY.md](SECURITY.md).
 
 Changes go through pull requests; never push to `main`. Each PR gets:
 
