@@ -25,7 +25,7 @@ Run every command exactly in this form, one command per call, with no `;`, `&&`,
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/onenote.sh" <command> [options]
 ```
 
-It needs Python 3.9 or later. If the launcher says it found none, point the user to the plugin README (`${CLAUDE_PLUGIN_ROOT}/README.md`).
+It needs Python 3.9 or later. If the launcher says it found none, point the user to the setup guide (`${CLAUDE_PLUGIN_ROOT}/docs/setup.md`).
 
 ## Start with `status`
 
