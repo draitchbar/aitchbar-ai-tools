@@ -6,6 +6,10 @@ reader (drive.sh, its launcher and drive.py) against a fake proton-drive CLI
 account), the proton guard hook and the repo's push guards against hook
 inputs, all through a real bash (Git Bash on Windows, never WSL's bash).
 
+The exception is drive.py's retries of a locked CLI database
+(test_drive.py), which run in-process so that the 1-4 s waits are recorded,
+not slept; one test there still runs them through drive.sh.
+
 Each test carries the name of the check it replaced in the old bash runner
 (tests/run-tests.sh), in a `checks` marker.
 
@@ -79,13 +83,13 @@ SH = str(Path(BASH).parent / "sh.exe") if IS_WIN else (shutil.which("sh") or BAS
 
 # Variables a developer's or a Claude session's environment may carry that
 # would change what the scripts do.
-_DROP = ("CLAUDECODE", "CLAUDE_PLUGIN_DATA", "CLAUDE_PLUGIN_ROOT", "CLAUDE_PROJECT_DIR",
+DROP = ("CLAUDECODE", "CLAUDE_PLUGIN_DATA", "CLAUDE_PLUGIN_ROOT", "CLAUDE_PROJECT_DIR",
          "CLAUDE_CONFIG_DIR", "XDG_CACHE_HOME", "MSYS_NO_PATHCONV", "MSYS2_ARG_CONV_EXCL",
          "MSYS2_ENV_CONV_EXCL", "GIT_DIR", "GIT_WORK_TREE")
 
 
 def _base_env():
-    return {k: v for k, v in os.environ.items() if k not in _DROP and not k.startswith("FAKE_PD_")}
+    return {k: v for k, v in os.environ.items() if k not in DROP and not k.startswith("FAKE_PD_")}
 
 
 def _env(extra):
