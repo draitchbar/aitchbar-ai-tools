@@ -9,11 +9,15 @@ whole section as text, and download a page's attachments and images.
 What it can't do: write anything. Only the `Notes.Read` permission is requested, any token with more is refused, and
 the reader only sends HTTP GET requests to `graph.microsoft.com`.
 
-| | Status |
-|---|---|
-| Linux | Automated tests against a fake Graph in CI; the PowerShell predecessor was used live. Live sign-in to be confirmed |
-| Windows 10/11 (Git Bash) | Automated tests against a fake Graph (incl. DPAPI), locally and in CI. Live sign-in to be confirmed |
-| macOS | Should work (same code path as Linux), not tested |
+| | Personal account | Work account |
+|---|---|---|
+| Linux | Verified live: browser and device-code sign-in, `status`, `sections`, `pages` | Not yet verified live |
+| Windows 10/11 (Git Bash) | Verified live: browser sign-in, DPAPI-encrypted token, token refresh, all read commands incl. `section-export` and `files` | Not yet verified live (waiting for admin consent in the test tenant); the scope check's refusal of a broader token is verified |
+| macOS | Should work (same code path as Linux), not tested | Not tested |
+
+All of it is also covered by automated tests against a fake Graph, on Linux and Windows in CI. Not yet verified
+live: sections with more than 100 pages, and byte-identity of `page.txt` with the earlier reader on real pages (the
+format is pinned by tests).
 
 ---
 
