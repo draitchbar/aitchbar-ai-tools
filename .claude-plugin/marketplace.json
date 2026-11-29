@@ -8,7 +8,7 @@
     {
       "name": "onenote",
       "source": "./plugins/onenote",
-      "description": "Read-only access to your OneNote notebooks (personal Microsoft account) via Microsoft Graph: list notebooks, sections and pages, search titles, export pages with attachments and images. Windows and Linux; needs PowerShell 7."
+      "description": "Read-only access to OneNote (a personal Microsoft account, or one work account through your own app registration) via Microsoft Graph: list notebooks, sections and pages, find pages by title, read pages as text, download their attachments and images. Windows (Git Bash) and Linux; needs Python 3.9+."
     },
     {
       "name": "proton",
