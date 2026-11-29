@@ -6,9 +6,12 @@ reader (drive.sh, its launcher and drive.py) against a fake proton-drive CLI
 account), the proton guard hook and the repo's push guards against hook
 inputs, all through a real bash (Git Bash on Windows, never WSL's bash).
 
-The exception is drive.py's retries of a locked CLI database
-(test_drive.py), which run in-process so that the 1-4 s waits are recorded,
-not slept; one test there still runs them through drive.sh.
+The exception is drive.py itself: most reader tests call its main in the
+pytest process (Proton.drive), with the environment drive.sh gives it and
+the fake CLI still a subprocess, because every bash and Python start is slow
+under Git Bash on Windows. The launcher, path conversion, the wiki contract
+transcript and one test per kind of call still run through drive.sh
+(Proton.drive(..., sh=True), test_launcher.py).
 
 Each test carries the name of the check it replaced in the old bash runner
 (tests/run-tests.sh), in a `checks` marker.
@@ -18,7 +21,10 @@ Python's form with forward slashes (C:/... on Windows), which is how
 drive.py prints them back.
 """
 
+import importlib.util
+import io
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -124,6 +130,9 @@ class Result:
 # starts the program from bash, where arguments pass unchanged.
 _DRIVER = 'mapfile -d "" -t a < "$1"; rm -f "$1"; exec "${a[@]}"\n'
 _MSYS = ("bash.exe", "sh.exe", "dash.exe")
+# Arguments Git Bash's command-line parsing leaves alone (no wildcards, @,
+# quotes, backslashes or spaces): these skip the driver.
+_PLAIN = re.compile(r"^[A-Za-z0-9_./:=,+-]+$")
 
 
 @pytest.fixture(scope="session")
@@ -139,6 +148,8 @@ def run(tmp_path_factory):
     def _wrap(argv):
         if not IS_WIN or Path(argv[0]).name.lower() not in _MSYS:
             return argv
+        if all(_PLAIN.match(a) for a in argv[1:]):
+            return argv  # nothing for Git Bash to reparse: one bash start saved
         n[0] += 1
         f = d / ("a%d" % n[0])
         # <git>/bin/bash.exe (and sh.exe) are Git's native launchers, which
@@ -187,6 +198,7 @@ class Proton:
 
     def __init__(self, run, tmp):
         self.run = run
+        self._mod = None
         # Long names on Windows (not RUNNER~1), as Python prints them back.
         self.tmp = Path(os.path.realpath(str(tmp)))
         self.fakebin = self.tmp / "bin"
@@ -210,8 +222,54 @@ class Proton:
         e.update(extra)
         return e
 
-    def drive(self, *args, merged=True, **env):
-        return self.run(["bash", DRIVE] + list(args), cwd=str(self.tmp), env=self.env(**env), merged=merged)
+    def drive(self, *args, merged=True, sh=False, **env):
+        """The reader's result: drive.py's main in this process, started as
+        drive.sh would start it; with sh=True, drive.sh itself."""
+        if sh:
+            return self.run(["bash", DRIVE] + list(args), cwd=str(self.tmp), env=self.env(**env), merged=merged)
+        return self.inproc(list(args), self.env(**env), merged)
+
+    def module(self):
+        """drive.py, loaded once."""
+        if self._mod is None:
+            spec = importlib.util.spec_from_file_location("proton_drive", PLUGIN_P + "/scripts/drive.py")
+            self._mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self._mod)
+        return self._mod
+
+    def inproc(self, argv, env, merged):
+        """drive.py's main with drive.sh's environment (path conversion off),
+        in the given cwd and env, its output caught; as drive.py's __main__
+        does, a refusal is printed and exits 1. merged: stdout and stderr in
+        one buffer, in order (drive.py flushes after every write)."""
+        d = self.module()
+        env = _env(env)
+        env.update(MSYS_NO_PATHCONV="1", MSYS2_ARG_CONV_EXCL="*")
+        if IS_WIN:
+            # drive.py runs the extensionless fake with the bash.exe on PATH,
+            # as under Git Bash: MSYS's own (usr/bin), not Git's launcher.
+            u = Path(BASH).parent.parent / "usr" / "bin"
+            env["PATH"] = str(u if (u / "bash.exe").is_file() else Path(BASH).parent) + os.pathsep + env["PATH"]
+        out = io.BytesIO()
+        err = out if merged else io.BytesIO()
+        saved_env, saved_cwd, saved_io = dict(os.environ), os.getcwd(), (d.OUT, d.ERR)
+        os.environ.clear()
+        os.environ.update(env)
+        os.chdir(str(self.tmp))
+        d.OUT, d.ERR = out, err
+        try:
+            rc = d.main(argv)
+        except d.Refused as e:
+            d.say(err, "proton: %s" % e)
+            rc = 1
+        finally:
+            os.environ.clear()
+            os.environ.update(saved_env)
+            os.chdir(saved_cwd)
+            d.OUT, d.ERR = saved_io
+        if merged:
+            return Result(rc, merged=out.getvalue())
+        return Result(rc, out.getvalue(), err.getvalue())
 
     def pd(self, *args, **env):
         """drive.sh's output, stdout and stderr (pd in the bash runner)."""

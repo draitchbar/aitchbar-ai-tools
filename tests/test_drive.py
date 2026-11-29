@@ -2,15 +2,11 @@
 downloads, refusals, status, `changed` (serial and parallel walk) and the
 locked-database retries."""
 
-import importlib.util
-import io
 import os
 import subprocess
-from pathlib import Path
 
 import pytest
-from conftest import (BASH, DL, DRIVE, DROP, IS_WIN, PLAN, PLUGIN_P, A, Result, W, bash_out, case, first,
-                      last, posix)
+from conftest import DL, DRIVE, IS_WIN, PLAN, PLUGIN_P, A, Result, W, bash_out, case, first, last, posix
 
 # --- read operations ---------------------------------------------------------
 
@@ -167,7 +163,7 @@ def test_refuse_symlink(proton, link, args):
 
 @pytest.mark.checks("drive/no-msys-pathconv")
 def test_no_msys_pathconv(proton):
-    r = proton.drive("list", A, "--root", A, merged=False, FAKE_PD_ENV="1")
+    r = proton.drive("list", A, "--root", A, merged=False, sh=True, FAKE_PD_ENV="1")
     lines = sorted(set(r.err.decode().splitlines()))
     assert "\n".join(lines) == "FAKE env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL=*"
 
@@ -218,7 +214,7 @@ def test_refuse_no_cli(proton, run):
 
 @pytest.mark.checks("drive/status")
 def test_status(proton):
-    assert proton.pd("status") == "proton: ok: Proton Drive CLI cli-drive@0.9.0+fake; syntax as recorded; signed in"
+    assert proton.pd("status", sh=True) == "proton: ok: Proton Drive CLI cli-drive@0.9.0+fake; syntax as recorded; signed in"
 
 
 @pytest.mark.checks("drive/status-signed-out")
@@ -343,49 +339,26 @@ def test_parallel_cancel(proton):
 # --- a locked CLI database (FAKE_PD_LOCKED) ------------------------------------
 # CLI processes starting at once can fail with "database is locked"; the
 # reader retries such a call three times (waits 1, 2, 4 s, plus up to 1 s at
-# random), then refuses. The retries run drive.py in this process with its
-# sleep recorded instead of slept (the fake CLI is still a subprocess); one
-# test runs the whole reader through drive.sh and sleeps one wait for real.
+# random), then refuses. In-process, the sleeps are recorded instead of
+# slept; one test runs a retry through drive.sh and sleeps one wait for real.
 
 
 @pytest.fixture
 def indrive(proton, monkeypatch):
-    """indrive(n, *argv) -> (exit code, stdout, stderr, calls, waits): drive.py's
-    main in this process, as drive.sh would start it, against the fake CLI
-    whose first n filesystem calls find the database locked."""
-    spec = importlib.util.spec_from_file_location("proton_drive", PLUGIN_P + "/scripts/drive.py")
-    drive = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(drive)
+    """indrive(n, *argv) -> (exit code, stdout, stderr, calls, waits): the
+    reader in-process against the fake CLI whose first n filesystem calls find
+    the database locked, its sleeps recorded."""
+    d = proton.module()
     waits = []
-    monkeypatch.setattr(drive.time, "sleep", waits.append)
-    monkeypatch.setattr(drive.random, "random", lambda: 0.0)
-    out, err = io.BytesIO(), io.BytesIO()
-    monkeypatch.setattr(drive, "OUT", out)
-    monkeypatch.setattr(drive, "ERR", err)
-    for k in list(os.environ):
-        if k in DROP or k.startswith("FAKE_PD_"):
-            monkeypatch.delenv(k)
-    path = proton.path
-    if IS_WIN:
-        # drive.py runs the extensionless fake with the bash.exe on PATH, as
-        # under Git Bash: MSYS's own (usr/bin), not Git's launcher.
-        u = Path(BASH).parent.parent / "usr" / "bin"
-        path = str(u if (u / "bash.exe").is_file() else Path(BASH).parent) + os.pathsep + path
+    monkeypatch.setattr(d.time, "sleep", waits.append)
+    monkeypatch.setattr(d.random, "random", lambda: 0.0)
     count = proton.tmp / "lock.count"
-    for k, v in dict(proton.env(), PATH=path, MSYS_NO_PATHCONV="1", MSYS2_ARG_CONV_EXCL="*",
-                     FAKE_PD_LOCK_COUNT=posix(count)).items():
-        monkeypatch.setenv(k, v)
 
     def _run(n, *argv):
         if count.exists():
             count.unlink()
-        monkeypatch.setenv("FAKE_PD_LOCKED", str(n))
-        try:
-            rc = drive.main(list(argv))
-        except drive.Refused as e:
-            drive.say(err, "proton: %s" % e)
-            rc = 1
-        return rc, out.getvalue().decode(), err.getvalue().decode(), count.read_text().strip(), waits
+        r = proton.drive(*argv, merged=False, FAKE_PD_LOCKED=str(n), FAKE_PD_LOCK_COUNT=posix(count))
+        return r.rc, r.out.decode(), r.err.decode(), count.read_text().strip(), waits
     return _run
 
 
@@ -416,6 +389,6 @@ def test_lock_retried_launcher(proton):
     count = proton.tmp / "lock.count"
     if count.exists():
         count.unlink()
-    r = proton.drive("list", A + "/2026", "--root", A, FAKE_PD_LOCKED="1", FAKE_PD_LOCK_COUNT=posix(count))
+    r = proton.drive("list", A + "/2026", "--root", A, sh=True, FAKE_PD_LOCKED="1", FAKE_PD_LOCK_COUNT=posix(count))
     assert (r.rc, Result.text(r.merged), count.read_text().strip()) == (
         0, "FAKE filesystem list --json %s/2026" % A, "2")

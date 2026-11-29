@@ -175,14 +175,40 @@ NP = [
 ]
 
 
+NPHOOK = posix(REPO / ".claude" / "hooks" / "no-push-main.sh")
+
+
+def _npdata(repos, cmd, branch):
+    cmd = cmd.replace("{tmp}", repos)
+    return ('{"session_id":"t","cwd":"%s/on-%s","hook_event_name":"PreToolUse","tool_name":"Bash",'
+            '"tool_input":{"command":"%s","description":"x"}}' % (repos, branch, cmd))
+
+
 @pytest.mark.parametrize("want,cmd,branch", NP)
 def test_no_push_main(run, repos, want, cmd, branch):
-    cmd = cmd.replace("{tmp}", repos)
-    data = ('{"session_id":"t","cwd":"%s/on-%s","hook_event_name":"PreToolUse","tool_name":"Bash",'
-            '"tool_input":{"command":"%s","description":"x"}}' % (repos, branch, cmd))
-    assert run(["sh", "-c", NPCMD], env={"CLAUDE_PROJECT_DIR": posix(REPO)}, input=data).rc == want
+    """The hook script itself, one bash start a case (the settings command
+    adds sh and is checked below)."""
+    assert run(["bash", NPHOOK], env={"CLAUDE_PROJECT_DIR": posix(REPO)}, input=_npdata(repos, cmd, branch)).rc == want
+
+
+@pytest.mark.checks("no-push-main/settings-command")
+@pytest.mark.parametrize("want,cmd", [(0, "git push -u origin feat"), (2, "git push origin main")])
+def test_no_push_main_settings(run, repos, want, cmd):
+    """The hook as .claude/settings.json runs it."""
+    assert run(["sh", "-c", NPCMD], env={"CLAUDE_PROJECT_DIR": posix(REPO)}, input=_npdata(repos, cmd, "feat")).rc == want
 
 
 @pytest.mark.checks("no-push-main/no-command")
 def test_no_push_main_no_command(run):
     assert run(["sh", "-c", NPCMD], env={"CLAUDE_PROJECT_DIR": posix(REPO)}, input='{"tool_name":"Bash"}').rc == 0
+
+
+@pytest.mark.checks("no-push-main/key-as-value", "no-push-main/pretty-json")
+@pytest.mark.parametrize("data", [
+    # "command" also as a later value: the key's own string is the one read.
+    '{"cwd":"{r}/on-main","tool_input":{"command":"git push","description":"command"}}',
+    # Pretty-printed, one key a line.
+    '{\n  "cwd": "{r}/on-main",\n  "tool_input": {\n    "command": "git push"\n  }\n}',
+])
+def test_no_push_main_json(run, repos, data):
+    assert run(["bash", NPHOOK], input=data.replace("{r}", repos)).rc == 2
