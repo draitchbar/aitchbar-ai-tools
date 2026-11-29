@@ -2,11 +2,15 @@
 downloads, refusals, status, `changed` (serial and parallel walk) and the
 locked-database retries."""
 
+import importlib.util
+import io
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
-from conftest import DL, DRIVE, IS_WIN, PLAN, PLUGIN_P, A, W, bash_out, case, first, last, posix
+from conftest import (BASH, DL, DRIVE, DROP, IS_WIN, PLAN, PLUGIN_P, A, Result, W, bash_out, case, first,
+                      last, posix)
 
 # --- read operations ---------------------------------------------------------
 
@@ -338,33 +342,80 @@ def test_parallel_cancel(proton):
 
 # --- a locked CLI database (FAKE_PD_LOCKED) ------------------------------------
 # CLI processes starting at once can fail with "database is locked"; the
-# reader retries such a call three times (waits 1, 2, 4 s), then refuses.
+# reader retries such a call three times (waits 1, 2, 4 s, plus up to 1 s at
+# random), then refuses. The retries run drive.py in this process with its
+# sleep recorded instead of slept (the fake CLI is still a subprocess); one
+# test runs the whole reader through drive.sh and sleeps one wait for real.
 
-def _lock(p, n, *args):
-    count = p.tmp / "lock.count"
-    if count.exists():
-        count.unlink()
-    r = p.drive(*args, FAKE_PD_LOCKED=str(n), FAKE_PD_LOCK_COUNT=posix(count))
-    out = r.merged.decode("utf-8", errors="surrogateescape") + "exit=%d" % r.rc
-    return out, count.read_text().strip()
+
+@pytest.fixture
+def indrive(proton, monkeypatch):
+    """indrive(n, *argv) -> (exit code, stdout, stderr, calls, waits): drive.py's
+    main in this process, as drive.sh would start it, against the fake CLI
+    whose first n filesystem calls find the database locked."""
+    spec = importlib.util.spec_from_file_location("proton_drive", PLUGIN_P + "/scripts/drive.py")
+    drive = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(drive)
+    waits = []
+    monkeypatch.setattr(drive.time, "sleep", waits.append)
+    monkeypatch.setattr(drive.random, "random", lambda: 0.0)
+    out, err = io.BytesIO(), io.BytesIO()
+    monkeypatch.setattr(drive, "OUT", out)
+    monkeypatch.setattr(drive, "ERR", err)
+    for k in list(os.environ):
+        if k in DROP or k.startswith("FAKE_PD_"):
+            monkeypatch.delenv(k)
+    path = proton.path
+    if IS_WIN:
+        # drive.py runs the extensionless fake with the bash.exe on PATH, as
+        # under Git Bash: MSYS's own (usr/bin), not Git's launcher.
+        u = Path(BASH).parent.parent / "usr" / "bin"
+        path = str(u if (u / "bash.exe").is_file() else Path(BASH).parent) + os.pathsep + path
+    count = proton.tmp / "lock.count"
+    for k, v in dict(proton.env(), PATH=path, MSYS_NO_PATHCONV="1", MSYS2_ARG_CONV_EXCL="*",
+                     FAKE_PD_LOCK_COUNT=posix(count)).items():
+        monkeypatch.setenv(k, v)
+
+    def _run(n, *argv):
+        if count.exists():
+            count.unlink()
+        monkeypatch.setenv("FAKE_PD_LOCKED", str(n))
+        try:
+            rc = drive.main(list(argv))
+        except drive.Refused as e:
+            drive.say(err, "proton: %s" % e)
+            rc = 1
+        return rc, out.getvalue().decode(), err.getvalue().decode(), count.read_text().strip(), waits
+    return _run
 
 
 @pytest.mark.checks("drive/lock-retried")
-def test_lock_retried(proton):
-    assert _lock(proton, 2, "list", A + "/2026", "--root", A) == (
-        "FAKE filesystem list --json %s/2026\nexit=0" % A, "3")
+def test_lock_retried(indrive):
+    assert indrive(2, "list", A + "/2026", "--root", A) == (
+        0, "FAKE filesystem list --json %s/2026\n" % A, "", "3", [1, 2])
 
 
 @pytest.mark.checks("drive/lock-retried-download")
-def test_lock_retried_download(proton):
-    p = proton
-    out, calls = _lock(p, 2, "download", A + "/2026/contract.pdf", "--base", A, "--to", p.Cl + "/wiki-sources/lock")
-    assert out.split("\n")[-2:] == ["proton: downloaded to %s/wiki-sources/lock/2026/contract.pdf" % p.Cl, "exit=0"]
-    assert calls == "4"
+def test_lock_retried_download(indrive, proton):
+    to = proton.Cl + "/wiki-sources/lock"
+    rc, out, err, calls, waits = indrive(2, "download", A + "/2026/contract.pdf", "--base", A, "--to", to)
+    assert (rc, err, calls, waits) == (0, "", "4", [1, 2])
+    assert out.split("\n")[-2:] == ["proton: downloaded to %s/2026/contract.pdf" % to, ""]
 
 
 @pytest.mark.checks("drive/lock-refused")
-def test_lock_refused(proton):
-    out, calls = _lock(proton, 5, "list", A + "/2026", "--root", A)
-    assert "still locked after 3 retries" in out and "database is locked" in out and out.endswith("exit=1"), out
-    assert calls == "4"
+def test_lock_refused(indrive):
+    rc, out, err, calls, waits = indrive(5, "list", A + "/2026", "--root", A)
+    assert (rc, calls, waits) == (1, "4", [1, 2, 4])
+    assert "still locked after 3 retries" in err and "database is locked" in out + err, (out, err)
+
+
+@pytest.mark.checks("drive/lock-retried-launcher")
+def test_lock_retried_launcher(proton):
+    """The whole reader, one real wait (1-2 s)."""
+    count = proton.tmp / "lock.count"
+    if count.exists():
+        count.unlink()
+    r = proton.drive("list", A + "/2026", "--root", A, FAKE_PD_LOCKED="1", FAKE_PD_LOCK_COUNT=posix(count))
+    assert (r.rc, Result.text(r.merged), count.read_text().strip()) == (
+        0, "FAKE filesystem list --json %s/2026" % A, "2")

@@ -47,6 +47,11 @@ def er(tmp_path_factory):
     mk("g3", OK, OK, "good again")
     subprocess.run(["git", "-C", str(r), "update-ref", "refs/remotes/upstream/base", shas["bm"]],
                    check=True, env=env)
+    # Off every branch (HEAD stays at g3): a message with three emails, two bad.
+    e = dict(env, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL=OK, GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL=OK)
+    msg = "two bad\n\nsee %s and B.%s\nCo-Authored-By: Claude <noreply@anthropic.com>\n" % (BAD, BAD)
+    shas["b2"] = subprocess.run(["git", "-C", str(r), "commit-tree", shas["g3"] + "^{tree}", "-p", shas["g3"], "-m", msg],
+                                check=True, env=e, stdout=subprocess.PIPE).stdout.decode().strip()
     return str(r), shas
 
 
@@ -74,6 +79,13 @@ def test_emails_report(run, er):
     err = emails(run, er, "{g2}..{g3}").err.decode()
     assert "3 finding(s)" in err
     assert "example" not in err
+
+
+@pytest.mark.checks("emails/message-count")
+def test_emails_message_count(run, er):
+    r = emails(run, er, "-1", "{b2}")
+    err = r.err.decode()
+    assert r.rc == 1 and "an email in the message (2)" in err and "1 finding(s)" in err, err
 
 
 def prepush(run, er, refs, remote="origin"):

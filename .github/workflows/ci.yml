@@ -52,4 +52,5 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install pytest==8.4.2  # the last pytest for Python 3.9
       - name: Test suite
-        run: python -m pytest tests
+        # The slowest tests per OS in the log, to keep the suite fast on Windows.
+        run: python -m pytest tests --durations=25
