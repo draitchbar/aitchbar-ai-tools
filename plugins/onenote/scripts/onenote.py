@@ -14,8 +14,8 @@ Read-only rules, enforced here:
   redirects are not followed off that host. Only the sign-in POSTs, to
   https://login.microsoftonline.com/. All network calls go through
   http_request.
-- From the caller, only page and section ids (checked against ID_RE) go
-  into a URL. Attachments and images are fetched only from OneNote resource
+- From the caller, only page, section and notebook ids (checked against
+  ID_RE, and not "." or "..") go into a URL. Attachments and images are fetched only from OneNote resource
   links on graph.microsoft.com (RESOURCE_RE).
 - Tokens are never printed.
 
@@ -33,8 +33,9 @@ $XDG_CONFIG_HOME/onenote-graph or ~/.config/onenote-graph (folder 700, files
 600, not encrypted).
 
 ONENOTE_ACCESS_TOKEN, when set, is the bearer token: no sign-in, token file
-or refresh. It must be a JWT whose scp passes the scope check, so it works
-for work accounts only (a personal account's token is opaque, and refused).
+or refresh. It must be a JWT whose scp passes the scope check, issued to the
+configured work app (appid/azp) in its tenant (tid) for Graph (aud): work
+accounts only (a personal account's token is opaque, and refused).
 
 Page text is the earlier reader's format, ported byte for byte (html_to_text
 and page_text; .NET's regex, whitespace and HtmlDecode rules are reproduced
@@ -50,12 +51,15 @@ import argparse
 import base64
 import hashlib
 import html.entities
+import http.client
 import http.server
 import json
 import os
 import re
 import secrets
+import select
 import shutil
+import socket
 import socketserver
 import subprocess
 import sys
@@ -192,7 +196,8 @@ def net_html_decode(s):
 
 
 def _sub(pattern, repl, text, flags=0):
-    # PowerShell's -replace ignores case.
+    # PowerShell's -replace ignores case. (Python also folds a few non-ASCII letters,
+    # e.g. the Kelvin sign, that .NET doesn't; they'd matter only inside tag names.)
     return re.sub(pattern, repl, text, flags=re.IGNORECASE | flags)
 
 
@@ -320,7 +325,7 @@ def protect_state_dir():
     os.makedirs(d, exist_ok=True)
     if WINDOWS:
         sid = _current_sid()
-        r = subprocess.run(["icacls", d, "/inheritance:r", "/grant:r", "*%s:(OI)(CI)F" % sid],
+        r = subprocess.run([_system32("icacls.exe"), d, "/inheritance:r", "/grant:r", "*%s:(OI)(CI)F" % sid],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if r.returncode != 0:
             die("could not restrict permissions on %s: %s" % (d, r.stdout.decode("utf-8", "replace").strip()))
@@ -329,8 +334,14 @@ def protect_state_dir():
     return d
 
 
+def _system32(exe):
+    # By full path: Windows searches the current folder before System32.
+    root = os.environ.get("SystemRoot") or os.environ.get("windir") or "C:\\Windows"
+    return os.path.join(root, "System32", exe)
+
+
 def _current_sid():
-    r = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    r = subprocess.run([_system32("whoami.exe"), "/user", "/fo", "csv", "/nh"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     m = re.search(r'"(S-1-[0-9-]+)"', r.stdout.decode("utf-8", "replace"))
     if r.returncode != 0 or not m:
         die("could not find the current user's SID (whoami /user).")
@@ -425,6 +436,8 @@ def assert_read_only(scope_string, cfg):
 
 def save_token(resp, cfg, fallback_refresh=None):
     assert_read_only(resp.get("scope"), cfg)
+    if not resp.get("access_token"):
+        die("the sign-in service returned no access token. " + sign_in_hint())
     tok = {
         "tenant": cfg.tenant,
         "client_id": cfg.client_id,
@@ -452,8 +465,11 @@ def read_token(cfg):
     return tok
 
 
-def env_token_scope():
-    """ONENOTE_ACCESS_TOKEN's delegated scopes (the JWT's scp). Its signature is Graph's to check."""
+GRAPH_AUDIENCES = ("https://graph.microsoft.com", "https://graph.microsoft.com/", "00000003-0000-0000-c000-000000000000")
+
+
+def env_token_claims():
+    """ONENOTE_ACCESS_TOKEN's claims. Its signature is Graph's to check."""
     parts = os.environ.get("ONENOTE_ACCESS_TOKEN", "").split(".")
     claims = None
     if len(parts) == 3:
@@ -465,6 +481,23 @@ def env_token_scope():
     if not isinstance(claims, dict) or not isinstance(claims.get("scp"), str):
         die("refusing ONENOTE_ACCESS_TOKEN: it is not a JWT with delegated scopes (scp), so its scopes can't be "
             "checked. (A personal account's token is opaque: the variable is for work accounts only.)")
+    return claims
+
+
+def check_env_token(cfg):
+    """The environment token's scopes, checked to be read-only and to belong to
+    this machine's work account (its app, its tenant, Graph as audience)."""
+    claims = env_token_claims()
+    if cfg.account != "work":
+        die("refusing ONENOTE_ACCESS_TOKEN: it is for a work account, and %s names none (tenant, client_id)." % config_path())
+    app = str(claims.get("appid") or claims.get("azp") or "").lower()
+    if app != cfg.client_id:
+        die("refusing ONENOTE_ACCESS_TOKEN: it was issued to another app than client_id in %s." % config_path())
+    if GUID_RE.match(cfg.tenant) and str(claims.get("tid") or "").lower() != cfg.tenant.lower():
+        die("refusing ONENOTE_ACCESS_TOKEN: it is from another tenant than %s names." % config_path())
+    if claims.get("aud") not in GRAPH_AUDIENCES:
+        die("refusing ONENOTE_ACCESS_TOKEN: it isn't a Microsoft Graph token.")
+    assert_read_only(claims["scp"], cfg)
     return claims["scp"]
 
 
@@ -493,6 +526,8 @@ def http_request(method, url, headers=None, data=None, timeout=60):
             return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
     except urllib.error.HTTPError as e:
         raise HttpError(e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, e.read() or b"") from None
+    except (http.client.HTTPException, ValueError) as e:
+        raise OSError("%s: %s" % (type(e).__name__, e)) from None
 
 
 def _json_body(body):
@@ -531,7 +566,7 @@ class Graph:
     def access_token(self, force_refresh=False):
         if os.environ.get("ONENOTE_ACCESS_TOKEN"):
             if not self._env_checked:
-                assert_read_only(env_token_scope(), self.cfg)
+                check_env_token(self.cfg)
                 self._env_checked = True
             return os.environ["ONENOTE_ACCESS_TOKEN"]
         tok = read_token(self.cfg)
@@ -544,7 +579,7 @@ class Graph:
         except (HttpError, OSError) as e:
             die("token refresh failed (%s). %s" % (login_error(e), sign_in_hint()))
         save_token(resp, self.cfg, tok.get("refresh_token"))
-        return resp["access_token"]
+        return resp.get("access_token")
 
     def get(self, url, out_file=None):
         """GET a Graph URL (absolute, or relative to v1.0): its JSON, or with
@@ -568,8 +603,11 @@ class Graph:
                 status, err = 0, e
             else:
                 if out_file:
-                    with open(out_file, "wb") as f:
-                        f.write(body)
+                    try:
+                        with open(out_file, "wb") as f:
+                            f.write(body)
+                    except OSError as e:
+                        die("can't write %s: %s" % (out_file, e.strerror or e))
                     return len(body)
                 try:
                     return json.loads(body.decode("utf-8"))
@@ -630,7 +668,7 @@ def query(params):
 
 
 def check_id(value, what):
-    if not ID_RE.match(value or ""):
+    if not ID_RE.match(value or "") or not value.strip("."):
         die("'%s' is not a %s id (as this reader prints them)." % (value, what))
     return value
 
@@ -744,21 +782,26 @@ def resolve_section(g, args):
     return check_id(hits[0]["id"], "section") and hits[0]
 
 
-def section_pages(g, section_id, select, limit=None):
-    """Every page of a section, oldest first. Graph sends no @odata.nextLink for
-    a section's pages when $top is set (it capped a 130-page section at 100),
-    so this pages with $skip."""
+def skip_pages(g, path, params, limit=None):
+    """Every item of a page listing. Graph sends no @odata.nextLink for pages
+    when $top is set (it capped a 130-page section at 100), so this pages with
+    $skip."""
     pages = []
     skip = 0
     while limit is None or len(pages) < limit:
-        r = g.get("me/onenote/sections/%s/pages" % section_id + query([
-            ("$select", select), ("$orderby", "createdDateTime"), ("$top", 100), ("$skip", skip)]))
+        r = g.get(path + query(params + [("$top", 100), ("$skip", skip)]))
         batch = r.get("value") or []
         pages.extend(batch)
         skip += len(batch)
         if len(batch) < 100 or skip >= 100000:
             break
     return pages[:limit] if limit is not None else pages
+
+
+def section_pages(g, section_id, select, limit=None):
+    """Every page of a section, oldest first."""
+    return skip_pages(g, "me/onenote/sections/%s/pages" % section_id,
+                      [("$select", select), ("$orderby", "createdDateTime")], limit)
 
 
 def format_page(p, sec=None):
@@ -817,7 +860,7 @@ def save_page_files(g, html_text, files_dir, attachments, images):
             die("unsafe attachment path: %s" % name)
         try:
             size = g.get(url, out_file=target)
-        except Refused as e:
+        except (Refused, OSError) as e:
             if os.path.exists(target):
                 os.remove(target)
             files.append({"kind": kind, "name": wanted, "error": str(e)})
@@ -985,6 +1028,15 @@ def browser_signin(cfg, timeout):
             pass
 
     srv = socketserver.TCPServer(("127.0.0.1", 0), Handler)
+    servers = [srv]
+
+    class Server6(socketserver.TCPServer):
+        address_family = socket.AF_INET6
+    try:
+        # A browser may resolve localhost to ::1 first: listen there too, on the same port.
+        servers.append(Server6(("::1", srv.server_address[1]), Handler))
+    except OSError:
+        pass
     try:
         # "localhost", not 127.0.0.1: Entra ignores the port only for localhost redirects.
         redirect = "http://localhost:%d/" % srv.server_address[1]
@@ -995,14 +1047,17 @@ def browser_signin(cfg, timeout):
         say("Opening your browser to sign in. If it doesn't open, open this URL yourself:")
         say(url)
         open_browser(url)
-        srv.timeout = 0.5
         deadline = time.time() + timeout
         while not result:
             if time.time() > deadline:
                 die("timed out after %ds waiting for the browser sign-in." % timeout)
-            srv.handle_request()
+            ready, _, _ = select.select(servers, [], [], 0.5)
+            for server in ready:
+                if not result:
+                    server.handle_request()
     finally:
-        srv.server_close()
+        for server in servers:
+            server.server_close()
     if result.get("state") != state:
         die("sign-in refused: the browser's answer didn't match this sign-in (state).")
     if result.get("error") or not result.get("code"):
@@ -1032,7 +1087,7 @@ def cmd_status(g, args):
         if os.environ.get("ONENOTE_ACCESS_TOKEN"):
             out["source"] = "ONENOTE_ACCESS_TOKEN"
             out["signedIn"] = True
-            scope = env_token_scope()
+            scope = env_token_claims()["scp"]
         else:
             out["source"] = "token file"
             out["signedIn"] = os.path.exists(token_path())
@@ -1080,9 +1135,8 @@ def cmd_pages(g, args):
 
 def cmd_recent(g, args):
     limit = args.top or 20
-    r = g.collection("me/onenote/pages" + query([
-        ("$select", PAGE_SELECT), ("$expand", PAGE_EXPAND), ("$orderby", "lastModifiedDateTime desc"),
-        ("$top", min(limit, 100))]), limit)
+    r = skip_pages(g, "me/onenote/pages", [
+        ("$select", PAGE_SELECT), ("$expand", PAGE_EXPAND), ("$orderby", "lastModifiedDateTime desc")], limit)
     emit([format_page(p) for p in r])
 
 
@@ -1090,9 +1144,9 @@ def cmd_search(g, args):
     if not args.query:
         die('--query "<text>" is required.')
     limit = args.top or 50
-    r = g.collection("me/onenote/pages" + query([
+    r = skip_pages(g, "me/onenote/pages", [
         ("$filter", "contains(tolower(title),'%s')" % args.query.lower().replace("'", "''")),
-        ("$select", PAGE_SELECT), ("$expand", PAGE_EXPAND), ("$top", min(limit, 100))]), limit)
+        ("$select", PAGE_SELECT), ("$expand", PAGE_EXPAND)], limit)
     emit([format_page(p) for p in r])
 
 
@@ -1127,7 +1181,7 @@ def cmd_section_export(g, args):
                             "files": sum(1 for f in i["files"] if "path" in f),
                             "unavailable": sum(1 for f in i["files"] if "unavailable" in f),
                             "errors": sum(1 for f in i["files"] if "error" in f)})
-        except Refused as e:
+        except (Refused, OSError) as e:
             failed += 1
             results.append({"id": p.get("id"), "title": one_line(p.get("title")), "error": str(e)})
     emit({"outDir": d, "section": sec["path"], "pageCount": len(pages), "failed": failed, "pages": results})
@@ -1231,6 +1285,9 @@ def main(argv=None):
         return 0
     except Refused as e:
         say("onenote: %s" % e, sys.stderr)
+        return 1
+    except OSError as e:
+        say("onenote: %s" % (e.strerror and "%s: %s" % (e.strerror, e.filename) or e), sys.stderr)
         return 1
     except KeyboardInterrupt:
         say("onenote: interrupted", sys.stderr)

@@ -71,6 +71,7 @@ class FakeGraph:
         self.fail = []          # [{"match": str, "status": int, "times": n, "headers": {...}}]
         self.challenge = None
         self.browser = "ok"     # what the fake browser answers: ok, bad-state, error, none
+        self.browser_host = "127.0.0.1"   # where it sends the answer (localhost may mean ::1 here)
         self.n_tokens = 0
         self._browser_thread = None
 
@@ -224,8 +225,7 @@ class FakeGraph:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
         def go():
-            # The reader listens on 127.0.0.1; "localhost" may resolve to ::1 first here.
-            opener.open(target.replace("//localhost:", "//127.0.0.1:"), timeout=10).read()
+            opener.open(target.replace("//localhost:", "//%s:" % self.browser_host), timeout=10).read()
         self._browser_thread = threading.Thread(target=go, daemon=True)
         self._browser_thread.start()
 

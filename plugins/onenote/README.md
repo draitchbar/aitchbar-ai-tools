@@ -11,8 +11,8 @@ the reader only sends HTTP GET requests to `graph.microsoft.com`.
 
 | | Status |
 |---|---|
-| Linux | Tested (automated tests against a fake Graph; live sign-in in earlier versions) |
-| Windows 10/11 (Git Bash) | Tested (automated tests against a fake Graph, incl. DPAPI); live sign-in to be confirmed |
+| Linux | Automated tests against a fake Graph in CI; the PowerShell predecessor was used live. Live sign-in to be confirmed |
+| Windows 10/11 (Git Bash) | Automated tests against a fake Graph (incl. DPAPI), locally and in CI. Live sign-in to be confirmed |
 | macOS | Should work (same code path as Linux), not tested |
 
 ---
@@ -42,7 +42,7 @@ Choose **user scope**, then run `/reload-plugins`.
 ## 3. Choose the account (once per machine)
 
 One account per machine. Nothing on the command line can change it, so neither Claude nor a wiki can switch
-accounts.
+accounts (`ONENOTE_ACCESS_TOKEN`, below, must belong to the same work account).
 
 ### A personal Microsoft account (the default)
 
@@ -105,7 +105,7 @@ bash <clone>/plugins/onenote/scripts/onenote.sh signin --device    # shows a cod
 ```
 
 Use `--browser` if your organisation blocks device code (Conditional Access often does). It listens on
-`http://localhost:<free port>/` for one answer from the browser (authorization code with PKCE), for at most 5
+`http://localhost:<free port>/` (IPv4 and IPv6) for one answer from the browser (authorization code with PKCE), for at most 5
 minutes (`--timeout <seconds>`).
 
 ## 5. Where the sign-in is stored, and what protects it
@@ -147,6 +147,8 @@ from the clone), add this to your user settings (`~/.claude/settings.json`; on W
       "Bash(bash */plugins/onenote/scripts/onenote.sh notebooks)",
       "Bash(bash */plugins/onenote/scripts/onenote.sh sections*)",
       "Bash(bash */plugins/onenote/scripts/onenote.sh pages *)",
+      "Bash(bash */plugins/onenote/scripts/onenote.sh recent*)",
+      "Bash(bash */plugins/onenote/scripts/onenote.sh search *)",
       "Bash(bash */plugins/onenote/scripts/onenote.sh page *)",
       "Bash(bash */plugins/onenote/scripts/onenote.sh section-export *)",
       "Bash(bash */plugins/onenote/scripts/onenote.sh files *)"
@@ -189,8 +191,10 @@ snapshots stay comparable. Attachments and images are only downloaded from OneNo
 ### `ONENOTE_ACCESS_TOKEN` (automation)
 
 If this environment variable is set, the reader uses it as the bearer token: no sign-in, no token file, no refresh.
-The token must be a JWT whose `scp` passes the same scope check, and requests stay GET-only. A personal account's
-access token is opaque (not a JWT), so it is refused: the variable works with **work accounts only**. It's meant
+The token must be a JWT whose `scp` passes the same scope check, issued to the app and tenant in `config.json` with
+Microsoft Graph as its audience, and requests stay GET-only. A personal account's access token is opaque (not a
+JWT), so it is refused: the variable works with **work accounts only**, and the machine (or CI job) needs the work
+`config.json`. It's meant
 for a CI job (e.g. GitHub Actions) in which an earlier step redeems a refresh token. The reader never prints it.
 
 ## Sign out / revoke

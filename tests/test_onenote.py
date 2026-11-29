@@ -108,6 +108,20 @@ def write_config(state, **cfg):
     (state / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
 
 
+TENANT = "11111111-2222-3333-4444-555555555555"
+APP = "00000000-1111-2222-3333-444444444444"
+
+
+def work_config(state):
+    write_config(state, tenant=TENANT, client_id=APP)
+
+
+def work_claims(**kw):
+    c = {"scp": "Notes.Read", "aud": "https://graph.microsoft.com", "tid": TENANT, "appid": APP}
+    c.update(kw)
+    return {k: v for k, v in c.items() if v is not None}
+
+
 def jwt(claims):
     enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()  # noqa: E731
     return "%s.%s.%s" % (enc({"alg": "RS256", "typ": "JWT"}), enc(claims), "c2lnbmF0dXJl")
@@ -255,6 +269,50 @@ def test_page_with_files_rewrites_html(signed_in, cli, tmp_path):
         assert f.read() == (FIX / "page-rich.golden").read_bytes()   # text from the original HTML
 
 
+def test_network_error_is_one_failed_file(signed_in, cli, tmp_path, monkeypatch):
+    def flaky(method, url, headers=None, data=None, timeout=60):
+        if "0-att1" in url:
+            raise OSError("InvalidURL: bad url")
+        return signed_in.request(method, url, headers, data, timeout)
+    monkeypatch.setattr(on, "http_request", flaky)
+    r = cli("files", "--id", RICH, "--out-dir", tmp_path / "o")
+    assert r.rc == 0, r
+    err = [f for f in r.json["files"] if "error" in f]
+    assert [f["name"] for f in err] == ["Quote & plan.pdf"] and "InvalidURL" in err[0]["error"]
+    assert len([f for f in r.json["files"] if "path" in f]) == 3
+
+
+def test_network_errors_are_refusals(monkeypatch):
+    # http_request turns urllib's non-OSError failures into OSError (status 0 for the retry loop).
+    class Boom:
+        def open(self, req, timeout=None):
+            raise on.http.client.InvalidURL("bad url")
+    monkeypatch.setattr(on, "_OPENER", Boom())
+    with pytest.raises(OSError, match="InvalidURL"):
+        on.http_request("GET", "https://graph.microsoft.com/v1.0/x")
+
+
+def test_section_export_keeps_going(signed_in, cli, tmp_path):
+    signed_in.fail.append({"match": "/pages/0-proj005!1-x/content", "status": 500, "times": 10})
+    r = cli("section-export", "--id", "s-projects", "--out-dir", tmp_path / "o", "--no-attachments", "--no-images")
+    assert r.rc == 0, r
+    assert r.json["failed"] == 1 and r.json["pageCount"] == 130
+    assert [p["id"] for p in r.json["pages"] if "error" in p] == ["0-proj005!1-x"]
+
+
+def test_unwritable_output_is_refused(signed_in, cli, tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x", encoding="utf-8")
+    r = cli("page", "--id", RICH, "--out-dir", blocker / "sub", "--no-attachments", "--no-images")
+    assert r.rc == 1 and r.err.startswith("onenote: "), r
+
+
+def test_recent_beyond_100(signed_in, cli):
+    r = cli("recent", "--top", "120")
+    assert r.rc == 0 and len(r.json) == 120, r
+    assert len({p["id"] for p in r.json}) == 120
+
+
 def test_resource_error_is_reported(signed_in, cli, tmp_path):
     signed_in.fail.append({"match": "0-att1", "status": 404})
     r = cli("files", "--id", RICH, "--out-dir", tmp_path / "o")
@@ -292,7 +350,7 @@ def test_redirect_off_graph_not_followed(signed_in, cli, tmp_path):
     assert not [u for u in signed_in.urls() if "cdn.example" in u]
 
 
-@pytest.mark.parametrize("pid", ["../x", "a/b", "a?b", "a b", ""])
+@pytest.mark.parametrize("pid", ["../x", "a/b", "a?b", "a b", "", "..", "."])
 def test_page_id_checked(signed_in, cli, tmp_path, pid):
     r = cli("page", "--id", pid, "--out-dir", tmp_path / "o")
     assert r.rc == 1 and "is not a page id" in r.err, r
@@ -403,33 +461,43 @@ def test_signout(signed_in, cli, state):
 
 # --- ONENOTE_ACCESS_TOKEN -----------------------------------------------------------------
 
-def test_env_token(fake, cli, state, monkeypatch):
-    t = jwt({"scp": "Notes.Read", "aud": "https://graph.microsoft.com"})
+@pytest.mark.parametrize("claims", [work_claims(), work_claims(appid=None, azp=APP, aud="00000003-0000-0000-c000-000000000000")])
+def test_env_token(fake, cli, state, monkeypatch, claims):
+    work_config(state)
+    t = jwt(claims)
     monkeypatch.setenv("ONENOTE_ACCESS_TOKEN", t)
     r = cli("notebooks")
     assert r.rc == 0, r
     assert {x["headers"]["Authorization"] for x in fake.log} == {"Bearer " + t}
-    assert not fake.urls("POST") and not state.exists()
+    assert not fake.urls("POST") and sorted(os.listdir(str(state))) == ["config.json"]
     st = cli("status")
     assert st.json["source"] == "ONENOTE_ACCESS_TOKEN" and st.json["write"] is False
     assert t not in r.out + r.err + st.out + st.err
 
 
-@pytest.mark.parametrize("token,msg", [
-    ("EwBwA8l6BAAUopaque-personal-token", "not a JWT"),
-    (jwt({"roles": ["Notes.Read.All"]}), "not a JWT"),
-    (jwt({"scp": "Notes.Read User.Read"}), "refusing token"),
-    (jwt({"scp": "Notes.ReadWrite"}), "refusing token"),
+@pytest.mark.parametrize("token,msg,config", [
+    ("EwBwA8l6BAAUopaque-personal-token", "not a JWT", True),
+    (jwt({"roles": ["Notes.Read.All"], "tid": TENANT, "appid": APP}), "not a JWT", True),
+    (jwt(work_claims(scp="Notes.Read User.Read")), "refusing token", True),
+    (jwt(work_claims(scp="Notes.ReadWrite")), "refusing token", True),
+    (jwt(work_claims()), "names none", False),
+    (jwt(work_claims(appid="99999999-1111-2222-3333-444444444444")), "another app", True),
+    (jwt(work_claims(appid=None)), "another app", True),
+    (jwt(work_claims(tid="99999999-2222-3333-4444-555555555555")), "another tenant", True),
+    (jwt(work_claims(aud="api://other")), "isn't a Microsoft Graph token", True),
 ])
-def test_env_token_refused(fake, cli, monkeypatch, token, msg):
+def test_env_token_refused(fake, cli, state, monkeypatch, token, msg, config):
+    if config:
+        work_config(state)
     monkeypatch.setenv("ONENOTE_ACCESS_TOKEN", token)
     r = cli("notebooks")
     assert r.rc == 1 and msg in r.err, r
     assert not fake.log and token not in r.err
 
 
-def test_env_token_401(fake, cli, monkeypatch):
-    monkeypatch.setenv("ONENOTE_ACCESS_TOKEN", jwt({"scp": "Notes.Read"}))
+def test_env_token_401(fake, cli, state, monkeypatch):
+    work_config(state)
+    monkeypatch.setenv("ONENOTE_ACCESS_TOKEN", jwt(work_claims()))
     fake.fail.append({"match": "notebooks", "status": 401, "times": 5})
     r = cli("notebooks")
     assert r.rc == 1 and "may have expired" in r.err, r
@@ -541,6 +609,20 @@ def test_browser_signin_refused(fake, cli, state, browser, msg):
     r = cli("signin", "--browser", "--timeout", "20")
     assert r.rc == 1 and msg in r.err, r
     assert not (state / "token.json").exists() and not fake.urls("POST")
+
+
+def test_browser_signin_ipv6(fake, cli, state):
+    import socket
+    try:
+        s = socket.socket(socket.AF_INET6)
+        s.bind(("::1", 0))
+        s.close()
+    except OSError:
+        pytest.skip("no IPv6 loopback")
+    fake.browser_host = "[::1]"
+    r = cli("signin", "--browser", "--timeout", "20")
+    assert r.rc == 0, r
+    assert (state / "token.json").exists()
 
 
 def test_browser_signin_timeout(fake, state):
