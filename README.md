@@ -6,7 +6,7 @@ A [Claude Code](https://claude.com/claude-code) plugin marketplace: read-only re
 
 | Plugin | Skill | What it does |
 |---|---|---|
-| [`onenote`](plugins/onenote/README.md) | `onenote:reader` | Read-only access to OneNote notebooks (personal Microsoft account) via Microsoft Graph. Windows and Linux; needs PowerShell 7. |
+| [`onenote`](plugins/onenote/README.md) | `onenote:reader` | Read-only access to OneNote via Microsoft Graph: a personal Microsoft account, or one work account through your own app registration. Linux and Windows (Git Bash); needs Python 3.9+. |
 | [`proton`](plugins/proton/README.md) | `proton:drive` | Read-only access to Proton Drive through the official `proton-drive` CLI; its hook keeps Claude from running the CLI directly. Linux and Windows (Git Bash); needs Python 3.9+. |
 | [`misc`](plugins/misc/README.md) | `misc:tldr` | Small everyday helpers. `tldr`: an extremely concise, scannable TL;DR of a Claude response, pasted text or a file. |
 
