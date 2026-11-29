@@ -1,5 +1,6 @@
-"""The wiki contract's golden transcript. wiki-tools' proton-files contract
-(plugins/wiki/sources/proton-files/SOURCE.md there) relies on these outputs.
+"""The wiki contract's golden transcript, through drive.sh as a wiki runs it.
+wiki-tools' proton-files contract (plugins/wiki/sources/proton-files/SOURCE.md
+there) relies on these outputs.
 Change the golden file only together with that contract."""
 
 import difflib
@@ -11,14 +12,14 @@ from conftest import IS_WIN, TESTS, A, bash_out, last
 def _transcript(p):
     out = []
     out.append("# changed 2026-10-20, two roots\n")
-    r = p.drive("changed", "2026-10-20", "--root", A, "--root", "/my-files/Projects/manual.pdf", FAKE_PD_TREE="1")
+    r = p.drive("changed", "2026-10-20", "--root", A, "--root", "/my-files/Projects/manual.pdf", FAKE_PD_TREE="1", sh=True)
     out.append(r.merged.decode("utf-8", errors="surrogateescape"))
     out.append("# download with --to and --base\n")
-    out.append(last(p.pd("download", A + "/2026/sub\\/slash/deep.pdf", "--to", "~/.cache/wiki-sources/w/drive", "--base", A)) + "\n")
+    out.append(last(p.pd("download", A + "/2026/sub\\/slash/deep.pdf", "--to", "~/.cache/wiki-sources/w/drive", "--base", A, sh=True)) + "\n")
     out.append("# refusals: exit codes\n")
-    out.append("outside root %s\n" % p.pdx("list", "/my-files/Projects", "--root", A))
-    out.append("unknown op %s\n" % p.pdx("upload", A, "--root", A))
-    out.append("to outside cache %s\n" % p.pdx("download", A + "/a.pdf", "--to", "/tmp"))
+    out.append("outside root %s\n" % p.pdx("list", "/my-files/Projects", "--root", A, sh=True))
+    out.append("unknown op %s\n" % p.pdx("upload", A, "--root", A, sh=True))
+    out.append("to outside cache %s\n" % p.pdx("download", A + "/a.pdf", "--to", "/tmp", sh=True))
     return "".join(out).rstrip("\n")
 
 

@@ -6,15 +6,32 @@
 #   - names no branch (git push, git push origin) while the current branch is main.
 # Each piece of a compound command (; && || | and newlines) is checked. A
 # guardrail against accidents, not a security boundary: it reads the JSON with
-# sed (no jq), and a command can always hide a push from it.
+# bash's own pattern matching (no jq), and a command can always hide a push from it.
 
-input=$(cat)
-# The value of a JSON string key, still JSON-escaped.
-jstr() { printf '%s' "$input" | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\(\([^\"\\\\]\|\\\\.\)*\)\".*/\1/p"; }
+# Parsing is done in bash itself (no sed or grep): every process costs a
+# fork, which is slow under Git Bash on Windows.
+IFS= read -r -d '' input || true
+# jstr KEY: the value of a JSON string key, still JSON-escaped, in $val (no
+# $(...), which forks): the last "KEY" followed by : and a string (the key's
+# name can also be a string value elsewhere).
+jstr_re='^[[:space:]]*:[[:space:]]*"(([^"\]|\\.)*)"'
+jstr() {
+  local rest=$input tail
+  val=
+  while [[ $rest == *"\"$1\""* ]]; do
+    tail=${rest##*"\"$1\""}
+    if [[ $tail =~ $jstr_re ]]; then
+      val=${BASH_REMATCH[1]}
+      return 0
+    fi
+    rest=${rest%"\"$1\""*}
+  done
+  return 1
+}
 
-cmd=$(jstr command)
+jstr command; cmd=$val
 [ -n "$cmd" ] || exit 0
-dir=$(jstr cwd | sed 's/\\\\/\\/g')
+jstr cwd; dir=${val//\\\\/\\}
 [ -n "$dir" ] || dir=${CLAUDE_PROJECT_DIR:-.}
 
 block() {
@@ -23,13 +40,28 @@ block() {
 }
 
 # One piece per line; quotes dropped so "main" and 'main' read as main.
-pieces=$(printf '%s' "$cmd" | sed 's/\\n/\n/g; s/\\"//g; s/["'"'"']//g; s/&&/\n/g; s/||/\n/g; s/[;|&]/\n/g')
+nl=$'\n'
+pieces=${cmd//\\n/$nl}
+pieces=${pieces//\\\"/}
+pieces=${pieces//[\"\']/}
+pieces=${pieces//&&/$nl}
+pieces=${pieces//||/$nl}
+pieces=${pieces//[;|&]/$nl}
 
+gitpush='(^|[[:space:]])git([[:space:]]+[^[:space:]]+)*[[:space:]]+push([[:space:]]|$)'
+tomain='[[:space:]:/+]main[[:space:]]'
 while IFS= read -r piece; do
-  printf '%s\n' "$piece" | grep -Eq '(^|[[:space:]])git([[:space:]]+[^[:space:]]+)*[[:space:]]+push([[:space:]]|$)' || continue
-  # What follows the push word (not e.g. -c push.negotiate=true before it).
-  args="$(printf '%s\n' "$piece" | sed -E 's/^.*[[:space:]]push([[:space:]]|$)/ /') "
-  if printf '%s\n' "$args" | grep -Eq '[[:space:]:/+]main[[:space:]]'; then
+  [[ $piece =~ $gitpush ]] || continue
+  # What follows the last push word (not e.g. -c push.negotiate=true before
+  # it), with a space either side.
+  rest=$piece args=
+  while [[ $rest == *[[:space:]]push* ]]; do
+    after=${rest##*[[:space:]]push}
+    if [ -z "$after" ]; then args='  '; break; fi
+    if [[ $after == [[:space:]]* ]]; then args=" ${after:1} "; break; fi
+    rest=${rest%[[:space:]]push*}
+  done
+  if [[ $args =~ $tomain ]]; then
     block "this pushes to main."
   fi
   case $args in *' --all '*|*' --mirror '*) block "--all and --mirror push main too." ;; esac
