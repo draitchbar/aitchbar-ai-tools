@@ -14,10 +14,10 @@ The model never starts them on its own (`disable-model-invocation`). The flow th
 
 ## A repo opts in
 
-The skills are generic; a repo describes itself in two places, and a skill stops in a repo that doesn't:
+The skills are generic; a repo describes itself in two places:
 
-1. **Validation**, a heading in the repo's agent instructions (`AGENTS.md`, or `CLAUDE.md` without one): the setup, test and lint commands, what must be green before a commit, and the checks CI runs on a pull request. This is where agent instructions usually keep them, so they serve every agent, not only these skills.
-2. **`docs/agent-pr-profile.md`**, from [`profile-template.md`](profile-template.md): where plans and decisions go, what severity and maintenance cost mean there, what is hard to revert, when a goal needs a design, extra model rules, what every brief adds, and live tests.
+1. **Its agent instructions** (`AGENTS.md`, `CLAUDE.md`): the skills read them for the setup, test and lint commands, what must be green before a commit, and the checks CI runs, wherever they are written; no fixed heading is needed. What they don't say, the skills take from the CI workflows (`.github/workflows/`), and they ask rather than guess.
+2. **`docs/agent-pr-profile.md`** (required: a skill stops in a repo without one), from [`profile-template.md`](profile-template.md): where plans and decisions go, what severity and maintenance cost mean there, what is hard to revert, when a goal needs a design, extra model rules, what every brief adds, and live tests.
 
 Its `CONTRIBUTING.md` gives the workflow, the personal-data rules and the paths the owner reviews.
 

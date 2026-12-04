@@ -8,7 +8,7 @@ A [Claude Code](https://claude.com/claude-code) plugin marketplace: read-only re
 |---|---|---|
 | [`onenote`](plugins/onenote/README.md) | `onenote:reader` | Read-only access to OneNote via Microsoft Graph: a personal Microsoft account, or one work account through your own app registration. Linux and Windows (Git Bash); needs Python 3.9+. |
 | [`proton`](plugins/proton/README.md) | `proton:drive` | Read-only access to Proton Drive through the official `proton-drive` CLI; its hook keeps Claude from running the CLI directly. Linux and Windows (Git Bash); needs Python 3.9+. |
-| [`dev`](plugins/dev/README.md) | `dev:fix-issues-ai`, `dev:design-feature-ai`, `dev:implement-feature-ai` | Agent pull request flows: GitHub issues and feature goals turned into pull requests by subagents, for you to merge. Generic; a repo opts in with a Validation section and `docs/agent-pr-profile.md`. |
+| [`dev`](plugins/dev/README.md) | `dev:fix-issues-ai`, `dev:design-feature-ai`, `dev:implement-feature-ai` | Agent pull request flows: GitHub issues and feature goals turned into pull requests by subagents, for you to merge. Generic; a repo opts in with `docs/agent-pr-profile.md`, and the skills take its test and CI commands from its `AGENTS.md` or `CLAUDE.md`. |
 | [`misc`](plugins/misc/README.md) | `misc:tldr` | Small everyday helpers. `tldr`: an extremely concise, scannable TL;DR of a Claude response, pasted text or a file. |
 
 ## Install

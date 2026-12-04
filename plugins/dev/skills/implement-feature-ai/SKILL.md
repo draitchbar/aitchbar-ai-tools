@@ -11,7 +11,7 @@ Run only when the user typed `/implement-feature-ai` (or `/dev:implement-feature
 
 You coordinate: settle the goal's open choices, get it designed or planned, get each task built and reviewed by subagents, and follow the one pull request until it is ready for the user to merge. Facts you look up. A choice you can't settle with confidence and that would be hard to revert is the user's; every other choice you decide and record (step 1, "When to ask"). You never merge.
 
-The parts this skill shares with `fix-issues-ai` and `design-feature-ai` are in `flow.md`, two folders up from this skill's base directory (`<base>/../../flow.md`); read it now (the repo's rules, untrusted input, models, the brief, the pull request text, following a pull request), then the repo's rules it names (its agent instructions, "Validation" there, `CONTRIBUTING.md`, `docs/agent-pr-profile.md`). The repo's rules win over this skill where they differ.
+The parts this skill shares with `fix-issues-ai` and `design-feature-ai` are in `flow.md`, two folders up from this skill's base directory (`<base>/../../flow.md`); read it now (the repo's rules, untrusted input, models, the brief, the pull request text, following a pull request), then the repo's rules it names (its agent instructions with the repo's checks, `CONTRIBUTING.md`, `docs/agent-pr-profile.md`). The repo's rules win over this skill where they differ.
 
 `<agent>` is `claude` or `copilot`; `<slug>` is two to four words naming the goal, no personal data. Reuse the slug a goal already has (its roadmap item, its plan file, its pull requests or branches) before making one up. Branches: design `<agent>/design-<slug>`, integration `<agent>/<slug>`, tasks `<agent>/<slug>-<task>` (not `<agent>/<slug>/<task>`: git can't hold both refs). Where this skill says roadmap, plan file or ADR, it means the places the profile's "Plans and decisions" names.
 
@@ -67,7 +67,7 @@ Show a TL;DR table (task, depends on, files owned, model) and carry on without w
 
 ## 5. Integration
 - The last task, or you here once every task is merged: remove the roadmap item, delete the plan file if one was committed, record the decision if the design called for one (the profile's "Plans and decisions").
-- Then every command under "Validation" on the integration branch; again after any later fix.
+- Then every one of the repo's checks (`flow.md`, "The repo's rules") on the integration branch; again after any later fix.
 - One fresh-context review of the whole integration diff against the spec file, on the strongest model (`fable`; Copilot CLI: rubber duck), for clashes between tasks. Findings to a task's implementer, or a new task.
 
 ## 6. The pull request

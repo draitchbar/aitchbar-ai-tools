@@ -23,7 +23,7 @@
     {
       "name": "dev",
       "source": "./plugins/dev",
-      "description": "Agent pull request flows: fix GitHub issues, design and implement features, each handed back as pull requests for you to merge. Generic; a repo opts in with a Validation section in its agent instructions and docs/agent-pr-profile.md. Claude Code and Copilot CLI."
+      "description": "Agent pull request flows: fix GitHub issues, design and implement features, each handed back as pull requests for you to merge. Generic; a repo opts in with docs/agent-pr-profile.md, and the skills take its test and CI commands from its AGENTS.md or CLAUDE.md. Claude Code and Copilot CLI."
     }
   ]
 }

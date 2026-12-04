@@ -1,6 +1,6 @@
 # Agent pull request profile
 
-What the `dev` plugin's skills (`fix-issues-ai`, `implement-feature-ai`, `design-feature-ai`) need to know about this repo beyond `CLAUDE.md` and `CONTRIBUTING.md`. Commands and CI checks: `CLAUDE.md`, "Validation".
+What the `dev` plugin's skills (`fix-issues-ai`, `implement-feature-ai`, `design-feature-ai`) need to know about this repo beyond `CLAUDE.md` and `CONTRIBUTING.md`. Commands and CI checks: `CLAUDE.md` (its rules on tests, linters and pushing) and `.github/workflows/ci.yml`.
 
 ## Plans and decisions
 - Roadmap: `docs/roadmap.md`, created with its first item, in two sections: "Planned, not started" and "Parked, with triggers" (a row with what it waits for). An issue on it stays open.

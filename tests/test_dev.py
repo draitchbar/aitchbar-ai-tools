@@ -1,7 +1,7 @@
 """The dev plugin: no scripts or hooks, so its structure is checked — the
 marketplace entry, plugin.json, the skills' frontmatter and guard line, the
-shared flow they cite, LF endings — and that this repo's own profile and
-Validation section match what the skills read."""
+shared flow they cite, LF endings — and that this repo's own profile
+matches what the skills read."""
 
 import json
 import re
@@ -74,19 +74,18 @@ def test_skill_cites_flow_and_profile(path):
         assert cited in profile, cited
 
 
-def test_flow_names_validation_and_template_headings():
+def test_flow_names_instructions_and_template_headings():
+    """The repo's checks come from AGENTS.md or CLAUDE.md (no fixed
+    heading) and the CI workflows."""
     text = FLOW.read_text(encoding="utf-8")
-    assert '**Validation**' in text
+    for source in ("`AGENTS.md`", "`CLAUDE.md`", "`.github/workflows/*.yml`", "**the repo's checks**"):
+        assert source in text, source
     for heading in headings(TEMPLATE):
         assert heading.lower() in text.lower(), heading
 
 
 def test_repo_profile_matches_template():
     assert headings(ROOT / "docs" / "agent-pr-profile.md") == headings(TEMPLATE)
-
-
-def test_repo_has_validation():
-    assert "Validation" in headings(ROOT / "CLAUDE.md")
 
 
 @pytest.mark.parametrize("path", sorted(p for p in PLUGIN.rglob("*") if p.is_file()), ids=lambda p: p.name)

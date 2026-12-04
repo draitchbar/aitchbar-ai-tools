@@ -1,6 +1,6 @@
 # Agent pull request profile
 
-What the `dev` plugin's skills (`fix-issues-ai`, `implement-feature-ai`, `design-feature-ai`) need to know about this repo beyond its agent instructions and `CONTRIBUTING.md`. Commands and CI checks are not here: they are under "Validation" in the agent instructions. Keep every heading; write "none" where one doesn't apply.
+What the `dev` plugin's skills (`fix-issues-ai`, `implement-feature-ai`, `design-feature-ai`) need to know about this repo beyond its agent instructions and `CONTRIBUTING.md`. Commands and CI checks are not here: the skills take them from the agent instructions (and the CI workflows). Keep every heading; write "none" where one doesn't apply.
 
 ## Plans and decisions
 Where an issue too large to fix goes (a roadmap file and its sections, or a label), where a plan lives (`docs/plans/<slug>.md`) and when it is deleted, and where a decision is recorded when its work is done (an ADR file, or the pull request description).

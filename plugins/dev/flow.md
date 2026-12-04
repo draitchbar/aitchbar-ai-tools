@@ -4,7 +4,7 @@ The parts that `fix-issues-ai`, `implement-feature-ai` and `design-feature-ai` (
 
 ## The repo's rules
 The skills are generic; each repo says what is its own in three places, read at the start of every run:
-- **Its agent instructions:** `AGENTS.md`, or `CLAUDE.md` where there is no `AGENTS.md`, with what they import. Under the heading **Validation**: the setup, test and lint commands, what must be green before a commit, and the checks CI runs on a pull request. These are the commands every brief and check in this flow uses; never guess others.
+- **Its agent instructions:** `AGENTS.md` and `CLAUDE.md`, whichever exist, with what they import. Look through them for **the repo's checks**: the setup, test and lint commands, what must be green before a commit, and the checks CI runs on a pull request, under whatever heading they are written. What they leave out, take from the CI workflows (`.github/workflows/*.yml`: the jobs and the commands they run). Still unclear: ask the user; never guess a command. These are the commands every brief and check in this flow uses.
 - **`CONTRIBUTING.md`:** the workflow (branches, pull requests, merging), personal data, and the paths the owner reviews ("Trust").
 - **Its profile, `docs/agent-pr-profile.md`:** what the skills need beyond those, under the headings of `profile-template.md` in this plugin: plans and decisions, severity, cost of maintenance, hard to revert, design session, models, the brief, live tests.
 
@@ -40,7 +40,7 @@ An implementer knows nothing but its brief (subagents don't see the conversation
 - A code change needs the tests the repo's rules ask for. For a bug: the test fails before the fix and passes after; report both runs.
 - Never weaken or skip a test. Report any change to an existing test or fixture explicitly, with why.
 - A change to a guardrail the repo names says in the commit message (and the pull request) whether any rule is weakened. A change of messages only says that too.
-- The commands under "Validation": the setup first in a new worktree, then everything that must be green before the commit. A check that couldn't run (a tool missing, say) is reported as not run, never as passed.
+- The repo's checks ("The repo's rules"): the setup first in a new worktree, then everything that must be green before the commit. A check that couldn't run (a tool missing, say) is reported as not run, never as passed.
 - What the profile's "The brief" adds.
 - Evidence, not claims: each check as the command and its result.
 - The commit: no personal data; the agent's own `Co-authored-by` trailer and no other; no `Claude-Session:` trailer or session link, and no model name outside that trailer.
@@ -53,7 +53,7 @@ Before passing a report on, the coordinator reads the diff itself: it does what 
 Where the repo squash-merges, the pull request's title and description become the commit on `main`. So the description: no personal data, no session links, no model name, nothing that only means something during review; kept current after every fix; ends with the agent's attribution lines. How it was checked: the commands and their results as they came out, and what wasn't run. A change to a path that `CONTRIBUTING.md` reserves for the owner's review is flagged for the owner.
 
 ## Following a pull request
-Until it has green CI on its head (every check "Validation" lists), no merge conflict, and every finding of an automated review answered:
+Until it has green CI on its head (every check CI runs), no merge conflict, and every finding of an automated review answered:
 - **Claude Code:** subscribe to the pull request's activity where the session has that tool and let the events wake you; otherwise check with `gh pr checks <n>` and `gh pr view <n> --comments`. **Copilot CLI:** `gh pr checks <n> --watch`, then the comments.
 - **CI red:** find the cause and fix it, through the implementer (send it the failure) or yourself on that branch. Never skip or disable a test, push an empty commit, or re-run more than once.
 - **Review findings:** check each against the code. Fix what is real and in proportion; answer the others on the pull request with what you found. A finding about security or a weakened guardrail goes to the user.

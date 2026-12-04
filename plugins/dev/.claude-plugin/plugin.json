@@ -1,6 +1,6 @@
 {
   "name": "dev",
-  "description": "Agent pull request flows for a repo that describes itself (Validation in its agent instructions, docs/agent-pr-profile.md): fix GitHub issues, design and implement features, each handed back as pull requests for the owner to merge. Manual-only skills.",
+  "description": "Agent pull request flows for a repo with docs/agent-pr-profile.md, taking its test and CI commands from its AGENTS.md or CLAUDE.md: fix GitHub issues, design and implement features, each handed back as pull requests for the owner to merge. Manual-only skills.",
   "author": {
     "name": "draitchbar"
   },
