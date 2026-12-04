@@ -1,6 +1,6 @@
 # aitchbar-ai-tools
 
-A [Claude Code](https://claude.com/claude-code) plugin marketplace: read-only readers for OneNote and Proton Drive, and small everyday helpers.
+A [Claude Code](https://claude.com/claude-code) plugin marketplace: read-only readers for OneNote and Proton Drive, agent pull request flows, and small everyday helpers.
 
 ## Plugins
 
@@ -8,6 +8,7 @@ A [Claude Code](https://claude.com/claude-code) plugin marketplace: read-only re
 |---|---|---|
 | [`onenote`](plugins/onenote/README.md) | `onenote:reader` | Read-only access to OneNote via Microsoft Graph: a personal Microsoft account, or one work account through your own app registration. Linux and Windows (Git Bash); needs Python 3.9+. |
 | [`proton`](plugins/proton/README.md) | `proton:drive` | Read-only access to Proton Drive through the official `proton-drive` CLI; its hook keeps Claude from running the CLI directly. Linux and Windows (Git Bash); needs Python 3.9+. |
+| [`dev`](plugins/dev/README.md) | `dev:fix-issues-ai`, `dev:design-feature-ai`, `dev:implement-feature-ai` | Agent pull request flows: GitHub issues and feature goals turned into pull requests by subagents, for you to merge. Generic; a repo opts in with a Validation section and `docs/agent-pr-profile.md`. |
 | [`misc`](plugins/misc/README.md) | `misc:tldr` | Small everyday helpers. `tldr`: an extremely concise, scannable TL;DR of a Claude response, pasted text or a file. |
 
 ## Install
@@ -51,6 +52,7 @@ plugins/<name>/                   one folder per plugin
   scripts/
   README.md                       install and usage guide
 scripts/check-commit-emails.sh    the noreply email check (pre-push hook and CI)
+docs/agent-pr-profile.md          this repo's profile for the dev plugin's skills
 tests/                           the plugins' tests (pytest), with fakes in tests/<plugin>/
 ```
 

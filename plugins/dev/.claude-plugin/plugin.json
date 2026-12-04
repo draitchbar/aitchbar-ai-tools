@@ -1,0 +1,8 @@
+{
+  "name": "dev",
+  "description": "Agent pull request flows for a repo that describes itself (Validation in its agent instructions, docs/agent-pr-profile.md): fix GitHub issues, design and implement features, each handed back as pull requests for the owner to merge. Manual-only skills.",
+  "author": {
+    "name": "draitchbar"
+  },
+  "keywords": ["pull request", "issues", "subagents", "design", "workflow"]
+}

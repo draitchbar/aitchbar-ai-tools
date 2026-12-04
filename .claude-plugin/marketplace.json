@@ -3,7 +3,7 @@
   "owner": {
     "name": "draitchbar"
   },
-  "description": "Claude Code plugins: read-only readers for OneNote and Proton Drive, and small everyday helpers.",
+  "description": "Claude Code plugins: read-only readers for OneNote and Proton Drive, agent pull request flows, and small everyday helpers.",
   "plugins": [
     {
       "name": "onenote",
@@ -19,6 +19,11 @@
       "name": "misc",
       "source": "./plugins/misc",
       "description": "Small everyday helpers. tldr: an extremely concise, scannable TL;DR of a Claude response, pasted text or a file."
+    },
+    {
+      "name": "dev",
+      "source": "./plugins/dev",
+      "description": "Agent pull request flows: fix GitHub issues, design and implement features, each handed back as pull requests for you to merge. Generic; a repo opts in with a Validation section in its agent instructions and docs/agent-pr-profile.md. Claude Code and Copilot CLI."
     }
   ]
 }
