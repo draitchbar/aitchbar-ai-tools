@@ -4,7 +4,7 @@ What the `dev` plugin's skills (`fix-issues-ai`, `implement-feature-ai`, `design
 
 ## Plans and decisions
 - Roadmap: `docs/roadmap.md`, created with its first item, in two sections: "Planned, not started" and "Parked, with triggers" (a row with what it waits for). An issue on it stays open.
-- A plan: `docs/plans/<slug>.md`, linked from its roadmap item; deleted, with the item, when the work is done.
+- A plan: `docs/plans/<slug>.md`, linked from its roadmap item; deleted, with the item, when the work is done. A plan for one plugin may live in that plugin's folder instead, as `plugins/<name>/PLAN.md` (the `google` plan, which wiki-tools links to: keep its path and section numbers).
 - Decisions: no decision log. A decision is recorded in the pull request description (it becomes the squash commit on `main`) and, where it changes how a plugin is installed or used, in that plugin's README.
 
 ## Severity
