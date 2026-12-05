@@ -80,12 +80,12 @@ A change that weakens any of these says so in its commit message. A repo whose o
 - commands and arguments;
 - output fields and format;
 - exit codes and `status` fields;
-- the formats its golden files pin: `tests/proton/wiki-contract.golden`, `tests/onenote/*.golden`, and for Google `tests/google/wiki-contract.golden`.
+- the formats its golden files pin: `tests/proton/wiki-contract.golden`, `tests/onenote/*.golden`, and for Google, once built, `tests/google/wiki-contract.golden`.
 
 **How it changes:**
 - Within one interface version it only grows: new commands or fields.
 - Renaming, removing or changing the meaning of anything is a new interface version.
-- A new version replaces the old one in the same pull request; old interfaces are not kept. It always comes with a **migration path for the repos that rely on it**: what a caller changes, and how it can tell which version it has (`"interface": N` in the reader's `status`). The path goes in the pull request and in the reader's README.
+- A new version replaces the old one in the same pull request; old interfaces are not kept. It always comes with a **migration path for the repos that rely on it**: what a caller changes, and how it can tell which version it has: an `"interface": N` field in the reader's `status`. No reader has it yet; one gets it with its first new interface version (the Google plan has it from the start). The path goes in the pull request and in the reader's README.
 - A golden file changes only with such a change, and is never regenerated to make a test pass.
 
 wiki-tools is one caller, not a special case.

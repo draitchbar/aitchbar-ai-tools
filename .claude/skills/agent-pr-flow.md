@@ -18,7 +18,7 @@ The user wants the run autonomous. Ask a question only when both hold; decide ev
 **Always ask, confident or not,** and wait for the answer:
 - **The ADR:** adding an entry to `docs/adr.md`, changing one, or marking one superseded. An entry is written only after the user's yes.
 - **A large increase in maintenance cost or complexity:** a new mechanism (a hook, launcher, cache, background process or config file); a helper shared between scripts, or a new interface between them; options or flags callers must choose between; a plugin's code growing by more than about 150 lines net, tests excluded (a change that shrinks it is the opposite of this); or code out of proportion to the need. Give the estimate and a leaner alternative.
-- **A reader's interface** changed other than by an addition: a new interface version (`docs/adr.md`, 5). It replaces the old one, which is not kept, and comes with a migration path for the repos that rely on it: what a caller changes, and `"interface": N` in the reader's `status`. Name no particular caller.
+- **A reader's interface** changed other than by an addition: a new interface version (`docs/adr.md`, 5). It replaces the old one, which is not kept, and comes with a migration path for the repos that rely on it: what a caller changes, and how it can tell which version it has (an `"interface": N` field in the reader's `status`, added with the reader's first new version). Name no particular caller.
 - **A golden file** (`tests/proton/wiki-contract.golden`, `tests/onenote/*.golden`): changed only with such an interface change, never regenerated to make a test pass.
 
 Ask one question at a time, with your recommended answer worded so "yes" accepts it, and only the context needed to answer.
