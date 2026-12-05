@@ -46,7 +46,8 @@ A plugin therefore never assumes where it's installed. It finds its own files th
 **Why.** The same clone serves Linux and Windows. A standard-library-only plugin has nothing to install. The launcher doesn't cache the interpreter it found, because a cache file outside the plugin folder would be an unguarded file deciding what a pre-approved command runs.
 
 **Turned down.**
-- PowerShell readers: the OneNote reader was rewritten from PowerShell (entry 6).- Caching the interpreter path.
+- PowerShell readers: the OneNote reader was rewritten from PowerShell (entry 6).
+- Caching the interpreter path.
 - A plugin `bin/` command: a bare name can be shadowed on `PATH`.
 
 **Cost.** CI runs Python 3.13 only (since 2026-11-28), so nothing checks the stated 3.9 minimum; that was accepted. Starting the launcher costs about 0.1–0.3 s per call on Windows.
