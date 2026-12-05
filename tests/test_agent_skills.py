@@ -83,9 +83,10 @@ def test_adr_citations_exist(path):
     assert cited <= numbers, sorted(cited - numbers)
 
 
-def test_plans_folder():
-    assert (REPO / "docs" / "plans").is_dir()
-    assert not list((REPO / "plugins").glob("*/PLAN.md")), "plans go in docs/plans/"
+def test_no_plan_in_a_plugin_folder():
+    """Plans go in docs/plans/ (which may be empty, and so absent, when no
+    work is open)."""
+    assert not list((REPO / "plugins").glob("*/PLAN.md"))
 
 
 @pytest.mark.parametrize("path", [FLOW, ADR, *SKILLS, *sorted((REPO / "docs").rglob("*.md"))],
