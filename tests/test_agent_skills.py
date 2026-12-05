@@ -1,0 +1,90 @@
+"""The agent pull request skills and the docs they rely on (docs/adr.md, 11
+and 12): no scripts, so their structure is checked. The skills are
+manual-only with the guard line Copilot CLI needs; every section of
+agent-pr-flow.md a skill cites exists; every `docs/adr.md`, N citation names
+an entry that exists; the ADR's entries are numbered 1, 2, 3, ... with none
+skipped or repeated; LF endings."""
+
+import re
+
+import pytest
+from conftest import REPO
+
+SKILLS_DIR = REPO / ".claude" / "skills"
+FLOW = SKILLS_DIR / "agent-pr-flow.md"
+ADR = REPO / "docs" / "adr.md"
+SKILLS = sorted(SKILLS_DIR.glob("*/SKILL.md"))
+CITING = SKILLS + [FLOW, REPO / "CLAUDE.md"]
+
+
+def frontmatter(path):
+    lines = path.read_text(encoding="utf-8").split("\n")
+    assert lines[0] == "---", path
+    end = lines.index("---", 1)
+    fields = {}
+    for line in lines[1:end]:
+        key, sep, value = line.partition(":")
+        if sep and not key.startswith(" "):
+            fields[key.strip()] = value.strip()
+    return fields, "\n".join(lines[end + 1:])
+
+
+def headings(path, level):
+    prefix = "#" * level + " "
+    return [line[len(prefix):] for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(prefix)]
+
+
+def test_the_skills():
+    assert [p.parent.name for p in SKILLS] == ["fix-issues-ai", "implement-feature-ai"]
+
+
+@pytest.mark.parametrize("path", SKILLS, ids=lambda p: p.parent.name)
+def test_skill_is_manual_only(path):
+    """Manual-only, a description quoted for Copilot's strict YAML, and a
+    first body line that stops a model that loaded the skill itself."""
+    fields, body = frontmatter(path)
+    name = path.parent.name
+    assert fields["name"] == name
+    assert fields["description"].startswith('"') and fields["description"].endswith('"')
+    assert fields["disable-model-invocation"] == "true"
+    first = [line for line in body.splitlines() if line.strip() and not line.startswith("#")][0]
+    assert first.startswith(f"Run only when the user typed `/{name}`"), first
+
+
+@pytest.mark.parametrize("path", SKILLS, ids=lambda p: p.parent.name)
+def test_skill_reads_the_flow(path):
+    text = path.read_text(encoding="utf-8")
+    assert "`.claude/skills/agent-pr-flow.md`" in text
+    sections = set(headings(FLOW, 2))
+    cited = re.findall(r"`agent-pr-flow\.md`, \"([^\"]+)\"", text)
+    assert cited
+    for section in cited:
+        assert section in sections, section
+
+
+def adr_numbers():
+    return [int(m.group(1)) for h in headings(ADR, 2) if (m := re.match(r"(\d+)\. ", h))]
+
+
+def test_adr_numbering():
+    numbers = adr_numbers()
+    assert numbers == list(range(1, len(numbers) + 1))
+
+
+@pytest.mark.parametrize("path", CITING, ids=lambda p: p.name if p.name != "SKILL.md" else p.parent.name)
+def test_adr_citations_exist(path):
+    """Citations written `docs/adr.md`, N name existing entries."""
+    numbers = set(adr_numbers())
+    cited = {int(n) for n in re.findall(r"`docs/adr\.md`, (\d+)", path.read_text(encoding="utf-8"))}
+    assert cited <= numbers, sorted(cited - numbers)
+
+
+def test_plans_folder():
+    assert (REPO / "docs" / "plans").is_dir()
+    assert not list((REPO / "plugins").glob("*/PLAN.md")), "plans go in docs/plans/"
+
+
+@pytest.mark.parametrize("path", [FLOW, ADR, *SKILLS, *sorted((REPO / "docs").rglob("*.md"))],
+                         ids=lambda p: str(p.relative_to(REPO)))
+def test_lf_endings(path):
+    assert b"\r\n" not in path.read_bytes()
