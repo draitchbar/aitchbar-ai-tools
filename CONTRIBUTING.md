@@ -4,8 +4,16 @@ aitchbar-ai-tools is shared for people to install and use. Issues and pull reque
 
 ## For collaborators
 
-- **Workflow:** a branch pushed to `draitchbar/aitchbar-ai-tools` (not a fork: fork PRs get no secrets, so the Claude review is skipped), a pull request, squash merge; `main` changes no other way. CI (`.github/workflows/ci.yml`) runs lint, the email check and the tests on Linux and Windows; Claude reviews each pull request (`claude-review.yml`). How to change the code (bash and Python rules, tests for every script or hook change, lint, LF line endings) is in `CLAUDE.md`.
+- **Workflow:** a branch pushed to `draitchbar/aitchbar-ai-tools` (not a fork: fork PRs get no secrets, so the Claude review is skipped), a pull request, squash merge; `main` changes no other way. CI (`.github/workflows/ci.yml`) runs lint, the email check and the tests on Linux and Windows; Claude reviews each pull request (`claude-review.yml`). How to change the code (bash and Python rules, tests for every script or hook change, lint, LF line endings) is in `AGENTS.md`.
 - **Before your first push,** switch on the hooks in your clone: `git config core.hooksPath .githooks`. They refuse pushes to `main` and commits with non-noreply emails. Never push with `--no-verify`.
-- **Anonymous commit emails:** turn on "Keep my email addresses private" in your GitHub email settings, and commit as your noreply address (`git config user.email <id>+<user>@users.noreply.github.com`). The squash commit on `main` uses your GitHub email. `Co-Authored-By` trailers likewise use noreply addresses only (an agent's own trailer is fine); no `Claude-Session:` trailers, which point into private sessions.
+- **Anonymous commit emails:** turn on "Keep my email addresses private" in your GitHub email settings, and commit as your noreply address (`git config user.email <id>+<user>@users.noreply.github.com`). The squash commit on `main` uses your GitHub email. Author, committer and every email in a commit message (`Co-Authored-By` trailers too) are GitHub noreply addresses, or `noreply@anthropic.com` / `noreply@github.com` (an agent's own trailer is fine); no `Claude-Session:` trailers or Claude session links, which point into private sessions. `scripts/check-commit-emails.sh` checks this in the pre-push hook and in CI.
 - **Nothing private in public places:** files, commits, branch names, PR text, issues and comments are public, and a push to a public repo can't be taken back, even by deleting the branch. Tests use made-up names and reserved domains (`example.com`, `.invalid`).
 - **Trust:** the checks run your branch's own copy of the workflows and scripts, with the repo's secrets. Changes to `.github/workflows/`, `.githooks/` and `scripts/` are reviewed by the owner before merging.
+
+## Coding agents
+
+The repo is developed from Claude Code and GitHub Copilot CLI alike, from the same files (`docs/adr.md`, 14): `AGENTS.md` (which `CLAUDE.md` imports), this file and the skills in `.claude/skills/`.
+
+- **Copilot CLI:** 1.0.117 or later. Trust the folder: the repo's settings, skills and instructions load only in a trusted folder. `/instructions` and `/skills list` show what loaded.
+- **Skills:** `/fix-issues-ai` and `/implement-feature-ai`, in either agent.
+- **Not here:** `--allow-all` or `--yolo`; `/delegate` and GitHub MCP write tools, which commit on GitHub past the pre-push hook.

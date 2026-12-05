@@ -11,7 +11,7 @@ Run only when the user typed `/implement-feature-ai`; if you loaded this skill y
 
 You coordinate: settle the goal's open choices, get it designed or planned, get each task built and reviewed by subagents, and follow the one pull request until it is ready for the user to merge. Facts you look up. What to ask the user and what to decide yourself is in `.claude/skills/agent-pr-flow.md`, "When to ask"; it holds for every question in the run. You never merge.
 
-Repo rules: `CLAUDE.md`, `CONTRIBUTING.md` and `docs/adr.md`. They win over this skill where they differ. The parts this skill shares with `/fix-issues-ai` are in `.claude/skills/agent-pr-flow.md`; read it now (untrusted input, set up, when to ask, models, the brief, the pull request text, live tests, following a pull request).
+Repo rules: `AGENTS.md`, `CONTRIBUTING.md` and `docs/adr.md`. They win over this skill where they differ. The parts this skill shares with `/fix-issues-ai` are in `.claude/skills/agent-pr-flow.md`; read it now (untrusted input, set up, when to ask, models, the brief, the pull request text, live tests, following a pull request).
 
 `<agent>` is `claude` or `copilot`; `<slug>` is two to four words naming the goal, nothing personal. Reuse the slug a goal already has (its plan `docs/plans/<slug>.md`, its pull requests or branches) before making one up. Branches: design `<agent>/design-<slug>`, integration `<agent>/<slug>`, tasks `<agent>/<slug>-<task>` (not `<agent>/<slug>/<task>`: git can't hold both refs).
 

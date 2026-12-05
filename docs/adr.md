@@ -146,12 +146,12 @@ wiki-tools is one caller, not a special case.
 **Cost.** A fake can drift from the real service. Recorded behaviour, `status` checks and live tests catch that.
 
 ## 10. A public repo with a fresh history and anonymous commits
-*2026-11-28.*
+*2026-11-28; the Claude push hook removed 2026-12-05 (entry 14).*
 
 **Decision.**
 - **History:** the repo went public from one cleaned commit. The old history stays in a private archive repo.
 - **Commit emails:** every author, committer and trailer email is a GitHub noreply address. `scripts/check-commit-emails.sh` checks this in the pre-push hook and as a required CI job.
-- **`main`:** protected by a ruleset. It requires a pull request and the `lint`, `emails` and `test` checks, and only squash merges are allowed. `.githooks/pre-push` and the Claude hook `.claude/hooks/no-push-main.sh` catch a push to `main` locally.
+- **`main`:** protected by a ruleset. It requires a pull request and the `lint`, `emails` and `test` checks, and only squash merges are allowed. `.githooks/pre-push` catches a push to `main` locally; the Claude hook that also did was removed on 2026-12-05 (entry 14).
 - **Review:** Claude reviews each pull request, with comments only.
 - **Contributors:** issues and pull requests are limited to collaborators.
 
@@ -202,3 +202,22 @@ Live checks run through the readers on the owner's real accounts. The owner is n
 **Why.** The owner uses both.
 
 **Cost.** The existing `onenote` and `proton` plugins don't meet this yet: their skills rely on `${CLAUDE_PLUGIN_ROOT}`, and the Proton hook has no `powershell` line. Copilot support is untested until a live run on Copilot.
+
+## 14. Two coding agents, one set of rules
+*2026-12-05.*
+
+**Decision.** The repo is developed from Claude Code and GitHub Copilot CLI alike.
+- **Rules:** `AGENTS.md` holds them; `CLAUDE.md` is the single line `@AGENTS.md`.
+- **Skills:** only in `.claude/skills/`, read by both agents.
+- **No file only one agent reads:** no `.github/copilot-instructions.md`, `.github/skills`, `.github/agents` or `.github/copilot/settings.json`; no symlinks; no repo agent hooks or committed permissions.
+- **Enforcement** stays where both agents meet it: the pre-push hook, CI and the review.
+- **Not used:** Copilot's cloud agent, `/delegate` and GitHub MCP write tools: they commit on GitHub past the push hook.
+
+**Why.** One source of truth. Imports, not symlinks, which don't work well on Windows. The same pattern as wiki-tools.
+
+**Turned down.**
+- Copies or symlinks of the rules files.
+- Copilot-only files.
+- A guard hook for both agents.
+
+**Cost.** Copilot reads the rules twice (harmless). Claude loses its in-session push block. Plugin hooks (the `proton` guard) are unaffected: this entry is about the repo's own agent files.
