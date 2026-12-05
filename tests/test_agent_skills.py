@@ -53,9 +53,9 @@ def test_skill_is_manual_only(path):
 
 @pytest.mark.parametrize("path", SKILLS, ids=lambda p: p.parent.name)
 def test_skill_reads_the_flow(path):
-    text = path.read_text(encoding="utf-8")
-    assert "`.claude/skills/agent-pr-flow.md`" in text
-    assert re.findall(r"`agent-pr-flow\.md`, \"([^\"]+)\"", text)
+    """Each skill names the shared flow; test_flow_citations_exist checks
+    the sections it cites."""
+    assert "`.claude/skills/agent-pr-flow.md`" in path.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("path", CITING, ids=lambda p: p.name if p.name != "SKILL.md" else p.parent.name)
@@ -89,7 +89,8 @@ def test_no_plan_in_a_plugin_folder():
     assert not list((REPO / "plugins").glob("*/PLAN.md"))
 
 
-@pytest.mark.parametrize("path", [FLOW, ADR, *SKILLS, *sorted((REPO / "docs").rglob("*.md"))],
+@pytest.mark.parametrize("path", [REPO / "CLAUDE.md", REPO / "README.md", FLOW, *SKILLS,
+                                  *sorted((REPO / "docs").rglob("*.md"))],
                          ids=lambda p: str(p.relative_to(REPO)))
 def test_lf_endings(path):
     assert b"\r\n" not in path.read_bytes()
