@@ -1,4 +1,4 @@
-"""The agent pull request skills and the docs they rely on (docs/adr.md, 11
+"""The agent pull request skills and the docs they rely on (ADR entries 11
 and 12): no scripts, so their structure is checked. The skills are
 manual-only with the guard line Copilot CLI needs; every section of
 agent-pr-flow.md a skill cites exists; every `docs/adr.md`, N citation names
@@ -55,11 +55,15 @@ def test_skill_is_manual_only(path):
 def test_skill_reads_the_flow(path):
     text = path.read_text(encoding="utf-8")
     assert "`.claude/skills/agent-pr-flow.md`" in text
+    assert re.findall(r"`agent-pr-flow\.md`, \"([^\"]+)\"", text)
+
+
+@pytest.mark.parametrize("path", CITING, ids=lambda p: p.name if p.name != "SKILL.md" else p.parent.name)
+def test_flow_citations_exist(path):
+    """`agent-pr-flow.md`, "Section" citations name existing sections."""
     sections = set(headings(FLOW, 2))
-    cited = re.findall(r"`agent-pr-flow\.md`, \"([^\"]+)\"", text)
-    assert cited
-    for section in cited:
-        assert section in sections, section
+    cited = set(re.findall(r"agent-pr-flow\.md`, \"([^\"]+)\"", path.read_text(encoding="utf-8")))
+    assert cited <= sections, sorted(cited - sections)
 
 
 def adr_numbers():
