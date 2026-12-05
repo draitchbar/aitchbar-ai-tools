@@ -27,7 +27,7 @@ CALL_LINE = re.compile(r'bash "\$\{CLAUDE_PLUGIN_ROOT\}/scripts/[A-Za-z0-9._-]+\
 BOOLEANS = {"disable-model-invocation", "user-invocable"}
 SLUG = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*")
 YAML_WORDS = {"true", "false", "null", "yes", "no", "on", "off", "y", "n"}
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+NONPRINT = re.compile("[^\x20-\x7e\x85\xa0-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")  # YAML 1.2 printable, no tab
 
 
 def skill_id(path):
@@ -81,15 +81,15 @@ def lint(text, folder):
     m = DESCRIPTION.fullmatch(fields.get("description") or "")
     if not m:
         errors.append('description is not one double-quoted scalar with only \\" and \\\\ escapes')
-    elif CONTROL.search(m.group(1)):
-        errors.append("description has a control character")
+    elif NONPRINT.search(m.group(1)):
+        errors.append("description has a character outside YAML's printable set")
     elif not 1 <= len(re.sub(r'\\(["\\])', r"\1", m.group(1))) <= 1024:
         errors.append("description is not 1-1024 characters")
     if "allowed-tools" in fields and not items:
         errors.append("allowed-tools has no items")
     errors += ["allowed-tools item is not one Bash(...) form: %r" % i for i in items if not BASH_ITEM.fullmatch(i)]
-    errors += ["allowed-tools item is not YAML-safe (`: `, ` #`, control character): %r" % i
-               for i in items if ": " in i or " #" in i or CONTROL.search(i)]
+    errors += ["allowed-tools item is not YAML-safe (`: `, ` #`, non-printable character): %r" % i
+               for i in items if ": " in i or " #" in i or NONPRINT.search(i)]
     body = lines[end + 1:]
     if any("!`" in line for line in body):
         errors.append("body has !` (Copilot runs no `!` commands)")
@@ -182,8 +182,9 @@ CALL = 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/demo.sh"\n'
     (DESC, "description: Say hi.", "not one double-quoted scalar"),
     (DESC, 'description: "Say\\nhi."', "not one double-quoted scalar"),
     (DESC, 'description: "Say "hi"."', "not one double-quoted scalar"),
-    (DESC, 'description: "Say\x00hi."', "control character"),
-    (DESC, 'description: "Say\x7fhi."', "control character"),
+    (DESC, 'description: "Say\x00hi."', "outside YAML's printable set"),
+    (DESC, 'description: "Say\x7fhi."', "outside YAML's printable set"),
+    (DESC, 'description: "Say\x80hi."', "outside YAML's printable set"),
     (DESC, 'description: ""', "not 1-1024"),
     (DESC, 'description: "%s"' % ("x" * 1025), "not 1-1024"),
     (DESC, 'description: "Run %s/scripts/demo.sh."' % ROOT, "outside allowed-tools items"),
@@ -194,6 +195,7 @@ CALL = 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/demo.sh"\n'
     (ITEM, "  - Bash(ok: bad)", "not YAML-safe"),
     (ITEM, "  - Bash(ok # bad)", "not YAML-safe"),
     (ITEM, "  - Bash(ok\tbad)", "not YAML-safe"),
+    (ITEM, "  - Bash(ok\uffffbad)", "not YAML-safe"),
     ("# Demo", "Today: !`date`", "body has !`"),
     ('demo.sh"\n```', 'demo.sh" status\n```', "not the call-form line"),
     ("Add the command", "See `%s/docs/setup.md`. Add the command" % ROOT, "not the call-form line"),
