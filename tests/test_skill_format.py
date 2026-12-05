@@ -24,6 +24,10 @@ ITEM_LINE = re.compile(r"  - (.+)")
 BASH_ITEM = re.compile(r"Bash\([^()]*\)")
 DESCRIPTION = re.compile(r'"((?:[^"\\]|\\["\\])*)"')
 CALL_LINE = re.compile(r'bash "\$\{CLAUDE_PLUGIN_ROOT\}/scripts/[A-Za-z0-9._-]+\.sh"')
+BOOLEANS = {"disable-model-invocation", "user-invocable"}
+SLUG = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*")
+YAML_WORDS = {"true", "false", "null", "yes", "no", "on", "off", "y", "n"}
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def skill_id(path):
@@ -47,6 +51,8 @@ def lint(text, folder):
     end = lines.index("---", 1)
     errors, fields, items, key = [], {}, [], None
     for n, line in enumerate(lines[1:end], 2):
+        if line != line.rstrip():
+            errors.append("line %d: trailing whitespace" % n)
         item, pair = ITEM_LINE.fullmatch(line), KEY_LINE.fullmatch(line)
         if item and key == "allowed-tools":
             items.append(item.group(1))
@@ -64,17 +70,26 @@ def lint(text, folder):
             errors.append("line %d: duplicate key %r" % (n, key))
         elif (value is None) != (key == "allowed-tools"):
             errors.append("line %d: %s needs %s" % (n, key, "a list of items, no value" if key == "allowed-tools" else "a value"))
+        elif key in BOOLEANS and value not in ("true", "false"):
+            errors.append("line %d: %s is not exactly true or false" % (n, key))
         fields.setdefault(key, value)
-    if fields.get("name") != folder:
-        errors.append("name %r is not the folder name %r" % (fields.get("name"), folder))
+    name = fields.get("name")
+    if name != folder:
+        errors.append("name %r is not the folder name %r" % (name, folder))
+    if not SLUG.fullmatch(name or "") or name in YAML_WORDS:
+        errors.append("name %r is not a plain lowercase slug" % name)
     m = DESCRIPTION.fullmatch(fields.get("description") or "")
     if not m:
         errors.append('description is not one double-quoted scalar with only \\" and \\\\ escapes')
+    elif CONTROL.search(m.group(1)):
+        errors.append("description has a control character")
     elif not 1 <= len(re.sub(r'\\(["\\])', r"\1", m.group(1))) <= 1024:
         errors.append("description is not 1-1024 characters")
     if "allowed-tools" in fields and not items:
         errors.append("allowed-tools has no items")
     errors += ["allowed-tools item is not one Bash(...) form: %r" % i for i in items if not BASH_ITEM.fullmatch(i)]
+    errors += ["allowed-tools item is not YAML-safe (`: `, ` #`, control character): %r" % i
+               for i in items if ": " in i or " #" in i or CONTROL.search(i)]
     body = lines[end + 1:]
     if any("!`" in line for line in body):
         errors.append("body has !` (Copilot runs no `!` commands)")
@@ -131,6 +146,8 @@ DESC = 'description: "Say \\"hi\\" with a back\\\\slash."'
 def test_valid_sample_passes():
     assert lint(VALID, "demo") == []
     assert lint(VALID.replace(DESC, 'description: "%s"' % ("x" * 1022 + '\\"\\\\')), "demo") == []
+    assert lint(VALID.replace(DESC, 'description: "---"'), "demo") == []
+    assert lint(VALID.replace("user-invocable: true", "user-invocable: false"), "demo") == []
 
 
 def test_crlf_file_fails(tmp_path):
@@ -145,16 +162,28 @@ CALL = 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/demo.sh"\n'
 
 @pytest.mark.parametrize("old, new, error", [
     ("---\nname", "name", "does not start with ---"),
+    ("---\nname", "\ufeff---\nname", "does not start with ---"),
     ("true\n---\n", "true\n", "no closing ---"),
     ("user-invocable", "argument-hint", "unknown key 'argument-hint'"),
     ("user-invocable", "name: demo\nuser-invocable", "duplicate key 'name'"),
     ("name: demo", " name: demo", "not `key: value`"),
+    ("name: demo", "name:\tdemo", "not `key: value`"),
+    ("name: demo", "name: demo ", "trailing whitespace"),
     ("name: demo", "name:", "name needs a value"),
     ("name: demo\n", "name: demo\n  - Bash(x)\n", "not `key: value`"),
     ("name: demo", "name: other", "not the folder name"),
+    ("name: demo", "name: true", "not a plain lowercase slug"),
+    ("name: demo", "name: Demo", "not a plain lowercase slug"),
+    ("user-invocable: true", "user-invocable: [true]", "not exactly true or false"),
+    ("user-invocable: true", "user-invocable: true # comment", "not exactly true or false"),
+    ("user-invocable: true", "user-invocable: \ttrue", "not exactly true or false"),
+    ("user-invocable: true", "user-invocable: true ", "trailing whitespace"),
+    ("user-invocable: true", "user-invocable: yes", "not exactly true or false"),
     (DESC, "description: Say hi.", "not one double-quoted scalar"),
     (DESC, 'description: "Say\\nhi."', "not one double-quoted scalar"),
     (DESC, 'description: "Say "hi"."', "not one double-quoted scalar"),
+    (DESC, 'description: "Say\x00hi."', "control character"),
+    (DESC, 'description: "Say\x7fhi."', "control character"),
     (DESC, 'description: ""', "not 1-1024"),
     (DESC, 'description: "%s"' % ("x" * 1025), "not 1-1024"),
     (DESC, 'description: "Run %s/scripts/demo.sh."' % ROOT, "outside allowed-tools items"),
@@ -162,6 +191,9 @@ CALL = 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/demo.sh"\n'
     (ITEM + "\n", "", "allowed-tools has no items"),
     (ITEM, "  - Bash(ok) shell(*)", "not one Bash(...) form"),
     (ITEM, "  - shell(*)", "not one Bash(...) form"),
+    (ITEM, "  - Bash(ok: bad)", "not YAML-safe"),
+    (ITEM, "  - Bash(ok # bad)", "not YAML-safe"),
+    (ITEM, "  - Bash(ok\tbad)", "not YAML-safe"),
     ("# Demo", "Today: !`date`", "body has !`"),
     ('demo.sh"\n```', 'demo.sh" status\n```', "not the call-form line"),
     ("Add the command", "See `%s/docs/setup.md`. Add the command" % ROOT, "not the call-form line"),
