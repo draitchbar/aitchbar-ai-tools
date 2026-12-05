@@ -38,7 +38,7 @@ Developing with Claude Code or GitHub Copilot CLI: [CONTRIBUTING.md](CONTRIBUTIN
 
 Changes go through pull requests; never push to `main`. Each PR gets:
 
-- CI: `python -m pytest tests` on Linux and Windows (Git Bash), Python 3.13, `ruff`, `shellcheck`, and the
+- CI: `python -m pytest tests` on Linux and Windows (Git Bash), the latest Python 3 (and PowerShell 7 on Windows), `ruff`, `shellcheck`, and the
   noreply email check on its commits.
 - A review by Claude, posted as PR comments (needs the repo secret `CLAUDE_CODE_OAUTH_TOKEN`).
 
