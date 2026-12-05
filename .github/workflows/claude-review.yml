@@ -42,7 +42,7 @@ jobs:
             PR NUMBER: ${{ github.event.pull_request.number }}
 
             Review this pull request. The PR branch is checked out in the working
-            directory. Read CLAUDE.md first: its rules are the review checklist.
+            directory. Read AGENTS.md and CONTRIBUTING.md first: their rules are the review checklist.
             Focus on:
             - Bugs and behaviour changes, including edge cases the tests miss.
             - Portability: scripts must run under Linux bash and Git Bash on
@@ -50,7 +50,7 @@ jobs:
               standard library only, 3.9+; LF line endings only.
             - Guardrails: anything that weakens the proton reader's allowlist
               (drive.py/drive.sh), its hook (guard.sh), or the push-to-main
-              guards (.githooks/pre-push, .claude/hooks/no-push-main.sh)
+              guard (.githooks/pre-push)
               without the commit message saying so.
             - A change to a plugin's scripts or hooks without a matching check
               in tests/test_*.py.
