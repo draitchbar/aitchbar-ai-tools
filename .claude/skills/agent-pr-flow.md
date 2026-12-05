@@ -17,25 +17,27 @@ The user wants the run autonomous. Ask a question only when both hold; decide ev
 
 **Always ask, confident or not,** and wait for the answer:
 - **The ADR:** adding an entry to `docs/adr.md`, changing one, or marking one superseded. An entry is written only after the user's yes.
-- **A large increase in maintenance cost or complexity:** a new mechanism (a hook, launcher, cache, background process or config file); a helper shared between scripts, or a new interface between them; options or flags callers must choose between; more than about 150 lines added to a plugin's code, tests excluded; or code out of proportion to the need. Give the estimate and a leaner alternative.
+- **A large increase in maintenance cost or complexity:** a new mechanism (a hook, launcher, cache, background process or config file); a helper shared between scripts, or a new interface between them; options or flags callers must choose between; a plugin's code growing by more than about 150 lines net, tests excluded (a change that shrinks it is the opposite of this); or code out of proportion to the need. Give the estimate and a leaner alternative.
 - **A reader's interface** changed other than by an addition: a new interface version (`docs/adr.md`, 5). It replaces the old one, which is not kept, and comes with a migration path for the repos that rely on it: what a caller changes, and `"interface": N` in the reader's `status`. Name no particular caller.
 - **A golden file** (`tests/proton/wiki-contract.golden`, `tests/onenote/*.golden`): changed only with such an interface change, never regenerated to make a test pass.
 
 Ask one question at a time, with your recommended answer worded so "yes" accepts it, and only the context needed to answer.
 
 ## Models
-Pick a subagent's model by the kind of work, not by its length:
+No model is named here: models change, and the session may run any of them. Every choice is relative to **the coordinator's model**, the one the user started the skill with. The coordinator's own model stays as the user set it.
 
-| Kind of work | Model (Claude Code's `model` for the subagent) |
-|---|---|
-| Mechanical and exactly specified: wording, a wrong reference, a comment; docs only, no script, hook or test logic | `haiku` |
-| A contained change in one script or skill, with a known cause and a clear fix, plus its test | `sonnet` |
-| A read-only safeguard (an allowlist, method table, scope check or hook); sign-in or token code; a reader's interface or a golden file; the push hooks or the email check; Windows or Git Bash behaviour; an open choice decided; a cause not yet found; a change across several scripts | `opus` |
-| Where the strongest is warranted: reviewing a design, an `opus` task or a whole build | `fable` |
+- **Implementers:** you decide, by how complex the task is, not by its length:
+  - mechanical and exactly specified work (wording, a wrong reference, a comment; docs only, no script, hook or test logic): a smaller, faster model than yours;
+  - a contained change in one script or skill, with a known cause and a clear fix, plus its test: a smaller model than yours, or your own;
+  - anything harder (a read-only safeguard; sign-in or token code; a reader's interface or a golden file; the push hooks or the email check; Windows or Git Bash behaviour; an open choice decided; a cause not yet found; a change across several scripts): your own model.
 
-Between two rows, take the stronger model: a failed attempt costs more than the model does. The coordinator's own model stays as the user set it.
+  Between two kinds, take the stronger model: a failed attempt costs more than the model does. Never put an implementer on the strongest model available, so that its reviewer can be stronger.
+- **Implementation reviews** (a task, the whole build): always on a **stronger model than the implementer's**.
+- **Design reviews:** on a model **at least as strong as yours**; a stronger one where available.
+- **Research, design and plan drafting, triage:** your own model.
+- **A retry** after a failed attempt: the next stronger model, still below its reviewer's.
 
-**Copilot CLI:** a skill can't set a subagent's model. Name the wanted model in the brief and accept what Copilot picks; before a step that needs a strong model, if the session runs a small one, say so, so the user can switch (`/model`).
+**Claude Code:** your own model is a subagent with no `model` override; a smaller or stronger one is a `model` the session offers. **Copilot CLI:** a skill can't set a subagent's model. Say in the brief what it needs, and before a step that needs a stronger model than the session runs, say so, so the user can switch (`/model`). For reviews use rubber duck (`/rubber-duck`), which picks a different model family; you may invoke it only when "Proactive invocation" is on in `/subagents`, otherwise ask the user to run `/rubber-duck <prompt>` with your prompt.
 
 ## The brief
 An implementer knows nothing but its brief (subagents don't see the conversation), so write all of it out. The skill adds what the task is; every brief also says:
@@ -67,7 +69,7 @@ Until it has green CI on its head (`lint`, `emails`, `test` on Linux and on Wind
 - **CI red:** find the cause and fix it, through the implementer (send it the failure) or yourself on that branch. Never skip or disable a test, push an empty commit, or re-run more than once.
 - **Review findings:** check each against the code. Fix what is real and in proportion; answer the others on the pull request with what you found. A finding about security or a weakened safeguard goes to the user.
 - **Conflict** (another pull request merged first): merge `origin/main` into the branch; no rebase or force-push.
-- **A failed attempt** (the work was wrong, not a slip in the brief): retry once on the next stronger model, with what went wrong in the brief. Already on the strongest the skill allows: stop and tell the user.
+- **A failed attempt** (the work was wrong, not a slip in the brief): retry once on the next stronger model ("Models"), with what went wrong in the brief. When no stronger model is left below its reviewer's: stop and tell the user.
 - **Experiments:** after two approaches to the same problem have failed, stop and report what was tried; don't pile up attempts on the branch.
 
 Merging is the user's: never merge, approve, or delete the pull request's branch.
