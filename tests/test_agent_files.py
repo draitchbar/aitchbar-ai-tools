@@ -13,7 +13,7 @@ from conftest import REPO
 
 ONE_AGENT_ONLY = [".github/copilot-instructions.md", ".github/instructions", ".github/skills",
                   ".github/agents", ".github/mcp.json", ".github/copilot/settings.json",
-                  ".agents", "GEMINI.md", ".claude/CLAUDE.md", ".claude/hooks"]
+                  ".github/hooks", ".agents", "GEMINI.md", ".claude/CLAUDE.md", ".claude/hooks"]
 NAMING_RULES = [*sorted((REPO / ".claude" / "skills").glob("*/SKILL.md")),
                 REPO / ".claude" / "skills" / "agent-pr-flow.md",
                 REPO / ".github" / "workflows" / "claude-review.yml"]
@@ -28,9 +28,9 @@ def test_claude_md_is_the_import():
 
 
 def test_agents_md_imports_contributing():
-    agents = (REPO / "AGENTS.md").read_text(encoding="utf-8")
-    assert "@CONTRIBUTING.md" in agents.split("\n")
-    size = len(agents.encode()) + (REPO / "CONTRIBUTING.md").stat().st_size
+    agents = (REPO / "AGENTS.md").read_bytes()
+    assert b"@CONTRIBUTING.md" in agents.split(b"\n")
+    size = len(agents) + len((REPO / "CONTRIBUTING.md").read_bytes())
     assert size < 8192, "AGENTS.md with CONTRIBUTING.md is %d bytes; keep the rules short" % size
 
 
