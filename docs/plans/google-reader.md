@@ -112,7 +112,7 @@ Each skill covers its own service's commands (plus `status` and `signin`); what 
 - **Hook:** `hook.decide(payload)` table: allowed forms, refused forms, false-positive cases (`gws-notes`, `my_gws`, the plugin's own paths), config folder via Read, Grep, Glob, Write and patch, Copilot spellings; end to end through the real `hooks.json` lines: `command` under bash, dash and Git Bash (Windows CI), `powershell` under `pwsh` (Windows CI; add `pwsh` to the job if missing): the prefilter fast path, one deny, a missing Python → exit 2.
 - **Golden** `tests/google/wiki-contract.golden`: a transcript (command, exit code, stdout) of every command against the fake, through the real entry, including refusals. **Changed only together with wiki-tools' `google-drive` and `gmail` contracts.**
 - One end-to-end run of `google.py` through `python3`/`py -3` with a path holding a space and a non-ASCII character.
-- `.env` refusal from a parent folder; the version check at the top of `google.py` with a patched `sys.version_info` (CI runs 3.13 only).
+- `.env` refusal from a parent folder; the version check at the top of `google.py` with a patched `sys.version_info` (CI runs the latest Python 3 only).
 
 ### 1.11 Rule changes in aitchbar-ai-tools (`AGENTS.md` (then `CLAUDE.md`), an agent file: accepted by the owner, 2026-12-03)
 - (a) `tests/google/wiki-contract.golden` is what wiki-tools' `google-drive` and `gmail` contracts rely on; change it only together with them. (b) The `google` reader's read-only rests on its fixed GET-only method table and its hook (the sign-in may hold write scopes); don't weaken them without saying so in the commit. (c) The `google` plugin is disabled in this repo. (d) The launcher clause of 1.3.
