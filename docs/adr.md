@@ -1,0 +1,204 @@
+# Architecture decisions
+
+The decisions that shape this repo, numbered. An entry is never renumbered or deleted: a replaced decision is marked "Superseded by N", and a change to one is written into it with its date. Decisions inside a single pull request stay in its description (the squash commit on `main`); only decisions that shape the repo come here. Plans live in `docs/plans/` until their work is done.
+
+Each entry: the decision, why, the alternatives turned down, and what it costs.
+
+## 1. A plugin marketplace, installed from GitHub or a local clone
+*2026-11-07; both install routes required since 2026-12-05.*
+
+**Decision.** The repo is a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`), one folder per plugin under `plugins/`. Every plugin must work when installed either way:
+- **From GitHub:** `/plugin marketplace add draitchbar/aitchbar-ai-tools`, then `/plugin install <plugin>@aitchbar-ai-tools`. The plugin then runs from Claude Code's plugin cache.
+- **From a local clone:** the clone added as a directory marketplace, updated with `git pull`.
+
+A plugin therefore never assumes where it's installed. It finds its own files through `${CLAUDE_PLUGIN_ROOT}`, or relative to the script that's running, and its README gives both routes.
+
+**Why.**
+- **GitHub:** the usual route for anyone, and no clone to keep.
+- **A clone:** lets a change be tried on every machine before it's merged. It's also what wikis need today: wiki-tools' guard refuses every command that names `.claude/plugins/`, so a reader installed from GitHub can't be called from inside a wiki until wiki-tools allows it.
+
+**Turned down.** Supporting one route only: clone-only made GitHub installs second-class, and GitHub-only would break wikis today.
+
+**Cost.**
+- Both routes are tested by hand, not in CI.
+- A permission rule written with a clone's absolute path doesn't match a GitHub install, so a README that gives such a rule gives one for each route.
+- The Proton README describes the clone route only, until it's brought in line.
+
+## 2. Each plugin stands alone
+*2026-11-07.*
+
+**Decision.** A plugin shares no file, script or helper with another plugin, and doesn't depend on one. Something two plugins need, such as the Python launcher, is copied, not shared. Tests are per plugin, with fakes in `tests/<plugin>/`.
+
+**Why.** A plugin can't reliably find another plugin's folder. Coupled plugins can no longer be read, tested or changed alone.
+
+**Turned down.** A shared helper library. A dependency from wiki-tools' `wiki` plugin on a reader here: it would need cross-marketplace dependencies and would couple the two repos.
+
+**Cost.** Copies can drift, and a fix in one copy has to be carried to the others by hand.
+
+## 3. Bash and standard-library Python, on Linux and Windows
+*2026-11-07; Python everywhere since 2026-11-29 (entry 6).*
+
+**Decision.**
+- Shell scripts are POSIX-style bash that runs under Linux bash and Git Bash on Windows, without `jq` or GNU-only flags.
+- Python is standard library only, 3.9 or later, started through a launcher that fails closed: it looks for a suitable interpreter on every call and refuses to run without one.
+- Files use LF line endings, because Windows machines load the plugins straight from their clone.
+
+**Why.** The same clone serves Linux and Windows. A standard-library-only plugin has nothing to install. The launcher doesn't cache the interpreter it found, because a cache file outside the plugin folder would be an unguarded file deciding what a pre-approved command runs.
+
+**Turned down.**
+- PowerShell readers: the OneNote reader was rewritten from PowerShell (entry 6).
+- Caching the interpreter path.
+- A plugin `bin/` command: a bare name can be shadowed on `PATH`.
+
+**Cost.** CI runs Python 3.13 only (since 2026-11-28), so nothing checks the stated 3.9 minimum; that was accepted. Starting the launcher costs about 0.1–0.3 s per call on Windows.
+
+## 4. Readers are read-only through guardrails, not a security boundary
+*2026-11-07 (Proton), 2026-11-29 (OneNote), 2026-12-04 (Google).*
+
+**Decision.** Every reader is read-only. Read-only rests on layers in the plugin itself:
+- **What the reader sends:** an allowlist of operations (Proton), or fixed GET-only requests (OneNote, Google). Caller text reaches the service only as checked IDs and paths.
+- **A scope check,** where the service offers read-only credentials. OneNote accepts `Notes.Read` and nothing more. Google accepts any sign-in that can read (entry 8).
+- **The plugin's own `PreToolUse` hook,** where the service's CLI could write. It keeps the model from running the CLI directly or touching its config, in every session where the plugin is enabled.
+
+A change that weakens any of these says so in its commit message. A repo whose own edits the hook would refuse, such as this one and wiki-tools, disables the plugin in its `.claude/settings.json`.
+
+**Why.** Proton has no read-only credentials, and the Google sign-in is kept broad (entry 8). Putting read-only in the plugin makes it hold in every session, not only inside wikis.
+
+**Turned down** (for Proton, 2026-11-07):
+- a separate reader account with the folders shared as viewer;
+- deny rules in user settings, which a full path or `env` gets past;
+- a separate OS user or sandbox, out of proportion.
+
+**Cost.** These are guardrails: text matching misses a quoted or renamed command, a variable or a copied binary. The Proton hook matches its CLI name anywhere in a call, which brings false positives in repos that discuss the CLI.
+
+## 5. Readers are general, with a versioned public interface
+*2026-11-07; reworded 2026-12-05: the repo depends on no caller.*
+
+**Decision.** The readers know nothing of their callers. A caller passes the scope (Proton's `--root`, the folder or label to read) and gets task-level commands with fixed output.
+
+**The interface** is a reader's:
+- commands and arguments;
+- output fields and format;
+- exit codes and `status` fields;
+- the formats its golden files pin: `tests/proton/wiki-contract.golden`, `tests/onenote/*.golden`, and for Google, once built, `tests/google/wiki-contract.golden`.
+
+**How it changes:**
+- Within one interface version it only grows: new commands or fields.
+- Renaming, removing or changing the meaning of anything is a new interface version.
+- A new version replaces the old one in the same pull request; old interfaces are not kept. It always comes with a **migration path for the repos that rely on it**: what a caller changes, and how it can tell which version it has: an `"interface": N` field in the reader's `status`. No reader has it yet; one gets it with its first new interface version (the Google plan has it from the start). The path goes in the pull request and in the reader's README.
+- A golden file changes only with such a change, and is never regenerated to make a test pass.
+
+wiki-tools is one caller, not a special case.
+
+**Why.** A reader is useful in any session and to any repo. Keeping callers out of the reader puts a change in a CLI in one place, and an interface that only grows within a version lets callers rely on it without coordinating every change.
+
+**Turned down.** A reader that reads a caller's own files, such as a wiki's instance file. That is stronger, because a session can't choose its own scope, but it couples the reader to that caller. Passing the scope as an argument was accepted as weaker: leaving a root out is a scope slip, not a write.
+
+**Cost.** An interface change costs a design pass and a migration path. Callers still have to make their side of it.
+
+## 6. OneNote: one reader in Python
+*2026-11-29.*
+
+**Decision.** One read-only OneNote reader, `plugins/onenote`, in standard-library Python. It replaced the earlier PowerShell reader here and a personal Graph-SDK reader.
+- **Format:** `page.txt` keeps the earlier reader's format byte for byte. The goldens were rendered by that reader and are never regenerated from `onenote.py`.
+- **Accounts:** one per machine, a personal one or a work one through the user's own app registration.
+- **Tokens:** encrypted with DPAPI on Windows, a `600` file in a `700` folder on Linux.
+- **Requests:** GET-only to `graph.microsoft.com`, with a check on every hop; attachments only from Graph's OneNote resource links.
+
+**Why.** It was two readers for one job, with PowerShell tying them to Windows.
+
+**Cost.** Reproducing .NET's text rules in Python, pinned by the goldens. On Linux the token is unencrypted and relies on disk encryption.
+
+## 7. Proton: the official CLI behind the reader
+*2026-11-07, replacing a 2026-11-01 choice of a third-party MCP server.*
+
+**Decision.** `plugins/proton` reads Proton Drive through the official `proton-drive` CLI:
+- **Allowlisted operations:** `list`, `info`, `size` and single-file `download`, plus its own `changed` walk and `status`.
+- **Download target:** downloads only below the user cache folder.
+- **Walk:** since 2026-11-09, the walk lists up to 6 folders at once. Output order and messages stay as before, and subfolders get no separate `info` call.
+
+**Why.** The plugin can carry the safeguards that third-party servers lacked (entry 4). The walk was slow: about 3.5 s per folder, one after another.
+
+**Cost.** The CLI's output and syntax are recorded and checked (`status`), so a CLI update can stop the reader until it's reviewed.
+
+## 8. Google: a reader on gws that accepts a broader sign-in
+*2026-12-03; scope rule changed 2026-12-04. Planned, not built: plan in `docs/plans/google-reader.md`.*
+
+**Decision.**
+- **One plugin,** `google`: a shared core with a module and a skill per service (Drive, Gmail), built on the `gws` CLI.
+- **The gate:** the sign-in isn't narrowed to read-only. A command runs when its service has a read scope, and `status` reports the write-capable scopes under `"writable"`.
+- **Read-only** then rests on the reader's fixed GET-only method table and the plugin's hook (entry 4).
+- **Not named `gws`:** the hook and wiki-tools' guard refuse that word.
+
+**Why.** The owner keeps the existing sign-in for other uses of `gws`. One shared sign-in serves every service, and the runner, gate and hook can't be shared across plugins (entry 2).
+
+**Turned down.** An exact allowlist of read-only scopes, which would have required a read-only re-sign-in. A plugin per service.
+
+**Cost.** The token can write, send and delete. Getting past the hook, or a bug in the reader, could change Drive or send mail.
+
+## 9. Tests use fakes; live tests are the owner's
+*2026-11-07.*
+
+**Decision.** Tests never call a real CLI or account. They run against fakes in `tests/<plugin>/`, in-process where they can (faster under Git Bash on Windows, 2026-11-29). Anything that needs a real account is a live test: the owner signs in and runs the steps, and an agent reads only output with account details hidden. Any change to a plugin's scripts or hooks comes with a test.
+
+**Why.** No account data in a public repo or in CI, and tests that run the same on every machine.
+
+**Cost.** A fake can drift from the real service. Recorded behaviour, `status` checks and live tests catch that.
+
+## 10. A public repo with a fresh history and anonymous commits
+*2026-11-28.*
+
+**Decision.**
+- **History:** the repo went public from one cleaned commit. The old history stays in a private archive repo.
+- **Commit emails:** every author, committer and trailer email is a GitHub noreply address. `scripts/check-commit-emails.sh` checks this in the pre-push hook and as a required CI job.
+- **`main`:** protected by a ruleset. It requires a pull request and the `lint`, `emails` and `test` checks, and only squash merges are allowed. `.githooks/pre-push` and the Claude hook `.claude/hooks/no-push-main.sh` catch a push to `main` locally.
+- **Review:** Claude reviews each pull request, with comments only.
+- **Contributors:** issues and pull requests are limited to collaborators.
+
+**Why.** Earlier commits carried personal names and addresses, and GitHub keeps old commits reachable after a force push.
+
+**Turned down.**
+- Rewriting the history.
+- A personal-data scan like wiki-tools': anonymous emails were enough here.
+- Checking emails in the Claude review: it reads only the diff (2026-11-28, #3).
+- A `SECURITY.md` with private vulnerability reporting: there is one contributor.
+
+**Cost.** The repo's earlier history and its design notes aren't public.
+
+## 11. Plans, decisions and work that needs a plan
+*2026-12-05.*
+
+**Decision.**
+- **Plans** go in `docs/plans/<slug>.md` and are deleted when their work is done.
+- **Decisions that shape the repo** go in this file, written with the last task of the work that made them. Smaller decisions stay in the pull request description.
+- **Too big to fix:** an issue that is worth doing but needs a plan first gets the `needs-plan` label and a comment saying why, and stays open. There is no roadmap file.
+
+**Why.** One place for each: plans while work is open, decisions afterwards. A label is lighter than a roadmap file edited by pull request.
+
+**Turned down.** Plans inside plugin folders (the Google plan moves to `docs/plans/`). A `docs/roadmap.md`, as in wiki-tools. One file per decision under `docs/adr/`.
+
+## 12. The agent pull request skills are this repo's own
+*2026-12-05.*
+
+**Decision.** `fix-issues-ai` and `implement-feature-ai` are adapted from wiki-tools as project skills in `.claude/skills/`, written for this repo: its commands, CI jobs, golden files and readers named directly. What they share is in `.claude/skills/agent-pr-flow.md`. `implement-feature-ai` keeps its design step: a reviewed design pull request, merged before any code, with designs graded on maintenance cost first.
+
+They run on their own and ask the owner only when they aren't confident and the choice is hard to revert. They always ask before:
+- adding or changing an entry in this file;
+- a large increase in maintenance cost or complexity: a new mechanism, a shared helper, new options, or more than about 150 lines.
+
+Live checks run through the readers on the owner's real accounts. The owner is needed only to sign in.
+
+**Why.** A general `dev` plugin that described each repo through a profile was tried and closed on 2026-12-04, as too dependent on the details of the repo for what it gave.
+
+**Turned down.** The general plugin. A third skill for designs. A roadmap file. Asking about every choice, which wiki-tools tried first and dropped.
+
+**Cost.** The skills name this repo's commands and files, so a change to CI, a plugin's layout or a safeguard may need a matching change in `agent-pr-flow.md`.
+
+## 13. Copilot CLI is a target alongside Claude Code
+*2026-12-04.*
+
+**Decision.** New plugins and agent files are written for Claude Code and GitHub Copilot CLI. Hooks have a `powershell` line next to the `command` line, hooks read both clients' tool names, and skills give Copilot a direct command where it doesn't substitute `${CLAUDE_PLUGIN_ROOT}`.
+
+**Why.** The owner uses both.
+
+**Cost.** The existing `onenote` and `proton` plugins don't meet this yet: their skills rely on `${CLAUDE_PLUGIN_ROOT}`, and the Proton hook has no `powershell` line. Copilot support is untested until a live run on Copilot.

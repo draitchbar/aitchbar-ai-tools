@@ -51,6 +51,9 @@ plugins/<name>/                   one folder per plugin
   scripts/
   README.md                       install and usage guide
 scripts/check-commit-emails.sh    the noreply email check (pre-push hook and CI)
+docs/adr.md                       the decisions that shape the repo, numbered
+docs/plans/                       plans for work not yet done
+.claude/skills/                   this repo's agent skills: /fix-issues-ai, /implement-feature-ai
 tests/                           the plugins' tests (pytest), with fakes in tests/<plugin>/
 ```
 

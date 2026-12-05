@@ -1,7 +1,7 @@
-"""The wiki contract's golden transcript, through drive.sh as a wiki runs it.
-wiki-tools' proton-files contract (plugins/wiki/sources/proton-files/SOURCE.md
-there) relies on these outputs.
-Change the golden file only together with that contract."""
+"""The proton reader's golden transcript, through drive.sh as a caller runs
+it: it pins the reader's interface (docs/adr.md, 5). Change the golden file
+only with an interface change: additions within a version, anything else a
+new version with a migration path for the repos that rely on the reader."""
 
 import difflib
 
