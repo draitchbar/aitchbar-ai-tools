@@ -22,8 +22,8 @@ Tags:
 1. It installs from the marketplace in both clients, from GitHub and from a local clone.
 2. Its skills run in both clients (for readers: offline `status` at least, and the plugin's own feature checks).
 3. For proton: the guard blocks the CLI on both clients, and an unrelated call is never blocked by a healthy guard.
-4. `python -m pytest tests`, `ruff check .` and `shellcheck` are green in CI on Linux and Windows, including the
-   new Python 3.9 job and the mandatory pwsh 7 run (section 3.8).
+4. `python -m pytest tests`, `ruff check .` and `shellcheck` are green in CI on Linux and Windows (latest Python 3),
+   including the mandatory pwsh 7 run (section 3.8).
 5. Its README claims a client and OS only where its live run passed (D8), and the ADR changes it makes true are
    approved and landed (D9).
 
@@ -42,7 +42,7 @@ shared code between plugins (ADR 2).
 | D4 | Staged reader on Copilot/Windows: onenote ships its direct `py -3` reader in its own PR; proton PR 1 is guard-only, proton PR 2 adds the reader. | proton PR 1 fixes a session-bricking bug and must not wait for reader work. Shared: launch syntax, quoting tests, live procedure; not code. |
 | D5 | Copilot approves reads per call. **No allow/auto-approve hook** in any plugin. Docs mention session approval and `--allow-tool`. | An allow hook approves text, not the executable `py`/`bash`/PATH resolve to; a crashing PreToolUse hook bricks Copilot sessions [LIVE]. |
 | D6 | No Python version check in the readers' direct launch (`onenote.py`, `drive.py`). Docs state Python 3.9+ as a Copilot prerequisite. Supersedes an earlier in-reader version gate. | Readers are read-only, so an old Python gives a raw error, never a write. The check stays in the `.sh` launchers' probe. |
-| D7 | PowerShell 7.x is assumed. CI adds a Python 3.9 job and a mandatory pwsh 7 run on Windows. Windows PowerShell 5.1 is not supported: no CI run, no live case. The skill keeps its cheap pwsh 7.3+ / `Windows`-or-`Standard` check. | pwsh 7.0-7.2 pass native arguments in Legacy mode, which drops empty arguments and splits at embedded `"` [DOC]. |
+| D7 | PowerShell 7.x is assumed. CI requires pwsh 7 on Windows (amended 2026-12-05: no Python 3.9 job; CI runs the latest Python 3). Windows PowerShell 5.1 is not supported: no CI run, no live case. The skill keeps its cheap pwsh 7.3+ / `Windows`-or-`Standard` check. | pwsh 7.0-7.2 pass native arguments in Legacy mode, which drops empty arguments and splits at embedded `"` [DOC]. |
 | D8 | Each plugin's README claims a Copilot OS only after that plugin's live runs pass on it. | Claims follow evidence; ADR 13 says Copilot is untested until a live run. |
 | D9 | ADR changes are drafted here (section 6), worded finally after the live runs, and land, after owner approval, in the PR that makes them true. | No ADR describes something not yet built. |
 | OD1 | proton: no usable Python → fail closed (every guarded call denied). | Parity on both clients; a reduced text-only guard (turned down in review) bricked sessions in `proton` directories. |
@@ -251,8 +251,8 @@ payloads, no sign-in output (URLs, codes, tokens, account or tenant names), no p
 
 ### 3.8 CI changes (shared-infra PR; `.github/workflows/` is owner-reviewed)
 
-- **Python 3.9 job:** the full suite on `ubuntu-latest`, Python 3.9, pytest 8.4.2. A test that can't run on 3.9 is
-  fixed, not skipped. Closes ADR 3's "nothing checks the stated 3.9 minimum".
+- **Latest Python:** lint and test run on `"3.x"` with `check-latest`, on Linux and Windows. No Python 3.9 job: the
+  "3.9 or later" promise stays unchecked, as ADR 3's Cost line says.
 - **Mandatory pwsh 7 on Windows:** on `windows-latest`, pwsh-dependent tests (hook `powershell` lines, the quoting
   matrix) **fail instead of skip** when `CI` is set; a test asserts `pwsh` reports 7.3 or later [ASSUMED: the image
   ships it]. Elsewhere they skip without `pwsh`.
@@ -364,8 +364,10 @@ rerun; else raise the floor.
   3. When notified or told the user signed in, read that shell's output by `shellId`, then run `status`.
   4. **Terminal fallback:** if async isn't available, **the shell is gone, or reading it fails**, ask the user to
      run the header's terminal sign-in line in their own terminal (PowerShell 7 on Windows, never cmd.exe; bash on
-     Linux), `signin --device` or, after a refused `--start`, `signin --browser`; then run `status`. Claude's
-     terminal line is `bash "${CLAUDE_PLUGIN_ROOT}/scripts/onenote.sh" signin --browser`, as today.
+     Linux), `signin --device` or, after a refused `--start`, `signin --browser`; then run `status`. In Claude the
+     skill tells the model to append `signin --browser` to the call form it already resolved (the bare
+     `bash "${CLAUDE_PLUGIN_ROOT}/scripts/onenote.sh"` line), so the skill body never carries the root token with
+     arguments.
 
   Terminal-only variant (O8(b)): if F3 fails in any Copilot lane, the Copilot part drops steps 1-3 and always uses
   step 4; Claude keeps steps 1-4.
@@ -439,7 +441,8 @@ claimed lane on the GitHub route; F10; F3, F6, F9 recorded.
   - `session-start` prints the Copilot header. On Linux the call line is `bash '<root>/scripts/drive.sh'`, with
     bash quoting. On Windows it is "no command offered: the Proton Drive reader isn't available in Copilot CLI on
     Windows yet".
-- `skills/drive/SKILL.md`: quoted description; the precedence in 3.4; `allowed-tools` unchanged. On Windows a
+- `skills/drive/SKILL.md`: quoted description; the precedence in 3.4; `allowed-tools` unchanged. Claude's call form
+  stays the one bare `bash "${CLAUDE_PLUGIN_ROOT}/scripts/drive.sh"` line; the examples elsewhere in the body write `{drive} <command> ...`, arguments after that resolved call form (3.9: no root token with arguments). On Windows a
   failed 7.3+/Standard check points only to the README section "Copilot CLI on Windows" (3.5).
 - `README.md` covers:
   - install from GitHub and from a clone, in both clients (L13 checks the GitHub route);
@@ -683,7 +686,7 @@ Claude's Markdown exemption.
 | # | PR | Scope | Gate | Lands with it (D9, after owner approval) |
 |---|---|---|---|---|
 | 0 | **design** | This document as `docs/plans/copilot-dual-client.md`, sanitised (no private names, paths or evidence). | Owner review and merge **before any code** (ADR 12: a reviewed design pull request, merged before any code). No CI change, no live run. | No ADR or AGENTS.md change. |
-| 1 | **shared-infra** | `ci.yml`: Python 3.9 job, mandatory pwsh 7 on Windows (3.8). `tests/test_skill_format.py` with all three plugins' skills in `PENDING` (3.9). `docs/live-tests.md` (3.7). A short interim note in `plugins/proton/README.md`: on Copilot CLI on Windows the plugin bricks sessions until the fix; disable it (3.11). | CI green incl. the new jobs; owner review (workflow change). No live run. | ADR 3 Cost line (CI); ADR 15. AGENTS.md: the CI description names Python 3.9 and pwsh 7. |
+| 1 | **shared-infra** | `ci.yml`: latest Python 3, mandatory pwsh 7 on Windows (3.8). `tests/test_skill_format.py` with all three plugins' skills in `PENDING` (3.9). `docs/live-tests.md` (3.7). A short interim note in `plugins/proton/README.md`: on Copilot CLI on Windows the plugin bricks sessions until the fix; disable it (3.11). | CI green incl. the pwsh check; owner review (workflow change). No live run. | ADR 3 Cost line (CI); ADR 15. AGENTS.md: the CI description names the latest Python 3 and pwsh 7. |
 | 2 | **misc** | Section 4.1; root README/marketplace wording if misc is the first verified Copilot claim (3.10). | misc gate (4.1). Proves the live procedure end to end. | ADR 1 install routes only (no header text); ADR 13 status line for misc. The root wording and ADR 1 routes move to whichever plugin PR is verified first if misc stalls. |
 | 3 | **proton PR 1** (guard) | Section 4.3 PR 1. | proton PR 1 gate (4.3), including L7/L8 on Copilot/Linux and Claude, both routes. | ADR 1 header discovery; ADR 3 "hooks have a PowerShell 7 line"; ADR 4; ADR 13 conventions and proton status (Linux; Windows guard only). AGENTS.md: the read-only rule names `hook.py` (started by `guard.sh`) instead of `guard.sh`, and the "proton is documented for a clone only" remark goes. |
 | 4 | **onenote** | Section 4.2. | onenote gate (4.2). | ADR 3 direct-launch bullet (without the proton sentence); ADR 13 onenote status. AGENTS.md: the "started through a launcher that fails closed" rule gains "or, in Copilot CLI, launched directly as ADR 3 says". |
@@ -723,9 +726,9 @@ its PR's live run proved.
   "The Proton README describes the clone route only, until it's brought in line."
 
 **ADR 3 (amend).**
-- *With shared-infra (Cost):* replace "CI runs Python 3.13 only (since 2026-11-28), so nothing checks the stated
-  3.9 minimum; that was accepted." with "CI runs the suite on Python 3.13 (Linux, Windows) and 3.9 (Linux), and
-  pwsh 7 on Windows (since `<date of merge>`)."
+- *With shared-infra (Cost; landed 2026-12-05):* replace "CI runs Python 3.13 only (since 2026-11-28), so nothing
+  checks the stated 3.9 minimum; that was accepted." with "CI runs the latest Python 3 only, plus PowerShell 7 on
+  Windows (since 2026-12-05), so nothing checks the stated 3.9 minimum; that was accepted."
 - *With proton PR 1 (Decision):*
   > - **Hooks have a PowerShell 7 line** next to the bash line; guard hooks launch through a fail-closed path.
   >   Windows PowerShell 5.1 is not supported.
@@ -770,7 +773,7 @@ its PR's live run proved.
 - *With proton PR 2:* the proton Windows status line. Only then, and only if every claimed cell has passed
   (none deferred), remove "don't meet this yet" and "Copilot support is untested until a live run on Copilot".
 
-**ADR 15 (new; lands with shared-infra, dated `<date of merge>`). Client support is claimed per plugin, per OS, after a live run.**
+**ADR 15 (new; landed with shared-infra, 2026-12-05). Client support is claimed per plugin, per OS, after a live run.**
 > **Decision.** A plugin's README names a client and OS only after that plugin passed the live procedure in
 > `docs/live-tests.md` on it: disposable client profiles, a pinned Copilot version starting at the floor 1.0.117,
 > both install routes against the pull request's own commit, and a byte comparison of the loaded files. Results go

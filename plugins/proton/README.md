@@ -17,6 +17,8 @@ This is a guardrail, not a security boundary: it matches text, so a deliberately
 | Linux | Tests pass against the fake CLI; the earlier Bash reader passed a real session 2026-11-07, the Python reader not yet |
 | Windows (Git Bash) | Tests pass against the fake CLI; no real session yet |
 
+**Copilot CLI on Windows, for now:** until the fix lands, this plugin's hook denies every tool call there and bricks the session. Keep it disabled in Copilot CLI on Windows: from a terminal outside the session, `copilot plugin disable proton@aitchbar-ai-tools`, then restart. Other scopes and a repository that enables it: [the recovery table](../../docs/plans/copilot-dual-client.md#311-recovery-settingslocaljson-per-client).
+
 ---
 
 ## 1. Install the CLI and sign in (once per machine)
