@@ -14,7 +14,7 @@ SKILLS_DIR = REPO / ".claude" / "skills"
 FLOW = SKILLS_DIR / "agent-pr-flow.md"
 ADR = REPO / "docs" / "adr.md"
 SKILLS = sorted(SKILLS_DIR.glob("*/SKILL.md"))
-CITING = SKILLS + [FLOW, REPO / "CLAUDE.md"]
+CITING = SKILLS + [FLOW, REPO / "AGENTS.md"]
 
 
 def frontmatter(path):
@@ -89,7 +89,7 @@ def test_no_plan_in_a_plugin_folder():
     assert not list((REPO / "plugins").glob("*/PLAN.md"))
 
 
-@pytest.mark.parametrize("path", [REPO / "CLAUDE.md", REPO / "README.md", FLOW, *SKILLS,
+@pytest.mark.parametrize("path", [REPO / "AGENTS.md", REPO / "CLAUDE.md", REPO / "CONTRIBUTING.md", REPO / "README.md", FLOW, *SKILLS,
                                   *sorted((REPO / "docs").rglob("*.md"))],
                          ids=lambda p: str(p.relative_to(REPO)))
 def test_lf_endings(path):

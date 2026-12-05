@@ -1,9 +1,9 @@
 # Plan: the `google` reader plugin (read-only Google Drive and Gmail through `gws`)
 
-Part 1 of wiki-tools' design `docs/plans/gws-reader.md` (draitchbar/wiki-tools PR #194; the owner approved it 2026-12-03). It covers everything this repo builds. The wiki side (steps W0, D and G) is wiki-tools' work and depends only on the interface fixed here (1.3, 1.5, the golden in 1.10). Owner decisions already taken: one plugin `google`, with a module and a skill per service (`google:drive`, `google:gmail`; Google Tasks later, not in this plan); the scope check (1.4: the exact allowlist approved 2026-12-03 was replaced on 2026-12-04 by "a read scope must be present; a superset is accepted"); the `CLAUDE.md` changes in 1.11 accepted.
+Part 1 of wiki-tools' design `docs/plans/gws-reader.md` (draitchbar/wiki-tools PR #194; the owner approved it 2026-12-03). It covers everything this repo builds. The wiki side (steps W0, D and G) is wiki-tools' work and depends only on the interface fixed here (1.3, 1.5, the golden in 1.10). Owner decisions already taken: one plugin `google`, with a module and a skill per service (`google:drive`, `google:gmail`; Google Tasks later, not in this plan); the scope check (1.4: the exact allowlist approved 2026-12-03 was replaced on 2026-12-04 by "a read scope must be present; a superset is accepted"); the `AGENTS.md` (then `CLAUDE.md`) changes in 1.11 accepted.
 
 
-*Self-contained: an agent session in aitchbar-ai-tools builds this from Part 1 alone, under that repo's `CLAUDE.md` (stdlib Python 3.9+, a launcher that fails closed, tests with fakes only, LF, ruff, shellcheck, never push `main`). "The wiki" below means wiki-tools, which starts the reader as described in 1.3; nothing else of wiki-tools is needed.*
+*Self-contained: an agent session in aitchbar-ai-tools builds this from Part 1 alone, under that repo's `AGENTS.md` (stdlib Python 3.9+, a launcher that fails closed, tests with fakes only, LF, ruff, shellcheck, never push `main`). "The wiki" below means wiki-tools, which starts the reader as described in 1.3; nothing else of wiki-tools is needed.*
 
 ### 1.1 What it is
 A plugin `google` (`google@aitchbar-ai-tools`): read-only Google Drive and Gmail through `gws`. It knows nothing of wikis. Its parts:
@@ -39,7 +39,7 @@ About 1,650 product and prose lines (`prefilter.sh` included), ~1,100 test lines
 ### 1.3 How it starts
 - **Entry:** `<py> -I -S -X utf8 <plugin>/scripts/google.py <command> [args…]`, `<py>` being `python3` (Linux) or `py -3` (Windows). This is how the wiki starts it: argument list, no shell, stdin empty, **cwd the wiki's cache folder for the source**, relative arguments; an argument the wiki can't type plainly arrives as the lines of an `@file`, expanded by the wiki before the reader runs (the reader never sees `@`). `google.py`'s first lines import only `sys` and refuse Python < 3.9 (exit 3), so a direct start fails closed.
 - **`scripts/google.sh`**, the launcher for the skill under bash (Claude, both platforms): `drive.sh`'s probe (python, python3, `py -3`; 3.9+; `-I -S -X utf8`; MSYS conversion off), then `exec`. Copilot's skill route on Windows uses the direct entry.
-- **Repo rule** (`CLAUDE.md`: "started through a launcher that fails closed"): the skill route keeps it; the wiki's direct start is a host that is itself a fail-closed launcher (wiki-tools' `wiki.py` probes and runs `-I -S -X utf8`). **Accepted by the owner (2026-12-03):** one clause in `CLAUDE.md`, "or by a host that starts it as `<py> -I -S -X utf8 <script>` (wiki-tools' plugin readers)". The `onenote` reader meets the same point in wiki-tools' step O. *Alternative that keeps the rule as written:* the wiki binds `reader_script: scripts/google.sh`, which wiki-tools runs through Git Bash: Copilot on Windows then needs Git Bash, against the platforms requirement (Copilot on native Windows through PowerShell). Not recommended.
+- **Repo rule** (`AGENTS.md`: "started through a launcher that fails closed"): the skill route keeps it; the wiki's direct start is a host that is itself a fail-closed launcher (wiki-tools' `wiki.py` probes and runs `-I -S -X utf8`). **Accepted by the owner (2026-12-03):** one clause in `AGENTS.md`, "or by a host that starts it as `<py> -I -S -X utf8 <script>` (wiki-tools' plugin readers)". The `onenote` reader meets the same point in wiki-tools' step O. *Alternative that keeps the rule as written:* the wiki binds `reader_script: scripts/google.sh`, which wiki-tools runs through Git Bash: Copilot on Windows then needs Git Bash, against the platforms requirement (Copilot on native Windows through PowerShell). Not recommended.
 
 ### 1.4 The gate before every command
 Every command but `signin`, `status` included, first runs (once per process; only `status` skips step 3's refusal):
@@ -114,9 +114,9 @@ Each skill covers its own service's commands (plus `status` and `signin`); what 
 - One end-to-end run of `google.py` through `python3`/`py -3` with a path holding a space and a non-ASCII character.
 - `.env` refusal from a parent folder; the version check at the top of `google.py` with a patched `sys.version_info` (CI runs 3.13 only).
 
-### 1.11 Rule changes in aitchbar-ai-tools (`CLAUDE.md`, an agent file: accepted by the owner, 2026-12-03)
+### 1.11 Rule changes in aitchbar-ai-tools (`AGENTS.md` (then `CLAUDE.md`), an agent file: accepted by the owner, 2026-12-03)
 - (a) `tests/google/wiki-contract.golden` is what wiki-tools' `google-drive` and `gmail` contracts rely on; change it only together with them. (b) The `google` reader's read-only rests on its fixed GET-only method table and its hook (the sign-in may hold write scopes); don't weaken them without saying so in the commit. (c) The `google` plugin is disabled in this repo. (d) The launcher clause of 1.3.
-- *Alternative that keeps `CLAUDE.md` unchanged:* (a)-(c) only in `plugins/google/README.md` (weaker: agents read `CLAUDE.md` first); (d) as in 1.3.
+- *Alternative that keeps `AGENTS.md` unchanged:* (a)-(c) only in `plugins/google/README.md` (weaker: agents read `AGENTS.md` first); (d) as in 1.3.
 
 ### 1.12 Delivery (aitchbar-ai-tools)
 - **S, spike** (half a day, no product code; the user runs the account steps in a terminal, the agent reads masked output; results recorded in the README's "Recorded behaviour" and the fixtures):

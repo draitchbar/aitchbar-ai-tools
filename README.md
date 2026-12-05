@@ -34,6 +34,8 @@ Each plugin's README has its prerequisites and setup steps for Windows and Linux
 MIT ([LICENSE](LICENSE)). Anyone may read, fork and use the code; issues and pull requests are for invited
 collaborators ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
+Developing with Claude Code or GitHub Copilot CLI: [CONTRIBUTING.md](CONTRIBUTING.md#coding-agents).
+
 Changes go through pull requests; never push to `main`. Each PR gets:
 
 - CI: `python -m pytest tests` on Linux and Windows (Git Bash), Python 3.13, `ruff`, `shellcheck`, and the
@@ -51,6 +53,7 @@ plugins/<name>/                   one folder per plugin
   scripts/
   README.md                       install and usage guide
 scripts/check-commit-emails.sh    the noreply email check (pre-push hook and CI)
+AGENTS.md                         rules for coding agents (CLAUDE.md imports it)
 docs/adr.md                       the decisions that shape the repo, numbered
 docs/plans/                       plans for work not yet done
 .claude/skills/                   this repo's agent skills: /fix-issues-ai, /implement-feature-ai
