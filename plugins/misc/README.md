@@ -22,7 +22,7 @@ the sake of concision and readability."
 /misc:tldr in Danish             override the language (default: the source's)
 ```
 
-The assistant also uses it on its own when you ask for a "tldr" or say a response is too long. It is one-shot:
+The coding agent also uses it on its own when you ask for a "tldr" or say a response is too long. It is one-shot:
 later answers keep their normal style.
 
 In Copilot CLI, a personal or project skill named `tldr` hides this one.
