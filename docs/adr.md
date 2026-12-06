@@ -225,7 +225,7 @@ Live checks run through the readers on the owner's real accounts. The owner is n
 ## 15. Client support is claimed per plugin, per OS, after a live run
 *2026-12-05.*
 
-**Decision.** A plugin's README names a client and OS only after that plugin passed the live procedure in `docs/live-tests.md` on it: disposable client profiles, a pinned Copilot version starting at the floor 1.0.117, both install routes against the pull request's own commit, and a byte comparison of the loaded files. Results go in the pull request description.
+**Decision.** A plugin's README names a client and OS only after that plugin passed the live procedure in `docs/live-tests.md` on it: disposable client profiles, a pinned Copilot version starting at the floor 1.0.117, both install routes against the pull request's own commit, and a byte comparison of the loaded files. Results go in the pull request description. Clone-route evidence from the PR commit carries over to the merged commit only if `git diff --quiet <pr-sha> <merged-sha> -- plugins/<plugin>` shows the plugin tree unchanged; otherwise both routes are rerun.
 
 **Why.** CI can't run either client with an account; recorded behaviour from another repo isn't proof for this one.
 

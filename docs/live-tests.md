@@ -17,16 +17,17 @@ Examples in this repo use made-up names and reserved domains (`example.com`, `.i
 ## Setup per cell
 
 1. **Tested commit.** `<sha>` is the PR head, fixed before the run. A new push means a rerun.
-2. **Disposable profile.** A fresh one per cell, deleted afterwards with `<scratch>`:
+2. **Working directory.** Run normal cells from a trusted scratch working directory outside the marketplace clone: the clone's `.claude/settings.json` disables proton. Use the repo checkout only for an explicit disabled-plugin check, if any.
+3. **Disposable profile.** A fresh one per cell, deleted afterwards with `<scratch>`:
    - Copilot: `COPILOT_HOME=<scratch>/copilot-<cell>`
    - Claude: `CLAUDE_CONFIG_DIR=<scratch>/claude-<cell>` (assumed to work; confirm with `/status`, and that `/plugin` shows the plugin from the expected source, since a claude.ai login can sync plugins in).
    - Reader state is isolated too: for onenote, `LOCALAPPDATA` / `XDG_CONFIG_HOME` point into `<scratch>` and `ONENOTE_ACCESS_TOKEN` is unset (check in the agent's shell before the reader checks; `status` must not name an environment token).
-3. **Pinned Copilot.** Every Copilot command, setup and session alike, goes through one wrapper per cell:
+4. **Pinned Copilot.** Every Copilot command, setup and session alike, goes through one wrapper per cell:
    - PowerShell: `function cop { npx -y @github/copilot@<ver> @args }`
    - bash: `cop() { npx -y @github/copilot@<ver> "$@"; }`
 
    `<ver>` is the floor and the current version. Record `cop --version` for each.
-4. **Floor.** It starts at **1.0.117**, also the repo's contributor floor. If it fails and a later version passes, that version becomes the floor in the README, the ADR and the results, and the whole matrix reruns.
+5. **Floor.** It starts at **1.0.117**, also the repo's contributor floor. If it fails and a later version passes, that version becomes the floor in the README, the ADR and the results, and the whole matrix reruns.
 
 ## Routes (both, before merge)
 
@@ -62,6 +63,6 @@ In one Copilot/Windows cell per hooked plugin, a scratch capture hook records `$
 
 All required cells pass before merge; then merge with the claim.
 
-If a client refuses the `#<branch>` ref: merge without the claim for the affected lanes, rerun the missing GitHub cells on the merged commit, and only then add **both** the README claim and the matching ADR status line, in a follow-up PR.
+If a client refuses the `#<branch>` ref: merge without the claim for the affected lanes, rerun the missing GitHub cells on the merged commit, and only then add **both** the README claim and the matching ADR status line, in a follow-up PR. Clone-route evidence from `<sha>` carries over to the merged commit `<merged-sha>` only if `git diff --quiet <sha> <merged-sha> -- plugins/<plugin>` shows the plugin tree unchanged; otherwise rerun both routes there.
 
 ADR and status lines describe only what the PR's live run proved. A deferred cell keeps its claim waiting.

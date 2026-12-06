@@ -22,8 +22,8 @@ Tags:
 1. It installs from the marketplace in both clients, from GitHub and from a local clone.
 2. Its skills run in both clients (for readers: offline `status` at least, and the plugin's own feature checks).
 3. For proton: the guard blocks the CLI on both clients, and an unrelated call is never blocked by a healthy guard.
-4. `python -m pytest tests`, `ruff check .` and `shellcheck` are green in CI on Linux and Windows (latest Python 3),
-   including the mandatory pwsh 7 run (section 3.8).
+4. `python -m pytest tests` is green in CI on Linux and Windows (latest Python 3), including the mandatory pwsh 7
+   run (section 3.8); `ruff check .` and `shellcheck` are green (they run on Linux only).
 5. Its README claims a client and OS only where its live run passed (D8), and the ADR changes it makes true are
    approved and landed (D9).
 
@@ -156,14 +156,16 @@ Hook policy (what a hook decides, fails open or closed on) and recovery policy s
 - **`allowed-tools` is for Claude only.** It lists only Claude `Bash(...)` forms; Copilot ignores them [LIVE].
   Never add Copilot tool names (`shell`, ...): that pre-approves every shell command [DOC].
 - **Two call forms, in this precedence:**
-  1. **Claude Code:** if the line `bash "${CLAUDE_PLUGIN_ROOT}/scripts/<launcher>.sh"` shows a real path, use it
-     and ignore any session header. Bash quoting: single quotes, `'` written `'\''`.
-  2. **Copilot CLI** (the line still shows the literal `${CLAUDE_PLUGIN_ROOT}`): use the header's "Run the reader
+  1. **Claude Code:** the skill body has exactly one bare, unindented launcher line (the Claude call form, defined
+     in 3.9). If it shows a real path, use it and ignore any session header. Bash quoting: single quotes, `'`
+     written `'\''`.
+  2. **Copilot CLI** (that line still shows an unexpanded placeholder): use the header's "Run the reader
      as" line as `{<placeholder>}` and its Quoting line. On Windows run the 7.3+/Standard check first (3.5).
   3. Header says "no command offered", or there is no header: stop; tell the user the reason or that it is
      missing; point to the setup doc. Never try another launcher, `bash`, the Claude line or a guessed path (D2).
-- **No reliance on `${CLAUDE_PLUGIN_ROOT}` or `` !`cmd` `` in Copilot:** Copilot substitutes and runs neither in skill
-  bodies [LIVE]. `${CLAUDE_PLUGIN_ROOT}` appears only in `allowed-tools` and in rule 1's line.
+- **No reliance on the plugin-root placeholder or `` !`cmd` `` in Copilot:** Copilot substitutes and runs neither in
+  skill bodies [LIVE]. The placeholder appears only in `allowed-tools` and on rule 1's one launcher line; arguments
+  never follow it on that line.
 - One command per call; no `;`, `&&`, pipes or redirection in reader calls.
 - Long runs named neutrally: Claude `run_in_background: true`; Copilot shell `mode: "async"`, keep the `shellId`,
   read with `read_bash`/`read_powershell` (which fire no hook) [LIVE].
@@ -248,10 +250,14 @@ payloads, no sign-in output (URLs, codes, tokens, account or tenant names), no p
 - **Release gate:** all required cells pass before merge → merge with the claim. If a client refuses the
   `#<branch>` ref: merge without the claim for the affected lanes, rerun the missing GitHub cells on the merged
   commit, and only then add **both** the README claim and the matching ADR status line, in a follow-up PR.
+  Clone-route evidence from the PR commit carries over to the merged commit only if
+  `git diff --quiet <pr-sha> <merged-sha> -- plugins/<plugin>` shows the plugin tree unchanged; otherwise both
+  routes are rerun.
 
 ### 3.8 CI changes (shared-infra PR; `.github/workflows/` is owner-reviewed)
 
-- **Latest Python:** lint and test run on `"3.x"` with `check-latest`, on Linux and Windows. No Python 3.9 job: the
+- **Latest Python:** the suite runs on `"3.x"` with `check-latest`, on Linux and Windows; the lint job (ruff,
+  shellcheck) runs on Linux only. No Python 3.9 job: the
   "3.9 or later" promise stays unchecked, as ADR 3's Cost line says.
 - **Mandatory pwsh 7 on Windows:** on `windows-latest`, pwsh-dependent tests (hook `powershell` lines, the quoting
   matrix) **fail instead of skip** when `CI` is set; a test asserts `pwsh` reports 7.3 or later [ASSUMED: the image
@@ -365,8 +371,9 @@ rerun; else raise the floor.
   4. **Terminal fallback:** if async isn't available, **the shell is gone, or reading it fails**, ask the user to
      run the header's terminal sign-in line in their own terminal (PowerShell 7 on Windows, never cmd.exe; bash on
      Linux), `signin --device` or, after a refused `--start`, `signin --browser`; then run `status`. In Claude the
-     skill tells the model to append `signin --browser` to the call form it already resolved (the bare
-     `bash "${CLAUDE_PLUGIN_ROOT}/scripts/onenote.sh"` line), so the skill body never carries the root token with
+     skill tells the model to append `signin --browser` to the call form it already resolved, so the skill body never
+     carries the placeholder with arguments. The skill's existing setup-guide and sign-out references
+     (`plugins/onenote/skills/reader/SKILL.md` ~28, ~72) are likewise rewritten to the resolved call form plus
      arguments.
 
   Terminal-only variant (O8(b)): if F3 fails in any Copilot lane, the Copilot part drops steps 1-3 and always uses
@@ -559,7 +566,7 @@ The one exception is a timeout. Claude then blocks, but Copilot lets the call th
 
 **PR 1 tests** (`tests/test_proton*.py`, `tests/proton/`; fixtures `tests/proton/clients/{claude,copilot}-*.json`
 with made-up values). Every decision case runs in process, through the real `command` string under `sh` and `bash`,
-and through the real `powershell` string under `pwsh` (required on Windows; on Linux when `CI` is set); no
+and through the real `powershell` string under `pwsh` (required on Windows; on Linux they run when `pwsh` is present, as on `ubuntu-latest`); no
 `powershell.exe`. Each run asserts stdout is empty or exactly one line matching G.
 - `test_guard`:
   - the 31 kept cases, with messages saying "the agent", not "Claude";
