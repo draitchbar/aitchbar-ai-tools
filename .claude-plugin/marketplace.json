@@ -3,7 +3,7 @@
   "owner": {
     "name": "draitchbar"
   },
-  "description": "Claude Code plugins: read-only readers for OneNote and Proton Drive, and small everyday helpers.",
+  "description": "Plugins for Claude Code and GitHub Copilot CLI: read-only readers for OneNote and Proton Drive, and small everyday helpers.",
   "plugins": [
     {
       "name": "onenote",

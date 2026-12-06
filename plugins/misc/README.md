@@ -4,8 +4,8 @@ Small skills that don't need a plugin of their own. No scripts, hooks or prerequ
 
 Install: see the [root README](../../README.md#install).
 
-**Clients:** Claude Code. GitHub Copilot CLI is not claimed yet: it is named here only after this plugin's live run
-on it ([docs/live-tests.md](../../docs/live-tests.md)).
+**Clients:** Claude Code, and GitHub Copilot CLI 1.0.117 or later, on Windows and Linux, installed from GitHub or
+from a clone (live-tested: [docs/live-tests.md](../../docs/live-tests.md)).
 
 ## Skills
 
