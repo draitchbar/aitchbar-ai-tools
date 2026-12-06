@@ -46,7 +46,7 @@ CHECKS = {
 }
 
 
-# --- pure helpers (tests/test_live.py) -------------------------------------
+# --- pure helpers ----------------------------------------------------------
 
 def blob_id(data):
     """git's object id for a file's bytes."""
