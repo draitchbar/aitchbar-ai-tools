@@ -18,7 +18,7 @@
     {
       "name": "misc",
       "source": "./plugins/misc",
-      "description": "Small everyday helpers. tldr: an extremely concise, scannable TL;DR of a Claude response, pasted text or a file."
+      "description": "Small everyday helpers. tldr: an extremely concise, scannable TL;DR of a coding agent's response, pasted text or a file."
     }
   ]
 }

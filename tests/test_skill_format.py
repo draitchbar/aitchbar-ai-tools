@@ -15,7 +15,7 @@ import pytest
 from conftest import REPO
 
 SKILLS = sorted(REPO.glob("plugins/*/skills/*/SKILL.md"))
-PENDING = {"misc/tldr", "onenote/reader", "proton/drive"}
+PENDING = {"onenote/reader", "proton/drive"}
 
 KEYS = {"name", "description", "allowed-tools", "disable-model-invocation", "user-invocable"}
 ROOT = "${CLAUDE_PLUGIN_ROOT}"

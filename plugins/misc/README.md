@@ -2,6 +2,11 @@
 
 Small skills that don't need a plugin of their own. No scripts, hooks or prerequisites.
 
+Install: see the [root README](../../README.md#install).
+
+**Clients:** Claude Code. GitHub Copilot CLI is not claimed yet: it is named here only after this plugin's live run
+on it ([docs/live-tests.md](../../docs/live-tests.md)).
+
 ## Skills
 
 ### `misc:tldr`
@@ -17,5 +22,7 @@ the sake of concision and readability."
 /misc:tldr in Danish             override the language (default: the source's)
 ```
 
-Claude also uses it on its own when you ask for a "tldr" or say a response is too long. It is one-shot: later
-answers keep their normal style.
+The coding agent also uses it on its own when you ask for a "tldr" or say a response is too long. It is one-shot:
+later answers keep their normal style.
+
+In Copilot CLI, a personal or project skill named `tldr` hides this one.
