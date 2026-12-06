@@ -37,6 +37,8 @@ jobs:
         run: bash scripts/check-commit-emails.sh "$BASE..$HEAD"
 
   test:
+    # Stable name: the main ruleset requires these checks by name.
+    name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
