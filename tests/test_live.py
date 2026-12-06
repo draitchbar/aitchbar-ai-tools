@@ -114,7 +114,7 @@ def test_inside(tmp_path):
 
 
 def test_redact(tmp_path):
-    scratch = tmp_path / "lt-x1"
-    text = run.redact("failed in %s and %s" % (scratch / "home", tmp_path), scratch, tmp_path)
-    assert str(tmp_path) not in text
-    assert "<scratch>" in text
+    home = tmp_path / "lt-user"  # a home that looks like a scratch folder is still <home>
+    scratch = home / "tmp" / "lt-x1"
+    text = run.redact("failed in %s and %s" % (scratch / "work", home / "x"), scratch, home)
+    assert text == "failed in <scratch>%swork and <home>%sx" % (run.os.sep, run.os.sep)

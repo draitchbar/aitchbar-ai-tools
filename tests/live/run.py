@@ -126,9 +126,10 @@ def judge(session, rc, skill, named, pattern, loaded):
     return ""
 
 
-def redact(text, *paths):
-    for p in sorted({str(p) for p in paths if p}, key=len, reverse=True):
-        text = text.replace(p, "<scratch>" if "lt-" in p else "<path>")
+def redact(text, scratch, home):
+    """text with the scratch folder and the home folder (the longer first) replaced by labels."""
+    for path, label in sorted([(str(scratch), "<scratch>"), (str(home), "<home>")], key=lambda x: -len(x[0])):
+        text = text.replace(path, label)
     return text
 
 
@@ -287,7 +288,7 @@ def main(argv=None):
     print("|---|---|---|" + "---|" * len(ids))
     for r in rows:
         print("| %s | %s | %s |" % (r["client"], r["route"], " | ".join([r["source"]] + [r.get(i, "not run") for i in ids])))
-    failed = any("fail" in v for r in rows for v in r.values())
+    failed = any(v.startswith("fail") for r in rows for k, v in r.items() if k not in ("client", "route"))
     print()
     print("Result: %s" % ("FAIL" if failed else "pass"))
     return 1 if failed else 0
@@ -304,7 +305,7 @@ def cell_row(client, version, route, scratch, a, sha, clone):
         why = same_bytes(sha, a.plugin, loaded)
         if why:
             raise RuntimeError(why)
-    except RuntimeError as e:
+    except (RuntimeError, OSError, ValueError, KeyError) as e:  # one broken cell, not the whole run
         row["source"] = "fail: " + redact(str(e), scratch, Path.home())
         return row
     row["client"] = "Claude " + cell.reported.split()[0] if client == "claude" else row["client"]
