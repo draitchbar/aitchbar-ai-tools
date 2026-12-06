@@ -1,6 +1,6 @@
 ---
 name: tldr
-description: Write an extremely concise, scannable TL;DR of a Claude response (the latest one by default), pasted text, or a file. Use when the user asks for a tldr / tl;dr, says a response is too long, or asks for the gist or short version of something Claude wrote.
+description: "Write an extremely concise, scannable TL;DR of an assistant response (the latest one by default), pasted text, or a file. Use when the user asks for a tldr / tl;dr, says a response is too long, or asks for the gist or short version of something the assistant wrote. Optional text after the skill name: a pointer to a response (e.g. your plan above), a file path, pasted text, or a language (e.g. in Danish)."
 ---
 
 # TL;DR
@@ -9,7 +9,7 @@ Be extremely concise. Sacrifice grammar for the sake of concision and readabilit
 
 ## What to summarize
 
-Work out the source from the arguments, if any:
+Work out the source from the text after the skill name, or the message that asked for this:
 
 - **Nothing**: the latest *substantial* assistant response in this session. Skip short acknowledgements, status lines
   ("Done, pushed.") and the reply that asked for this TL;DR. If the context was compacted and nothing substantial came
