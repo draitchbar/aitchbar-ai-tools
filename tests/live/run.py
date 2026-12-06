@@ -181,12 +181,15 @@ class Cell:
         """The folder the client loads the plugin from, or raise with the reason."""
         rc, out, err = self.cli("--version", timeout=600)
         if rc != 0 or (self.client == "copilot" and self.version not in out):
-            raise RuntimeError("version check failed: %s" % (out or err).strip()[:120])
+            self.log("version", out + err)
+            raise RuntimeError("version check failed (see setup.log)")
         self.reported = out.strip().splitlines()[0]
         for args in (("plugin", "marketplace", "add", self.source()), ("plugin", "install", self.plugin + "@" + MARKET)):
             rc, out, err = self.cli(*args)
             if rc != 0:
-                raise RuntimeError("`plugin %s` failed: %s" % (args[1], (err or out).strip()[:200]))
+                self.log(" ".join(args[:2]), out + err)
+                crash = "client crashed, " if "SIGSEGV" in err + out else ""
+                raise RuntimeError("`plugin %s` failed (%ssee setup.log)" % (args[1], crash))
         rc, out, err = self.cli("plugin", "list", "--json")
         try:
             items = json.loads(out)
@@ -209,6 +212,11 @@ class Cell:
         if not inside(loaded, expected):
             raise RuntimeError("loaded from an unexpected folder")
         return Path(loaded)
+
+    def log(self, step, text):
+        """Raw client output stays in the scratch folder: the table gets a fixed reason only."""
+        with open(self.home / "setup.log", "a", encoding="utf-8") as f:
+            f.write("--- %s ---\n%s\n" % (step, text))
 
     def prompt(self, text, log):
         """Run one prompt; its event log is kept as log (in the scratch folder only)."""
@@ -307,8 +315,10 @@ def cell_row(client, version, route, scratch, a, sha, clone):
             if why:
                 raise RuntimeError(why)
             break
-        except (RuntimeError, OSError, ValueError, KeyError) as e:  # one broken cell, not the whole run
-            reason = " ".join(redact(str(e), scratch, Path.home()).split()).replace("|", "/")  # one table cell
+        except RuntimeError as e:  # our own fixed reasons, with no client output in them
+            reason = " ".join(redact(str(e), scratch, Path.home()).split()).replace("|", "/")
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:  # one broken cell, not the run
+            reason = "set-up error (%s)" % type(e).__name__
     else:
         row["source"] = "fail: %s (2 tries)" % reason
         return row

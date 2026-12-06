@@ -118,3 +118,59 @@ def test_redact(tmp_path):
     scratch = home / "tmp" / "lt-x1"
     text = run.redact("failed in %s and %s" % (scratch / "work", home / "x"), scratch, home)
     assert text == "failed in <scratch>%swork and <home>%sx" % (run.os.sep, run.os.sep)
+
+
+class FakeCell:
+    """Stands in for a client: set-up fails `setup_fails` times, then each prompt answers in turn."""
+    setup_fails, answers, made = 0, [], 0
+
+    def __init__(self, *args):
+        FakeCell.made += 1
+
+    def install(self):
+        if FakeCell.made <= FakeCell.setup_fails:
+            raise RuntimeError("`plugin install` failed (client crashed, see setup.log)")
+        return FakeCell.root
+
+    def prompt(self, text, log):
+        return FakeCell.answers.pop(0)
+
+
+@pytest.fixture
+def fake(monkeypatch, root):
+    monkeypatch.setattr(run, "Cell", FakeCell)
+    monkeypatch.setattr(run, "same_bytes", lambda *a: "")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "x")
+    FakeCell.root, FakeCell.setup_fails, FakeCell.made = root, 0, 0
+    return root
+
+
+def row(tmp_path, answers):
+    FakeCell.answers = list(answers)
+    a = type("A", (), {"plugin": "misc", "ref": "main"})
+    return run.cell_row("copilot", "1.0.117", "clone", tmp_path, a, "0" * 40, tmp_path)
+
+
+def test_cell_row_bookkeeping(fake, tmp_path):
+    ok, unused = (0, run.read_copilot(copilot_log(fake))), (0, run.read_copilot(copilot_log(fake, call=False)))
+    english = (0, run.read_copilot(copilot_log(fake, answer="in English")))
+    assert row(tmp_path, [ok, ok]) == {"client": "Copilot 1.0.117", "route": "clone", "source": "pass",
+                                       "R2": "pass", "F4": "pass"}
+    r = row(tmp_path, [english, ok, unused, unused, ok])
+    assert (r["R2"], r["F4"]) == ("pass (2/2)", "pass (3/3)")
+    r = row(tmp_path, [english, english, unused, unused, unused])
+    assert r["R2"].startswith("fail: answer ignores") and r["F4"].startswith("recorded: the model did not load")
+
+
+def test_cell_row_setup_retry(fake, tmp_path):
+    FakeCell.setup_fails = 1
+    ok = (0, run.read_copilot(copilot_log(fake)))
+    assert row(tmp_path, [ok, ok])["source"] == "pass"
+    FakeCell.setup_fails, FakeCell.made = 2, 0
+    assert row(tmp_path, [])["source"] == "fail: `plugin install` failed (client crashed, see setup.log) (2 tries)"
+
+
+def test_cell_row_claude_without_token(fake, tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN")
+    a = type("A", (), {"plugin": "misc", "ref": "main"})
+    assert run.cell_row("claude", "current", "github", tmp_path, a, "0" * 40, tmp_path)["source"].startswith("not run")
