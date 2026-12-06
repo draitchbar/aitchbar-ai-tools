@@ -1,6 +1,6 @@
 # Live tests
 
-How the owner proves that a plugin works in Claude Code and GitHub Copilot CLI before its README claims a client and OS (`docs/adr.md`, 15). CI can't run either client with an account, so `tests/live/run.py` runs it on your machine, with your sign-ins, once per OS. Each plugin's PR pastes the script's tables into its description (`docs/plans/copilot-dual-client.md`, section 4).
+How the owner proves that a plugin works in Claude Code and GitHub Copilot CLI before its README claims a client and OS (`docs/adr.md`, 15). CI can't run either client with an account, so `tests/live-test.py` runs it on your machine, with your sign-ins, once per OS. Each plugin's PR pastes the script's tables into its description (`docs/plans/copilot-dual-client.md`, section 4).
 
 A **lane** is (client, client version, OS). A **cell** is one lane on one install route. Every lane a PR claims must pass on **both** routes.
 
@@ -14,8 +14,8 @@ Once per machine:
 Then, from the clone, on Windows (PowerShell 7) and on Linux (WSL is fine):
 
 ```
-python tests/live/run.py <plugin>                  # merged: the GitHub route installs from main
-python tests/live/run.py <plugin> --ref <branch>   # a pull request: the GitHub route installs from its branch
+python tests/live-test.py <plugin>                  # merged: the GitHub route installs from main
+python tests/live-test.py <plugin> --ref <branch>   # a pull request: the GitHub route installs from its branch
 ```
 
 Options: `--copilot 1.0.117,latest` (the default: the floor and the current version), `--no-claude`, `--keep` (keep the scratch folder and the session logs, to see why a check failed). Exit 1 means a cell failed. A run takes a few minutes.
@@ -39,7 +39,7 @@ For each cell (Copilot at each version, then Claude; each on the GitHub route an
 
 ## Checks per plugin
 
-Each plugin's PR adds its checks to `CHECKS` in `tests/live/run.py` and lists here what still needs a person.
+Each plugin's PR adds its checks to `CHECKS` in `tests/live-test.py` and lists here what still needs a person.
 
 ### misc
 

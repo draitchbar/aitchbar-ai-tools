@@ -1,6 +1,6 @@
 """Live test of one plugin in Claude Code and GitHub Copilot CLI (docs/live-tests.md).
 
-    python tests/live/run.py <plugin> [--ref main] [--copilot 1.0.117,latest] [--no-claude] [--keep]
+    python tests/live-test.py <plugin> [--ref main] [--copilot 1.0.117,latest] [--no-claude] [--keep]
 
 Every cell (client, version, install route) gets a fresh profile in a scratch
 folder: it installs the plugin from GitHub (`--ref`) or from a clone at the
@@ -26,7 +26,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[1]
 SLUG = "draitchbar/aitchbar-ai-tools"
 MARKET = "aitchbar-ai-tools"
 FLOOR = "1.0.117"

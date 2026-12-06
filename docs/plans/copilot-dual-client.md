@@ -209,8 +209,8 @@ Hook lines are likewise run from the real `hooks.json` strings under `sh`/`bash`
 
 ### 3.7 Live-test procedure
 
-Written once in `docs/live-tests.md` (shared-infra PR) and **scripted** in `tests/live/run.py` (amended
-2026-12-06, after misc): the owner runs `python tests/live/run.py <plugin> [--ref <branch>]` once per OS (ADR 9) and
+Written once in `docs/live-tests.md` (shared-infra PR) and **scripted** in `tests/live-test.py` (amended
+2026-12-06, after misc): the owner runs `python tests/live-test.py <plugin> [--ref <branch>]` once per OS (ADR 9) and
 pastes its tables into the PR. Each plugin's PR adds its checks to the script's `CHECKS`; only what a script can't
 judge stays manual (sign-in, real-account reads where a person must look, interactive-only behaviour), and each
 plugin section below says which. Checks that test the model's output rather than the plugin in a client are left
