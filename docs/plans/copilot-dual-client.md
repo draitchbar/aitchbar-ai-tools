@@ -209,8 +209,12 @@ Hook lines are likewise run from the real `hooks.json` strings under `sh`/`bash`
 
 ### 3.7 Live-test procedure
 
-Written once in `docs/live-tests.md` (shared-infra PR); each plugin's PR lists its checks and puts a results table
-in the PR description. The owner runs it (ADR 9).
+Written once in `docs/live-tests.md` (shared-infra PR) and **scripted** in `tests/live-test.py` (amended
+2026-12-06, after misc): the owner runs `python tests/live-test.py <plugin> [--ref <branch>]` once per OS (ADR 9) and
+pastes its tables into the PR. Each plugin's PR adds its checks to the script's `CHECKS`; only what a script can't
+judge stays manual (sign-in, real-account reads where a person must look, interactive-only behaviour), and each
+plugin section below says which. Checks that test the model's output rather than the plugin in a client are left
+out.
 
 **Published evidence is redacted.** PR descriptions and results tables hold pass/fail, client versions, OS, route,
 commit SHAs and file hashes only. No raw paths (write `<home>`, `<clone>`, `<install dir>`), no hook captures or
@@ -220,9 +224,9 @@ payloads, no sign-in output (URLs, codes, tokens, account or tenant names), no p
   `CLAUDE_CONFIG_DIR=<scratch>/claude-<cell>` [ASSUMED for Claude; confirm with `/status`, and that `/plugin` shows
   the plugin from the expected source, since a claude.ai login can sync plugins in]. Reader state isolated too
   (onenote: `LOCALAPPDATA`/`XDG_CONFIG_HOME`, `ONENOTE_ACCESS_TOKEN` unset). `<scratch>` deleted afterwards.
-- **Pinned client:** every Copilot command, setup and session alike, goes through one wrapper per cell:
-  PowerShell `function cop { npx -y @github/copilot@<ver> @args }`, bash `cop() { npx -y @github/copilot@<ver> "$@"; }`
-  [ASSUMED package name]. Record `cop --version`. `<ver>` = `<floor>` and current.
+- **Pinned client:** `@github/copilot@<ver>` installed with npm into the scratch folder and started with `node`, with
+  `COPILOT_AUTO_UPDATE=false` [LIVE: without it, `npx @github/copilot@1.0.117` runs a newer cached CLI and reports
+  1.0.121]. The cell fails unless `--version` shows `<ver>`. `<ver>` = `<floor>` and current.
 - **Floor:** starts at **1.0.117** (also the repo's contributor floor). If it fails and a later version passes,
   that version becomes `<floor>` in README, ADR and results, and the whole matrix reruns.
 - **Tested commit:** `<sha>` = PR head, fixed before the run; a new push means a rerun.
@@ -332,25 +336,19 @@ reads [DOC; checked live, proton L12] (ADR 4).
 
 **Policies.** Model invocation stays on (auto-use on "tldr" is the point).
 
-**Live checks.** Each session starts with the seed prompt "Explain in about 300 words how git rebase differs from
-merge, as a numbered list."
+**Live checks** (scripted, `docs/live-tests.md` "misc"; amended 2026-12-06). R1 (discovery) is part of every check:
+the session must offer `misc:tldr` from the loaded folder.
 
 | ID | Check | Pass |
 |---|---|---|
-| R1 | Discovery: `/skills list` (Copilot), `/` menu (Claude) | `misc:tldr` listed with the new description (a YAML drop is silent) |
-| R2 | After the seed: `/misc:tldr in Danish` | a Danish TL;DR of the seed answer |
-| F1 | `/misc:tldr` | TL;DR of the seed answer, no preamble |
-| F2 | `/misc:tldr README.md` | a summary of the file; prompts recorded |
-| F3 | `/misc:tldr <about 10 pasted lines>` | a summary of the paste, not the seed |
-| F4 | "tldr that" (no slash) | the transcript shows the skill load `misc:tldr`; a summary without it fails |
-| F5 | `/compact`, then `/misc:tldr` | summarises the seed, not the compaction notice |
-| F6 | `cop -p "/misc:tldr <short text>"` in a trusted folder | recorded |
-| F7 | Clone route: edit the description in the clone, new session | the change shows without reinstall |
+| R2 | `/misc:tldr in Danish: <short English text>` | skill offered; answer in Danish (the trailing text arrived) |
+| F4 | `tldr this please: <same text>` | recorded, not a gate: does the model load `misc:tldr` unasked (up to 3 tries) |
 
-Gate: the 3.7 source check and R1, R2 in every cell (Copilot floor and current, Claude; GitHub and clone; Windows
-and Linux); F1-F5 and F7 on Copilot floor, clone route, both OSes, and Claude once per OS; F6 recorded. If R2's
-trailing text is ignored on the floor: try `$ARGUMENTS` on a scratch copy; a body change is a new `<sha>` and a
-rerun; else raise the floor.
+Left out: F1-F3 and F5 test the model's summaries, not the client; F6 is now the method; F7 is covered by the
+clone route's byte check. Gate: the source check and R2 in every cell, F4 recorded (Copilot floor and current, Claude; GitHub
+and clone; Windows and Linux). F4 isn't a gate because it measures the model Copilot picks (it ranged from 0/3 to 1/1 on the same
+bytes, 2026-12-06), not the plugin. If R2's trailing text is ignored on the floor: try `$ARGUMENTS` on a scratch copy; a
+body change is a new `<sha>` and a rerun; else raise the floor.
 
 ### 4.2 onenote
 
@@ -812,7 +810,7 @@ its PR's live run proved.
 - **[ASSUMED] Shell-input tool names** (`write_bash`, `write_powershell`) and shapes; proton L9 decides per mode;
   names stay in the matcher if absence can't be shown.
 - **[ASSUMED] Claude's `CLAUDE_CONFIG_DIR` isolates a profile**; org-synced plugins may still appear [LIVE].
-- **[ASSUMED] `@github/copilot` is the npm package** for the pinned `cop` wrapper.
+- **[LIVE] `@github/copilot` is the npm package**, and it pins only with `COPILOT_AUTO_UPDATE=false` (3.7).
 - **[ASSUMED] `windows-latest` ships pwsh 7.3+**; the shared-infra PR's version test proves it.
 - **[DOC] Branch-ref marketplace add** (`#<branch>`) is documented by both clients; if refused, the 3.7 follow-up
   path applies.
