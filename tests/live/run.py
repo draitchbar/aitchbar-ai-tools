@@ -153,10 +153,10 @@ def git(*args):
 
 
 class Cell:
-    def __init__(self, client, version, route, scratch, plugin, sha, ref, clone):
+    def __init__(self, client, version, route, scratch, plugin, sha, ref, clone, attempt=1):
         self.client, self.version, self.route, self.plugin = client, version, route, plugin
         self.sha, self.ref, self.clone = sha, ref, clone
-        self.home = scratch / ("lt-%s-%s-%s" % (client, version, route))
+        self.home = scratch / ("lt-%s-%s-%s-%d" % (client, version, route, attempt))
         self.work = scratch / "work"
         self.env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}  # we may run inside Claude Code
         if client == "copilot":
@@ -299,14 +299,18 @@ def cell_row(client, version, route, scratch, a, sha, clone):
     if client == "claude" and not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
         row["source"] = "not run (no CLAUDE_CODE_OAUTH_TOKEN)"
         return row
-    try:
-        cell = Cell(client, version, route, scratch, a.plugin, sha, a.ref, clone)
-        loaded = cell.install()
-        why = same_bytes(sha, a.plugin, loaded)
-        if why:
-            raise RuntimeError(why)
-    except (RuntimeError, OSError, ValueError, KeyError) as e:  # one broken cell, not the whole run
-        row["source"] = "fail: " + redact(str(e), scratch, Path.home())
+    for attempt in (1, 2):  # a fresh profile once more: the client itself can crash during set-up
+        try:
+            cell = Cell(client, version, route, scratch, a.plugin, sha, a.ref, clone, attempt)
+            loaded = cell.install()
+            why = same_bytes(sha, a.plugin, loaded)
+            if why:
+                raise RuntimeError(why)
+            break
+        except (RuntimeError, OSError, ValueError, KeyError) as e:  # one broken cell, not the whole run
+            reason = " ".join(redact(str(e), scratch, Path.home()).split()).replace("|", "/")  # one table cell
+    else:
+        row["source"] = "fail: %s (2 tries)" % reason
         return row
     row["client"] = "Claude " + cell.reported.split()[0] if client == "claude" else row["client"]
     row["source"] = "pass"
