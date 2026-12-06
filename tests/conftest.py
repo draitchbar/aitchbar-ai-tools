@@ -83,6 +83,17 @@ def _find_bash():
     pytest.exit("Git Bash not found: set CLAUDE_CODE_GIT_BASH_PATH or AITCHBAR_TEST_BASH", 3)
 
 
+def pwsh():
+    """The PowerShell 7 path. Missing: a failure on Windows in CI (the runner
+    ships it), a skip anywhere else."""
+    p = shutil.which("pwsh")
+    if p:
+        return p
+    if IS_WIN and "CI" in os.environ:
+        pytest.fail("pwsh not found on PATH in CI on Windows")
+    pytest.skip("pwsh not on PATH")
+
+
 BASH = _find_bash()
 # sh as hooks run it: dash or bash on Linux, Git's sh.exe (bash) on Windows.
 SH = str(Path(BASH).parent / "sh.exe") if IS_WIN else (shutil.which("sh") or BASH)

@@ -36,7 +36,7 @@ A plugin therefore never assumes where it's installed. It finds its own files th
 **Cost.** Copies can drift, and a fix in one copy has to be carried to the others by hand.
 
 ## 3. Bash and standard-library Python, on Linux and Windows
-*2026-11-07; Python everywhere since 2026-11-29 (entry 6).*
+*2026-11-07; Python everywhere since 2026-11-29 (entry 6); CI amended 2026-12-05.*
 
 **Decision.**
 - Shell scripts are POSIX-style bash that runs under Linux bash and Git Bash on Windows, without `jq` or GNU-only flags.
@@ -50,7 +50,7 @@ A plugin therefore never assumes where it's installed. It finds its own files th
 - Caching the interpreter path.
 - A plugin `bin/` command: a bare name can be shadowed on `PATH`.
 
-**Cost.** CI runs Python 3.13 only (since 2026-11-28), so nothing checks the stated 3.9 minimum; that was accepted. Starting the launcher costs about 0.1–0.3 s per call on Windows.
+**Cost.** CI runs the latest Python 3 only, plus PowerShell 7 on Windows (since 2026-12-05), so nothing checks the stated 3.9 minimum; that was accepted. Starting the launcher costs about 0.1–0.3 s per call on Windows.
 
 ## 4. Readers are read-only through guardrails, not a security boundary
 *2026-11-07 (Proton), 2026-11-29 (OneNote), 2026-12-04 (Google).*
@@ -221,3 +221,16 @@ Live checks run through the readers on the owner's real accounts. The owner is n
 - A guard hook for both agents.
 
 **Cost.** Copilot reads the rules twice (harmless). Claude loses its in-session push block. Plugin hooks (the `proton` guard) are unaffected: this entry is about the repo's own agent files.
+
+## 15. Client support is claimed per plugin, per OS, after a live run
+*2026-12-05.*
+
+**Decision.** A plugin's README names a client and OS only after that plugin passed the live procedure in `docs/live-tests.md` on it: disposable client profiles, a pinned Copilot version starting at the floor 1.0.117, both install routes against the pull request's own commit, and a byte comparison of the loaded files. Results go in the pull request description. Clone-route evidence from the PR commit carries over to the merged commit only if `git diff --quiet <pr-sha> <merged-sha> -- plugins/<plugin>` shows the plugin tree unchanged; otherwise both routes are rerun.
+
+**Why.** CI can't run either client with an account; recorded behaviour from another repo isn't proof for this one.
+
+**Turned down.**
+- Claiming both clients on the strength of CI and fakes.
+- A shared results file.
+
+**Cost.** Each plugin change that touches a client needs an owner run; a floor that fails is raised and the matrix rerun.
