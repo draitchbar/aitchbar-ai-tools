@@ -5,11 +5,12 @@ The decisions that shape this repo, numbered. An entry is never renumbered or de
 Each entry: the decision, why, the alternatives turned down, and what it costs.
 
 ## 1. A plugin marketplace, installed from GitHub or a local clone
-*2026-11-07; both install routes required since 2026-12-05.*
+*2026-11-07; both install routes required since 2026-12-05; Copilot CLI routes since 2026-12-06.*
 
 **Decision.** The repo is a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`), one folder per plugin under `plugins/`. Every plugin must work when installed either way:
 - **From GitHub:** `/plugin marketplace add draitchbar/aitchbar-ai-tools`, then `/plugin install <plugin>@aitchbar-ai-tools`. The plugin then runs from Claude Code's plugin cache.
 - **From a local clone:** the clone added as a directory marketplace, updated with `git pull`.
+- **In Copilot CLI:** from GitHub, `copilot plugin marketplace add draitchbar/aitchbar-ai-tools`, then `copilot plugin install <plugin>@aitchbar-ai-tools` (installed under `~/.copilot/installed-plugins/`); from a clone, `copilot plugin marketplace add <clone path>`, which loads the plugin live from the clone.
 
 A plugin therefore never assumes where it's installed. It finds its own files through `${CLAUDE_PLUGIN_ROOT}`, or relative to the script that's running, and its README gives both routes.
 
@@ -20,7 +21,7 @@ A plugin therefore never assumes where it's installed. It finds its own files th
 **Turned down.** Supporting one route only: clone-only made GitHub installs second-class, and GitHub-only would break wikis today.
 
 **Cost.**
-- Both routes are tested by hand, not in CI.
+- Both routes are tested per client by the owner's live run (`tests/live-test.py`, entry 15), not in CI.
 - A permission rule written with a clone's absolute path doesn't match a GitHub install, so a README that gives such a rule gives one for each route.
 - The Proton README describes the clone route only, until it's brought in line.
 
@@ -201,7 +202,7 @@ Live checks run through the readers on the owner's real accounts. The owner is n
 
 **Why.** The owner uses both.
 
-**Cost.** The existing `onenote` and `proton` plugins don't meet this yet: their skills rely on `${CLAUDE_PLUGIN_ROOT}`, and the Proton hook has no `powershell` line. Copilot support is untested until a live run on Copilot.
+**Cost.** The existing `onenote` and `proton` plugins don't meet this yet: their skills rely on `${CLAUDE_PLUGIN_ROOT}`, and the Proton hook has no `powershell` line. Copilot support is untested until a live run on Copilot. `misc` meets this since 2026-12-06, live-checked on Copilot 1.0.117 and 1.0.121 (Windows, Linux), both routes.
 
 ## 14. Two coding agents, one set of rules
 *2026-12-05.*

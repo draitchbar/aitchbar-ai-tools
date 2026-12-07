@@ -1,14 +1,14 @@
 # aitchbar-ai-tools
 
-A [Claude Code](https://claude.com/claude-code) plugin marketplace: read-only readers for OneNote and Proton Drive, and small everyday helpers.
+A plugin marketplace for [Claude Code](https://claude.com/claude-code) and [GitHub Copilot CLI](https://github.com/features/copilot/cli): read-only readers for OneNote and Proton Drive, and small everyday helpers. Each plugin names the clients it has been live-tested in ([docs/live-tests.md](docs/live-tests.md)).
 
 ## Plugins
 
-| Plugin | Skill | What it does |
-|---|---|---|
-| [`onenote`](plugins/onenote/README.md) | `onenote:reader` | Read-only access to OneNote via Microsoft Graph: a personal Microsoft account, or one work account through your own app registration. Linux and Windows (Git Bash); needs Python 3.9+. |
-| [`proton`](plugins/proton/README.md) | `proton:drive` | Read-only access to Proton Drive through the official `proton-drive` CLI; its hook keeps Claude from running the CLI directly. Linux and Windows (Git Bash); needs Python 3.9+. |
-| [`misc`](plugins/misc/README.md) | `misc:tldr` | Small everyday helpers. `tldr`: an extremely concise, scannable TL;DR of a coding agent's response, pasted text or a file. |
+| Plugin | Skill | What it does | Clients |
+|---|---|---|---|
+| [`onenote`](plugins/onenote/README.md) | `onenote:reader` | Read-only access to OneNote via Microsoft Graph: a personal Microsoft account, or one work account through your own app registration. Linux and Windows (Git Bash); needs Python 3.9+. | Claude Code |
+| [`proton`](plugins/proton/README.md) | `proton:drive` | Read-only access to Proton Drive through the official `proton-drive` CLI; its hook keeps Claude from running the CLI directly. Linux and Windows (Git Bash); needs Python 3.9+. | Claude Code |
+| [`misc`](plugins/misc/README.md) | `misc:tldr` | Small everyday helpers. `tldr`: an extremely concise, scannable TL;DR of a coding agent's response, pasted text or a file. | Claude Code; Copilot CLI 1.0.117+ (Windows, Linux) |
 
 ## Install
 
@@ -16,8 +16,18 @@ In Claude Code:
 
 ```
 /plugin marketplace add draitchbar/aitchbar-ai-tools
-/plugin install onenote@aitchbar-ai-tools
+/plugin install misc@aitchbar-ai-tools
 ```
+
+In GitHub Copilot CLI (1.0.117 or later), for the plugins that name it under Clients:
+
+```
+copilot plugin marketplace add draitchbar/aitchbar-ai-tools
+copilot plugin install misc@aitchbar-ai-tools
+```
+
+From a local clone instead, add the clone's path as the marketplace (`/plugin marketplace add <clone path>`, or
+`copilot plugin marketplace add <clone path>`); the plugin then loads from the clone, and `git pull` updates it.
 
 In a clone you'll commit from, turn on the hook that refuses pushes to `main` (changes go through pull requests) and commits
 with non-noreply emails:
