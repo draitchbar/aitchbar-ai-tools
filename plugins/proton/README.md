@@ -33,7 +33,7 @@ This is a guardrail, not a security boundary: it matches text, so a deliberately
 
 - **Python 3.9 or later** (standard library only), for the reader and the hook. Claude Code finds it as `python`, `python3` or `py -3` (Windows: from python.org, with the `python3` App execution alias turned off). Copilot CLI on Windows needs `py -3` (the python.org launcher). Without it the hook refuses every shell and file-edit call ([Recovery](#recovery)).
 - **bash**: Linux's own; on Windows, Git Bash for Claude Code. Copilot CLI on Windows runs the hook in PowerShell 7 instead; Windows PowerShell 5.1 isn't supported.
-- To run the tests (§6): **pytest** on that Python: `python -m pip install pytest==8.4.2`.
+- To run the tests (§5): **pytest** on that Python: `python -m pip install pytest==8.4.2`.
 
 ## 1. Install the CLI and sign in (once per machine)
 
@@ -47,35 +47,9 @@ proton-drive auth login
 ```
 The agent can't sign in for you, and the hook blocks it from trying.
 
-## 2. Load the plugin from a local clone
+## 2. Install the plugin
 
-Wikis guard every command that names `.claude/plugins/`, so a copy installed with `/plugin install` (which runs from `~/.claude/plugins/cache/…`) can't be used inside a wiki. For wikis, load the plugin from a clone of this repo, as wiki-tools itself is loaded. Outside wikis, installing from GitHub (§3) works too.
-
-**Claude Code:**
-
-1. Clone `draitchbar/aitchbar-ai-tools` (e.g. `~/src/aitchbar-ai-tools`).
-2. In your **user settings** (`~/.claude/settings.json`, on Windows `%USERPROFILE%\.claude\settings.json`) add the marketplace as a directory and enable the plugin, **without** `claude plugin install`:
-   ```json
-   {
-     "extraKnownMarketplaces": {
-       "aitchbar-ai-tools": { "source": { "source": "directory", "path": "/home/<you>/src/aitchbar-ai-tools" } }
-     },
-     "enabledPlugins": { "proton@aitchbar-ai-tools": true }
-   }
-   ```
-3. Restart Claude Code (or `/reload-plugins`). Updates are `git pull` in the clone, then a restart.
-
-**Copilot CLI** (not claimed yet), from a terminal:
-```
-copilot plugin marketplace add <clone path>
-copilot plugin install proton@aitchbar-ai-tools
-```
-
-The plugin is disabled in this repo's `.claude/settings.json`, which Copilot CLI reads too: its hook would refuse every edit here that mentions the CLI.
-
-## 3. Or install it from GitHub
-
-Not for use inside a wiki (§2). In Claude Code:
+In Claude Code:
 ```
 /plugin marketplace add draitchbar/aitchbar-ai-tools
 /plugin install proton@aitchbar-ai-tools
@@ -87,12 +61,14 @@ copilot plugin install proton@aitchbar-ai-tools
 ```
 Then restart the client. See also the [root README](../../README.md#install).
 
-## 4. Permissions
+Inside a wiki, Claude Code can't use this copy: wikis guard every command that names `.claude/plugins/`, where an installed plugin runs. There, load it from a clone of this repo, as wiki-tools itself is loaded ([CONTRIBUTING.md](../../CONTRIBUTING.md#loading-plugins-from-a-clone)).
 
-While the skill is in use, its reader commands are pre-approved by the skill itself (`allowed-tools`). To pre-approve them outside the skill too (wiki source contracts call the reader directly), add one rule to `permissions.allow` in your user settings, with the **absolute path of your clone** (a leading `*` would also approve a lookalike `drive.sh` written anywhere):
+## 3. Permissions
+
+While the skill is in use, its reader commands are pre-approved by the skill itself (`allowed-tools`). To pre-approve them outside the skill too (wiki source contracts call the reader directly), add one rule to `permissions.allow` in your user settings, with the **absolute path of the plugin folder**, the path the skill runs `drive.sh` from (a leading `*` would also approve a lookalike `drive.sh` written anywhere). Check the rule again after the plugin updates:
 
 ```json
-"Bash(bash \"/home/<you>/src/aitchbar-ai-tools/plugins/proton/scripts/drive.sh\" *)"
+"Bash(bash \"/home/<you>/<plugin folder>/scripts/drive.sh\" *)"
 ```
 
 On Windows, write the path as Claude Code substitutes `${CLAUDE_PLUGIN_ROOT}` there (`C:/Users/<you>/src/…`, forward slashes). This form is not yet confirmed in a real session; check it once.
@@ -101,7 +77,7 @@ Copilot CLI asks before each shell call; answering "yes" approves that one call.
 
 Never allow `proton-drive` itself.
 
-## 5. Use
+## 4. Use
 
 Ask the agent e.g. *"what changed in my Proton folder Projects since Monday?"*. Run `status` first if something fails. The commands are in `skills/drive/SKILL.md`; in short:
 
@@ -112,7 +88,7 @@ bash "<plugin>/scripts/drive.sh" download '<remote file>' [--to '<dir below ~/.c
 bash "<plugin>/scripts/drive.sh" changed '<YYYY-MM-DD|never>' --root '<root>'...
 ```
 
-## 6. Tests
+## 5. Tests
 
 `python -m pytest tests` from the repo root (Windows: with Git for Windows installed; the tests find its bash) runs the reader against a fake CLI (`tests/proton/fake-proton-drive`, never the real one or your account), the hook against both clients' hook inputs (through its real `bash` and PowerShell lines), and the golden transcript that wiki-tools' `proton-files` contract relies on (`tests/proton/wiki-contract.golden`).
 

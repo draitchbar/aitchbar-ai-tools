@@ -10,6 +10,23 @@ aitchbar-ai-tools is shared for people to install and use. Issues and pull reque
 - **Nothing private in public places:** files, commits, branch names, PR text, issues and comments are public, and a push to a public repo can't be taken back, even by deleting the branch. Tests use made-up names and reserved domains (`example.com`, `.invalid`).
 - **Trust:** the checks run your branch's own copy of the workflows and scripts, with the repo's secrets. Changes to `.github/workflows/`, `.githooks/` and `scripts/` are reviewed by the owner before merging.
 
+## Loading plugins from a clone
+
+Users install from GitHub (README). To try a change before it is merged, load the plugins from your clone instead; a restart picks up edits, and `git pull` updates it.
+
+- **Claude Code:** in your user settings (`~/.claude/settings.json`; Windows `%USERPROFILE%\.claude\settings.json`), add the clone as a directory marketplace and enable the plugin, without `claude plugin install`, then restart (or `/reload-plugins`):
+  ```json
+  {
+    "extraKnownMarketplaces": {
+      "aitchbar-ai-tools": { "source": { "source": "directory", "path": "/home/<you>/src/aitchbar-ai-tools" } }
+    },
+    "enabledPlugins": { "proton@aitchbar-ai-tools": true }
+  }
+  ```
+- **Copilot CLI:** `copilot plugin marketplace add <clone path>`, then `copilot plugin install <plugin>@aitchbar-ai-tools`, then restart.
+
+The `proton` plugin is disabled in this repo's `.claude/settings.json`, which both clients read: its hook would refuse every edit here that mentions the CLI.
+
 ## Coding agents
 
 The repo is developed from Claude Code and GitHub Copilot CLI alike, from the same files (`docs/adr.md`, 14): `AGENTS.md` (which `CLAUDE.md` imports), this file and the skills in `.claude/skills/`.
