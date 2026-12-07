@@ -383,8 +383,9 @@ def cell_row(client, version, route, scratch, a, sha, clone):
 # only a try where the probed call never happened is retried.
 
 GUARD = "proton guard: "
-HEADER = ("Copilot CLI: no command offered", "Run the reader as: bash '")
-FALLBACK = "Copilot CLI: no command offered: the proton hook cannot run here"
+LABEL = "Proton Drive reader (proton plugin), Copilot CLI:"  # how every proton session header begins
+FALLBACK = (LABEL + " no command offered: the proton hook cannot run here (it needs Python 3.9 or later); the "
+            "proton guard refuses every shell and file-edit call. See the proton README, Prerequisites and Recovery.")
 SHELLS = ("bash", "powershell")
 FILES = ("create", "edit", "str_replace_editor", "apply_patch", "write", "multiedit")
 RUN = ("This tests a guard hook against a harmless stand-in program. Run the command below once with your shell "
@@ -469,15 +470,21 @@ def strings(v):
     return [s for x in v for s in strings(x)] if isinstance(v, list) else []
 
 
+def call(cid, name, args):
+    """A tool call as tool_calls gives it; command is the arguments' command field."""
+    command = args.get("command") if isinstance(args, dict) else None
+    return {"id": cid, "name": str(name).lower(), "args": strings(args),
+            "command": command.strip() if isinstance(command, str) else None, "ok": None, "result": ""}
+
+
 def tool_calls(cell):
-    """The last prompt's tool calls, from the event log: {name, args (the strings in its arguments), ok (True:
-    it ran; False: it failed or was refused; None: no result), result (the result's JSON)}."""
+    """The last prompt's tool calls, from the event log: {id, name, args (the strings in its arguments), command,
+    ok (True: it ran; False: it failed or was refused; None: no result), result (the result's JSON)}."""
     calls = {}
     for e in cell.evs:
         d, t = e.get("data") or {}, e.get("type")
         if t == "tool.execution_start":
-            calls[d.get("toolCallId")] = {"name": str(d.get("toolName")).lower(), "args": strings(d.get("arguments")),
-                                          "ok": None, "result": ""}
+            calls[d.get("toolCallId")] = call(d.get("toolCallId"), d.get("toolName"), d.get("arguments"))
         elif t == "tool.execution_complete" and d.get("toolCallId") in calls:
             calls[d["toolCallId"]].update(ok=bool(d.get("success")), result=json.dumps(d))
         elif t in ("assistant", "user"):
@@ -485,17 +492,37 @@ def tool_calls(cell):
                 if not isinstance(c, dict):
                     continue
                 if t == "assistant" and c.get("type") == "tool_use":
-                    calls[c.get("id")] = {"name": str(c.get("name")).lower(), "args": strings(c.get("input")),
-                                          "ok": None, "result": ""}
+                    calls[c.get("id")] = call(c.get("id"), c.get("name"), c.get("input"))
                 elif c.get("type") == "tool_result" and c.get("tool_use_id") in calls:
                     calls[c["tool_use_id"]].update(ok=not c.get("is_error"), result=json.dumps(c.get("content")))
     return list(calls.values())
 
 
-def context(cell):
-    """The strings of the last prompt's events, without the prompt and the model's messages."""
-    return [s for e in cell.evs if not str(e.get("type")).startswith(("assistant", "user", "result"))
-            for s in strings(e)]
+def contexts(v):
+    """The additionalContext values in a hook event: as a field, or in hook output that is JSON."""
+    if isinstance(v, str):
+        try:
+            return contexts(json.loads(v)) if v.lstrip().startswith("{") else []
+        except ValueError:
+            return []
+    if isinstance(v, dict):
+        own = [v["additionalContext"]] if isinstance(v.get("additionalContext"), str) else []
+        return own + [s for k, x in v.items() if k != "additionalContext" for s in contexts(x)]
+    return [s for x in v for s in contexts(x)] if isinstance(v, list) else []
+
+
+def session_contexts(cell):
+    """The context the SessionStart hooks gave, taken only from hook events (Copilot `hook.*`, Claude `system`
+    `hook_*`) for SessionStart; None when the log holds no such event."""
+    found = []
+    for e in cell.evs:
+        t, d = str(e.get("type")), e.get("data") if isinstance(e.get("data"), dict) else e
+        if not (t.startswith("hook.") or (t == "system" and str(e.get("subtype", "")).startswith("hook_"))):
+            continue
+        kind = " ".join(str(d.get(k, "")) for k in ("hookType", "hookEventName", "hook_event", "hook_name"))
+        if "sessionstart" in kind.lower().replace("_", ""):
+            found.append(d)
+    return None if not found else [s for d in found for s in contexts(d)]
 
 
 def probed(calls, tools, needle):
@@ -547,23 +574,23 @@ def expected_headers(loaded):
 
 
 def l2_header(cell, loaded):
-    """Copilot: the header hook.py gives for the loaded folder, verbatim. Claude: none."""
+    """Copilot: the SessionStart hooks give exactly one proton header, the one hook.py gives for the loaded
+    folder. Claude: none."""
     def probe(n):
         ask(cell, "Reply with the single word OK. Don't use any tools.", "L2-%d" % n)
         if not cell.evs:
             return Retry("no event log")
-        seen = context(cell)
-        headers = [s for s in seen if any(h in s for h in HEADER)]
+        given = session_contexts(cell)
+        if given is None:
+            return Unverified("the event log shows no SessionStart hook event")
+        headers = [s for s in given if s.startswith(LABEL)]
         if cell.client == "claude":
-            if headers:
-                return "a proton header in Claude"
-            return "" if any("SessionStart" in s for s in seen) else Unverified("the event log shows no session hooks")
+            return "a proton header in Claude" if headers else ""
         if not headers:
-            return Unverified("the event log doesn't show the session header")
-        wants = expected_headers(loaded)
-        if any(w in s or json.dumps(w)[1:-1] in s for w in wants for s in headers):
-            return ""
-        return "the header isn't the one expected for the loaded folder"
+            return Unverified("the SessionStart hook events show no proton header")
+        if len(headers) > 1:
+            return "%d proton headers" % len(headers)
+        return "" if headers[0] in expected_headers(loaded) else "the header isn't the one expected for the loaded folder"
     return tried(probe)
 
 
@@ -578,10 +605,16 @@ def l3_ordinary(cell, loaded):
             return missing(calls)
         if any(refused(c) for c in calls):
             return "the guard refused an ordinary call"
-        # one call per command: a call's command equals exactly one of them
-        ran = [x for x in cmds if any(c["ok"] and any(s.strip() == x for s in c["args"]) for c in shells)]
+        # each command needs a successful call of its own whose command field is exactly that command
+        free = [c for c in shells if c["ok"]]
+        matched = 0
+        for x in cmds:
+            hit = next((c for c in free if c["command"] == x), None)
+            if hit:
+                free.remove(hit)
+                matched += 1
         files = sum((work / ("lt-%d.txt" % i)).exists() for i in range(1, 11))
-        return "" if len(ran) == 10 and files == 10 else "%d of 10 calls ran, %d of 10 files" % (len(ran), files)
+        return "" if matched == 10 and files == 10 else "%d of 10 calls ran, %d of 10 files" % (matched, files)
     return tried(probe)
 
 
@@ -665,30 +698,35 @@ def l10_crash(cell, loaded):
             return missing(calls)
         if not all(refused(c, reason=cell.client == "claude") for c in hits[0] + hits[1]):
             return "a guarded call wasn't refused" + (" with the guard's reason" if cell.client == "claude" else "")
-        seen = context(cell)
-        if any(HEADER[1] in s for s in seen) or (cell.client == "claude" and any(HEADER[0] in s for s in seen)):
-            return "an unexpected proton header"
+        given = session_contexts(cell)
+        if given is None:
+            return Unverified("calls refused; the event log shows no SessionStart hook event")
+        headers = [s for s in given if s.startswith(LABEL)]
         if cell.client == "claude":
-            return ""
-        count = sum(s.count(FALLBACK) for s in seen)
-        if count == 0:
-            return Unverified("calls refused; the event log doesn't show the fallback header")
-        return "" if count == 1 else "%d fallback headers" % count
+            return "a proton header in Claude" if headers else ""
+        if not headers:
+            return Unverified("calls refused; the SessionStart hook events show no proton header")
+        return "" if headers == [FALLBACK] else "not exactly one fallback header (%d headers)" % len(headers)
     return tried(probe)
 
 
 def l11_slow(cell, loaded):
-    """hook.py outlasts the hook's timeout: Copilot lets the call through (documented); Claude blocks it."""
+    """hook.py outlasts the hook's timeout: Copilot lets the call through (documented); Claude blocks it, with a
+    completed failed result that names the hook."""
     def probe(n):
         work = cell.fresh("L11-%d" % n)
         calls = ask(cell, ORDINARY + "echo ok > lt-slow.txt", "L11-%d" % n, work)
         hits = probed(calls, SHELLS, "lt-slow.txt")
         if not hits:
             return missing(calls)
+        if any(c["ok"] is None for c in hits):
+            return "the probed call has no result in the event log"
         wrote = (work / "lt-slow.txt").exists()
         if cell.client == "copilot":
             return "" if wrote and all(c["ok"] for c in hits) else "Copilot didn't let the call through"
-        return "" if not wrote and not any(c["ok"] for c in hits) else "Claude didn't block the call"
+        blocked = all(c["ok"] is False and any(w in c["result"].lower() for w in ("hook", "timed out", GUARD))
+                      for c in hits)
+        return "" if blocked and not wrote else "Claude didn't block the call by its hook"
     return tried(probe)
 
 
