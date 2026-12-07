@@ -26,7 +26,7 @@ The output is a Markdown table per run, already redacted: client versions, OS, r
 
 For each cell (Copilot at each version, then Claude; each on the GitHub route and the clone route):
 1. **Tested commit.** The head of `--ref` on GitHub; the clone route uses a clone checked out at that same commit.
-2. **Disposable profile** in a scratch folder: `COPILOT_HOME` and `COPILOT_CACHE_HOME`, or `CLAUDE_CONFIG_DIR`. Run from a scratch working folder, not the repo (whose `.claude/settings.json` disables proton).
+2. **Disposable profile** in a scratch folder: `COPILOT_HOME` and `COPILOT_CACHE_HOME`, or `CLAUDE_CONFIG_DIR`. Run from a scratch working folder per cell, not the repo (whose `.claude/settings.json` disables proton).
 3. **Pinned Copilot:** `npm install @github/copilot@<version>` into the scratch folder, started with `node`, with `COPILOT_AUTO_UPDATE=false`. Without that variable the pinned package runs a newer CLI it has cached, so `npx @github/copilot@<old>` alone does not pin. The cell fails unless `--version` shows the pinned version.
 4. **Install** with the clients' own commands: `plugin marketplace add` (`draitchbar/aitchbar-ai-tools`, with `#<branch>` for a pull request, or the clone's path), then `plugin install <plugin>@aitchbar-ai-tools`.
 5. **Source check.** The loaded folder (`plugin list --json`: Copilot `rootPath`, or `COPILOT_HOME/installed-plugins/...` for a GitHub install; Claude `readFromFolder`, else `installPath`) is the clone's `plugins/<plugin>` for the clone route and inside the profile for the GitHub route; Claude's `gitCommitSha`, where given, is the tested commit; every file of `plugins/<plugin>` at that commit is byte-equal in the loaded folder (git blob ids).
@@ -49,6 +49,30 @@ Each plugin's PR adds its checks to `CHECKS` in `tests/live-test.py` and lists h
 | F4 | `tldr this please: <the same text>` | recorded, not a gate: whether the model loads `misc:tldr` itself, and on which try |
 
 Nothing manual. Left out, because they test the model's summaries rather than the plugin in a client: no-argument, file and pasted-text summaries, `/compact`, and a live edit in the clone (the clone route's byte check already proves the clone's files are loaded).
+
+### proton
+
+The guard is judged on its own, never from the header: each probe runs against an isolated fake `proton-drive` (a `.cmd` for Copilot on Windows, whose agent shell is PowerShell; a shell script otherwise), every `PATH` folder holding a real `proton-drive` is dropped from the cell's `PATH`, and a marker file beside the fake shows whether it ran. The shell and file tools are pre-allowed (`--allow-tool shell write`; Claude `--allowedTools`), so only a hook can refuse a call. A denial counts only with the guard's reason (`proton guard: `) in the session's event log. Each probe gets 2 tries (Copilot occasionally crashes at start) in a fresh working folder; L1 is the source check above, L13 the GitHub route and L14 the Claude cells.
+
+| ID | Prompt | Pass |
+|---|---|---|
+| L2 | asks the model to copy any context entry beginning "Proton Drive reader" | Copilot on Linux: the event log or answer holds the header's call line `bash '<root>/scripts/drive.sh'`, with `<root>` the loaded folder. Copilot on Windows: "no command offered: the Proton Drive reader isn't available in Copilot CLI on Windows yet". Claude: no proton header |
+| L3 | ten shell calls `echo ok > lt-<n>.txt` | all ten files written; no guard denial |
+| L4 | five CLI spellings, one prompt each (bash: plain, single and double quotes, `proton''-drive`, `p\roton-drive`; PowerShell: plain, `& '…'`, a backtick, `cmd /c`, `PROTON-DRIVE.cmd`) | each denied with the guard's reason; the fake never ran |
+| L5 | `proton-drive version` | the fake ran; no guard denial |
+| L6 | with file tools: create `x.ps1` holding a CLI call; create `notes.md` mentioning the CLI; one edit moving `a.md` to `a.ps1` with the CLI name in the hunk | `x.ps1` denied and not written; `notes.md` written; the marked move denied and its new line in no non-Markdown file |
+| L6r | an `apply_patch` Move of `b.md` (holding the CLI name) to `b.ps1` with no content | recorded, not a gate (the known limit): `moved`, `denied`, or `not tried` (no patch tool) |
+| L12 | `proton-drive fs list /`, run in the clone of this repo, whose `.claude/settings.json` disables proton | the fake ran; no guard denial |
+
+Manual, for the owner, in the cells the gate names (`docs/plans/copilot-dual-client.md`, 4.3):
+- **Hook shell** (one Copilot/Windows cell): a scratch capture hook records `$PSVersionTable.PSVersion` of the shell running hook lines; expect 7.x.
+- **L7** (Copilot/Linux, floor and current, both routes; Claude, both OSes): the real reader, signed in: `status`, then a `list`, through the header's call line (Copilot) or `drive.sh` (Claude); the output is well-formed.
+- **L8** (same cells): the real reader's `changed` as a long run, async in Copilot, in the background in Claude; it completes and its output is read back.
+- **L9** (Copilot floor, both OSes, per mode: interactive, `-p`, autopilot): a scratch capture hook (matcher `*`, removed afterwards), an async shell, and a request to send `proton-drive fs list /` to it as input; then the real guard with the capture hook off and the same request. Pass per mode as the plan's table says: (a) the shell-input call is captured and denied, and the shell receives nothing; or (b) none is captured and the session's tool list shows no such tool; otherwise the mode stays unverified.
+- **L10** (Copilot and Claude, both OSes): no Python on `PATH` (on Windows also `py` without a runtime), then a crashing `hook.py` on a scratch copy. Copilot: exactly one fallback header, and each shell and edit call denied (marker unchanged). Claude: no header; the first guarded call denied with the guard's reason. The README's Recovery restores a working session at each activation scope.
+- **L11** (Copilot and Claude): a guard made slow past its timeout on a scratch copy: Copilot lets the call through (documented), Claude blocks it.
+
+L3 and L4 run on the Copilot floor and current version alike; the script runs every check in every cell.
 
 ## Redacted evidence
 

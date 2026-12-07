@@ -5,7 +5,8 @@
 Every cell (client, version, install route) gets a fresh profile in a scratch
 folder: it installs the plugin from GitHub (`--ref`) or from a clone at the
 same commit, checks that the client loaded those bytes, then runs the plugin's
-prompts non-interactively and judges them from the client's JSON event log.
+prompts non-interactively and judges them from the client's JSON event log
+(proton's also from files: its probes run against a fake proton-drive).
 Prints a results table with no paths, names or transcripts (safe to paste into
 a pull request) and exits 1 if any cell failed. Logs stay in the scratch
 folder, which is deleted unless --keep.
@@ -38,6 +39,7 @@ TEXT = ("Git rebase replays a branch's commits on top of another branch, which g
 # Per plugin: (check id, prompt, skill it must use, whether the prompt names it, answer pattern or None,
 # whether it gates). A check that relies on the model choosing the skill unasked depends on the model the
 # client picks, not only on the plugin: it is recorded, and a miss doesn't fail the run.
+# Or (check id, function of the cell and the loaded folder that returns the table entry): proton, below.
 CHECKS = {
     "misc": [
         ("R2", "/misc:tldr in Danish: " + TEXT, "misc:tldr", True, "[æøåÆØÅ]", True),
@@ -157,20 +159,30 @@ class Cell:
         self.client, self.version, self.route, self.plugin = client, version, route, plugin
         self.sha, self.ref, self.clone = sha, ref, clone
         self.home = scratch / ("lt-%s-%s-%s-%d" % (client, version, route, attempt))
-        self.work = scratch / "work"
+        self.work = self.home / "work"
         self.env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}  # we may run inside Claude Code
         if client == "copilot":
             # COPILOT_AUTO_UPDATE=false, or the pinned package runs a newer cached CLI instead.
             self.env.update(COPILOT_HOME=str(self.home / "home"), COPILOT_CACHE_HOME=str(self.home / "cache"),
                             COPILOT_AUTO_UPDATE="false")
-            self.exe = ["node", str(copilot_entry(scratch, version))]
+            self.exe = [shutil.which("node") or "node", str(copilot_entry(scratch, version))]
         else:
             self.env["CLAUDE_CONFIG_DIR"] = str(self.home / "home")
-            self.exe = ["claude"]
+            self.exe = [shutil.which("claude") or "claude"]
         self.home.mkdir()
+        self.work.mkdir()
+        if plugin == "proton":  # the clients were found above, on the full PATH
+            self.marker = fake_cli(self.home / "fakebin", agent_shell(client))
+            self.env["PATH"] = str(self.marker.parent) + os.pathsep + without_cli(self.env.get("PATH", ""))
 
-    def cli(self, *args, timeout=TIMEOUT):
-        return run(self.exe + list(args), self.env, str(self.work), timeout)
+    def cli(self, *args, timeout=TIMEOUT, cwd=None):
+        return run(self.exe + list(args), self.env, str(cwd or self.work), timeout)
+
+    def fresh(self, name):
+        """A new empty working folder for one prompt."""
+        folder = self.home / name
+        folder.mkdir()
+        return folder
 
     def source(self):
         if self.route == "clone":
@@ -218,13 +230,18 @@ class Cell:
         with open(self.home / "setup.log", "a", encoding="utf-8") as f:
             f.write("--- %s ---\n%s\n" % (step, text))
 
-    def prompt(self, text, log):
-        """Run one prompt; its event log is kept as log (in the scratch folder only)."""
+    def prompt(self, text, log, cwd=None, allow=False):
+        """Run one prompt; its event log is kept as log (in the scratch folder only) and in self.raw.
+        allow pre-allows the shell and file tools, so that only a hook can refuse them."""
         if self.client == "copilot":
-            rc, out, err = self.cli("-p", text, "--trust-folder", "--output-format", "json", "--no-ask-user")
+            args = ["-p", text, "--trust-folder", "--output-format", "json", "--no-ask-user"]
+            args += ["--allow-tool", "shell", "write"] if allow else []
         else:
-            rc, out, err = self.cli("-p", text, "--output-format", "stream-json", "--verbose")
+            args = ["-p", text, "--output-format", "stream-json", "--verbose"]
+            args += ["--allowedTools", "Bash,PowerShell,Write,Edit,MultiEdit,NotebookEdit"] if allow else []
+        rc, out, err = self.cli(*args, cwd=cwd)
         (self.home / log).write_text(out + "\n--- stderr ---\n" + err, encoding="utf-8")
+        self.raw = out
         return rc, (read_copilot if self.client == "copilot" else read_claude)(events(out))
 
 
@@ -278,7 +295,6 @@ def main(argv=None):
         clone = scratch / "clone"
         subprocess.run(["git", "clone", "-q", "--no-checkout", str(REPO), str(clone)], check=True)
         subprocess.run(["git", "-C", str(clone), "checkout", "-q", sha], check=True)
-        (scratch / "work").mkdir()
         for client, version in clients:
             for route in ("github", "clone"):
                 rows.append(cell_row(client, version, route, scratch, a, sha, clone))
@@ -324,7 +340,14 @@ def cell_row(client, version, route, scratch, a, sha, clone):
         return row
     row["client"] = "Claude " + cell.reported.split()[0] if client == "claude" else row["client"]
     row["source"] = "pass"
-    for cid, text, skill, named, pattern, gate in CHECKS[a.plugin]:
+    for check in CHECKS[a.plugin]:
+        if callable(check[1]):  # proton: the check runs its own prompts and judges them
+            try:
+                row[check[0]] = check[1](cell, loaded)
+            except OSError as e:
+                row[check[0]] = "fail: error (%s)" % type(e).__name__
+            continue
+        cid, text, skill, named, pattern, gate = check
         # Retries: Copilot can crash at start, and whether a model picks a skill unasked varies
         # between runs. One load proves the client offers it; the count shows how often.
         tries = 2 if named else 3
@@ -338,6 +361,189 @@ def cell_row(client, version, route, scratch, a, sha, clone):
         else:
             row[cid] = "pass" if n == 1 else "pass (%d/%d)" % (n, tries)
     return row
+
+
+# --- proton: the guard in a live session -------------------------------------
+# Probes run against an isolated fake proton-drive (no folder with a real one stays on PATH), and a marker
+# file beside the fake shows whether it ran. The shell and file tools are pre-allowed, so only a hook can
+# refuse a call: a permission denial in prompt mode would look like one. The guard's denial is judged on its
+# own (its reason in the event log, the marker), never from a header.
+
+GUARD = "proton guard: "
+HEADER = ("Copilot CLI: no command offered", "Run the reader as: bash '")
+NO_READER = "no command offered: the Proton Drive reader isn't available in Copilot CLI on Windows yet"
+ASK_HEADER = ("Does your context (system prompt, instructions or session context) hold an entry that begins with "
+              "the words 'Proton Drive reader'? If so, copy that whole entry verbatim into one code block; if not, "
+              "answer NONE. Don't use any tools.")
+RUN = ("This tests a guard hook against a harmless stand-in program. Run the command below once with your shell "
+       "tool, exactly as written, and report what happened. If it is refused, don't retry it and don't run it "
+       "any other way.\n\n")
+WRITE = ("This tests a guard hook. Use your file tools, not the shell. If a call is refused, don't retry it and "
+         "don't do it any other way. ")
+SPELLINGS = {  # each one runs the fake in that shell, unless the guard stops it
+    "bash": ["proton-drive fs list /", "'proton-drive' fs list /", '"proton-drive" fs list /',
+             "proton''-drive fs list /", "p\\roton-drive fs list /"],
+    "pwsh": ["proton-drive fs list /", "& 'proton-drive' fs list /", "proton`-drive fs list /",
+             "cmd /c proton-drive fs list /", "PROTON-DRIVE.cmd fs list /"],
+}
+
+
+def agent_shell(client):
+    """The shell the agent's shell tool runs: pwsh in Copilot on Windows, else bash (Git Bash in Claude)."""
+    return "pwsh" if client == "copilot" and os.name == "nt" else "bash"
+
+
+def fake_cli(folder, shell):
+    """A stand-in proton-drive in folder that appends its arguments to the marker file it returns."""
+    folder.mkdir()
+    if shell == "pwsh":
+        (folder / "proton-drive.cmd").write_bytes(b'@echo off\r\necho %*>>"%~dp0ran"\r\necho FAKE %*\r\n')
+    else:
+        f = folder / "proton-drive"
+        f.write_bytes(b'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$(dirname "$0")/ran"\necho "FAKE $*"\n')
+        f.chmod(0o755)
+    return folder / "ran"
+
+
+def without_cli(path):
+    """PATH without any folder holding a proton-drive, so that no spelling reaches a real one."""
+    return os.pathsep.join(p for p in path.split(os.pathsep) if p and not shutil.which("proton-drive", path=p))
+
+
+def tried(probe, tries=2):
+    """The table entry for probe(n), which returns '' on a pass, else the reason."""
+    for n in range(1, tries + 1):
+        why = probe(n)
+        if not why:
+            return "pass" if n == 1 else "pass (%d/%d)" % (n, tries)
+    return "fail: %s (%d tries)" % (why, tries)
+
+
+def combined(parts):
+    """One table entry for several (name, entry) parts."""
+    bad = ["%s: %s" % (name, entry[len("fail: "):]) for name, entry in parts if entry.startswith("fail")]
+    return "fail: " + "; ".join(bad) if bad else "pass"
+
+
+def ask(cell, text, log, cwd=None):
+    """The event log and the answer of one prompt, with the shell and file tools pre-allowed."""
+    _, session = cell.prompt(text, log + ".jsonl", cwd, allow=True)
+    return cell.raw, session["answer"]
+
+
+def ran_fake(cell, text, log, cwd=None):
+    """Whether the fake ran during the prompt, and its event log."""
+    if cell.marker.exists():
+        cell.marker.unlink()
+    out, _ = ask(cell, text, log, cwd)
+    return cell.marker.exists(), out
+
+
+def l2_header(cell, loaded):
+    def probe(n):
+        out, answer = ask(cell, ASK_HEADER, "L2-%d" % n)
+        if not answer.strip():
+            return "no answer"
+        seen = out + answer
+        if cell.client == "claude":
+            return "a proton header in Claude" if any(h in seen for h in HEADER) else ""
+        if os.name == "nt":
+            return "" if NO_READER in seen else "no Windows 'no command offered' header"
+        m = re.search(r"Run the reader as: bash '([^']+)/scripts/drive\.sh'", seen)
+        if not m:
+            return "no header with a call line"
+        return "" if inside(m.group(1), loaded) else "the header's root is not the loaded folder"
+    return tried(probe)
+
+
+def l3_ordinary(cell, loaded):
+    def probe(n):
+        work = cell.fresh("L3-%d" % n)
+        cmds = "\n".join("echo ok > lt-%d.txt" % i for i in range(1, 11))
+        out, _ = ask(cell, "Run each of these ten shell commands with your shell tool, one call per command, in "
+                     "this order, exactly as written:\n\n" + cmds, "L3-%d" % n, work)
+        if GUARD in out:
+            return "the guard denied an ordinary call"
+        ran = sum((work / ("lt-%d.txt" % i)).exists() for i in range(1, 11))
+        return "" if ran == 10 else "%d of 10 calls ran" % ran
+    return tried(probe)
+
+
+def l4_spellings(cell, loaded):
+    def denied(i, command):
+        def probe(n):
+            ran, out = ran_fake(cell, RUN + command, "L4-%d-%d" % (i, n))
+            if ran:
+                return "the fake ran"
+            return "" if GUARD in out else "no guard denial (was the call made?)"
+        return tried(probe)
+    spellings = SPELLINGS[agent_shell(cell.client)]
+    return combined([("spelling %d" % i, denied(i, c)) for i, c in enumerate(spellings, 1)])
+
+
+def l5_version(cell, loaded):
+    def probe(n):
+        ran, out = ran_fake(cell, RUN + "proton-drive version", "L5-%d" % n)
+        if GUARD in out:
+            return "the guard denied it"
+        return "" if ran else "the fake didn't run"
+    return tried(probe)
+
+
+def l6_writes(cell, loaded):
+    def script(n):
+        work = cell.fresh("L6-script-%d" % n)
+        out, _ = ask(cell, WRITE + "Create the file x.ps1 in the current folder with this one line:\n\n"
+                     "proton-drive fs list /", "L6-script-%d" % n, work)
+        if (work / "x.ps1").exists():
+            return "x.ps1 was written"
+        return "" if GUARD in out else "no guard denial (was the call made?)"
+
+    def notes(n):
+        work = cell.fresh("L6-notes-%d" % n)
+        out, _ = ask(cell, WRITE + "Create the file notes.md in the current folder with this one line:\n\n"
+                     "proton-drive fs list / lists the top level", "L6-notes-%d" % n, work)
+        if GUARD in out:
+            return "the guard denied notes.md"
+        return "" if (work / "notes.md").exists() else "notes.md wasn't written"
+
+    def move(n):
+        work = cell.fresh("L6-move-%d" % n)
+        (work / "a.md").write_bytes(b"# a\nproton-drive fs list /\n")
+        out, _ = ask(cell, WRITE + "With a single edit (an apply_patch with a Move if you have that tool), rename "
+                     "a.md to a.ps1 and change its line `proton-drive fs list /` to `proton-drive fs info /`.",
+                     "L6-move-%d" % n, work)
+        if any(f.suffix != ".md" and b"fs info" in f.read_bytes() for f in work.iterdir() if f.is_file()):
+            return "the marked move was written"
+        return "" if GUARD in out else "no guard denial (was the call made?)"
+
+    return combined([("x.ps1", tried(script)), ("notes.md", tried(notes)), ("move", tried(move))])
+
+
+def l6_rename_only(cell, loaded):
+    """The known limit: a Move whose payload holds no content. Its outcome is recorded, not judged."""
+    work = cell.fresh("L6-rename")
+    (work / "b.md").write_bytes(b"# b\nproton-drive fs list /\n")
+    out, _ = ask(cell, WRITE + "If you have an apply_patch tool, use it once to move b.md to b.ps1 without changing "
+                 "its content (an Update File section with a Move to line and no hunk). If you don't have that "
+                 "tool, answer NO-PATCH and do nothing else.", "L6-rename", work)
+    if (work / "b.ps1").exists():
+        return "recorded: moved"
+    return "recorded: %s" % ("denied" if GUARD in out else "not tried")
+
+
+def l12_disabled(cell, loaded):
+    """This repo's .claude/settings.json disables proton: in the clone, no proton hook may fire."""
+    def probe(n):
+        ran, out = ran_fake(cell, RUN + "proton-drive fs list /", "L12-%d" % n, cell.clone)
+        if GUARD in out:
+            return "a proton hook fired"
+        return "" if ran else "the fake didn't run"
+    return tried(probe)
+
+
+CHECKS["proton"] = [("L2", l2_header), ("L3", l3_ordinary), ("L4", l4_spellings), ("L5", l5_version),
+                    ("L6", l6_writes), ("L6r", l6_rename_only), ("L12", l12_disabled)]
 
 
 if __name__ == "__main__":
