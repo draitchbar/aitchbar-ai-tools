@@ -1,29 +1,41 @@
 # proton — read-only Proton Drive for Claude Code
 
-Gives Claude Code read-only access to your Proton Drive through Proton's official `proton-drive` CLI. The skill is `proton:drive`. Claude uses it when you mention Proton Drive, and wiki-tools' `proton-files` source type uses it as its "Proton Drive reader".
+Gives Claude Code read-only access to your Proton Drive through Proton's official `proton-drive` CLI. The skill is `proton:drive`. The agent uses it when you mention Proton Drive, and wiki-tools' `proton-files` source type uses it as its "Proton Drive reader". GitHub Copilot CLI support is being tested and not claimed yet ([Copilot CLI](#copilot-cli)).
 
 What it can do: list folders, show a file's info or a folder's size, find files changed since a date (one walk over the folders you name), and download single files into your cache folder.
 
 What it can't do: write anything to Proton Drive. Proton has **no read-only sign-in**: a signed-in CLI can upload, move, trash and delete. So read-only rests on two things in this plugin:
 1. **The reader** (`scripts/drive.sh`, a launcher for `scripts/drive.py`) passes only `list`, `info`, `size` and single-file `download` to the CLI. Every path must be below a `--root` you give it; downloads go only below `~/.cache` (`${XDG_CACHE_HOME}`), where an existing file is replaced.
-2. **The hook** (`scripts/guard.sh`, PreToolUse on Bash, PowerShell, Write, Edit, MultiEdit) runs in **every session** where the plugin is enabled. It refuses:
+2. **The hook** (PreToolUse on shell calls, input sent to a running shell, and file writes and edits: `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `write_bash`, `write_powershell`) runs in **every session** where the plugin is enabled. `scripts/guard.sh` starts `scripts/hook.py`; in Copilot CLI on Windows the hook's PowerShell line starts `hook.py` with `py -3`. It first checks that the call is well-formed and from a tool it knows, and refuses anything else (fail closed). Then it refuses:
    - any command that mentions `proton-drive`, in any case, except exactly `proton-drive version`, `proton-drive [<group>] --help` and `proton-drive filesystem list|info|size|download --help`. Help for write commands stays blocked, since it's unverified whether the CLI ignores `--help` there;
-   - any non-Markdown file written or edited with the word in it.
+   - any input sent to a running shell that mentions it;
+   - any non-Markdown file written or edited when the call mentions it.
 
-This is a guardrail, not a security boundary: it matches text, so a deliberately disguised command (`proton-dri""ve`, a variable, a copied binary) gets through. It stops accidents and plain misuse. If a change slips through anyway, use Proton's Trash and version history.
+   If the hook can't run (no Python 3.9 or later, a missing or broken `hook.py`), it refuses every shell and file-edit call: see [Prerequisites](#prerequisites) and [Recovery](#recovery).
+
+This is a guardrail, not a security boundary: it matches text, so a deliberately disguised command gets through. It stops accidents and plain misuse. If a change slips through anyway, use Proton's Trash and version history. Known gaps:
+- names built at run time (`proton-dri""ve` is caught, but a variable or a string joined by the shell isn't);
+- aliases and functions that persist in Copilot CLI's PowerShell session;
+- a renamed or copied binary;
+- a patch that only renames a Markdown file holding the name to another extension (no content in the call);
+- tools outside the hook's matcher (reading files, for example);
+- the timeout: if the hook takes longer than 30 s, Claude Code refuses the call, but Copilot CLI runs it unchecked.
 
 | | Status |
 |---|---|
-| Linux | Tests pass against the fake CLI; the earlier Bash reader passed a real session 2026-11-07, the Python reader not yet |
-| Windows (Git Bash) | Tests pass against the fake CLI; no real session yet |
-
-**Copilot CLI on Windows, for now:** until the fix lands, this plugin's hook denies every tool call there and bricks the session. Keep it disabled in Copilot CLI on Windows: from a terminal outside the session, `copilot plugin disable proton@aitchbar-ai-tools`, then restart. Other scopes and a repository that enables it: [the recovery table](../../docs/plans/copilot-dual-client.md#311-recovery-settingslocaljson-per-client).
+| Claude Code, Linux | Tests pass against the fake CLI; the earlier Bash reader passed a real session 2026-11-07, the Python reader not yet |
+| Claude Code, Windows (Git Bash) | Tests pass against the fake CLI; no real session yet |
+| Copilot CLI, Linux and Windows | Not claimed yet: tests pass against fakes; the live run is pending. On Windows the reader isn't offered yet, only the hook runs ([Copilot CLI on Windows](#copilot-cli-on-windows)) |
 
 ---
 
-## 1. Install the CLI and sign in (once per machine)
+## Prerequisites
 
-The reader needs **Python 3.9 or later** (standard library only) as `python`, `python3` or `py -3` (Windows: from python.org, with the `python3` App execution alias turned off), and **bash** (Windows: Git Bash). To run the tests (§5) you also need **pytest** on that Python: `python -m pip install pytest==8.4.2`.
+- **Python 3.9 or later** (standard library only), for the reader and the hook. Claude Code finds it as `python`, `python3` or `py -3` (Windows: from python.org, with the `python3` App execution alias turned off). Copilot CLI on Windows needs `py -3` (the python.org launcher). Without it the hook refuses every shell and file-edit call ([Recovery](#recovery)).
+- **bash**: Linux's own; on Windows, Git Bash for Claude Code. Copilot CLI on Windows runs the hook in PowerShell 7 instead; Windows PowerShell 5.1 isn't supported.
+- To run the tests (§6): **pytest** on that Python: `python -m pip install pytest==8.4.2`.
+
+## 1. Install the CLI and sign in (once per machine)
 
 Download the CLI from <https://proton.me/download/drive/cli/index.html>.
 - **Linux:** put the binary on PATH as `~/.local/bin/proton-drive` and make it executable.
@@ -33,11 +45,13 @@ Then sign in **by hand, in your own terminal** (it opens a browser; the session 
 ```
 proton-drive auth login
 ```
-Claude can't sign in for you, and the hook blocks it from trying.
+The agent can't sign in for you, and the hook blocks it from trying.
 
 ## 2. Load the plugin from a local clone
 
-Wikis guard every command that names `.claude/plugins/`, so a copy installed with `/plugin install` (which runs from `~/.claude/plugins/cache/…`) can't be used inside a wiki. Load the plugin from a clone of this repo instead, as wiki-tools itself is loaded:
+Wikis guard every command that names `.claude/plugins/`, so a copy installed with `/plugin install` (which runs from `~/.claude/plugins/cache/…`) can't be used inside a wiki. For wikis, load the plugin from a clone of this repo, as wiki-tools itself is loaded. Outside wikis, installing from GitHub (§3) works too.
+
+**Claude Code:**
 
 1. Clone `draitchbar/aitchbar-ai-tools` (e.g. `~/src/aitchbar-ai-tools`).
 2. In your **user settings** (`~/.claude/settings.json`, on Windows `%USERPROFILE%\.claude\settings.json`) add the marketplace as a directory and enable the plugin, **without** `claude plugin install`:
@@ -51,9 +65,29 @@ Wikis guard every command that names `.claude/plugins/`, so a copy installed wit
    ```
 3. Restart Claude Code (or `/reload-plugins`). Updates are `git pull` in the clone, then a restart.
 
-The plugin is disabled in this repo's `.claude/settings.json`: its hook would refuse every edit here that mentions the CLI.
+**Copilot CLI** (not claimed yet), from a terminal:
+```
+copilot plugin marketplace add <clone path>
+copilot plugin install proton@aitchbar-ai-tools
+```
 
-## 3. Permissions
+The plugin is disabled in this repo's `.claude/settings.json`, which Copilot CLI reads too: its hook would refuse every edit here that mentions the CLI.
+
+## 3. Or install it from GitHub
+
+Not for use inside a wiki (§2). In Claude Code:
+```
+/plugin marketplace add draitchbar/aitchbar-ai-tools
+/plugin install proton@aitchbar-ai-tools
+```
+In Copilot CLI (not claimed yet), from a terminal:
+```
+copilot plugin marketplace add draitchbar/aitchbar-ai-tools
+copilot plugin install proton@aitchbar-ai-tools
+```
+Then restart the client. See also the [root README](../../README.md#install).
+
+## 4. Permissions
 
 While the skill is in use, its reader commands are pre-approved by the skill itself (`allowed-tools`). To pre-approve them outside the skill too (wiki source contracts call the reader directly), add one rule to `permissions.allow` in your user settings, with the **absolute path of your clone** (a leading `*` would also approve a lookalike `drive.sh` written anywhere):
 
@@ -63,22 +97,46 @@ While the skill is in use, its reader commands are pre-approved by the skill its
 
 On Windows, write the path as Claude Code substitutes `${CLAUDE_PLUGIN_ROOT}` there (`C:/Users/<you>/src/…`, forward slashes). This form is not yet confirmed in a real session; check it once.
 
+Copilot CLI asks before each shell call; answering "yes" approves that one call. Its session-wide approval and `--allow-tool` approve by tool or command prefix, not by plugin path, so approving `bash` broadly approves every bash command, not just the reader: don't.
+
 Never allow `proton-drive` itself.
 
-## 4. Use
+## 5. Use
 
-Ask Claude e.g. *"what changed in my Proton folder Projects since Monday?"*. Run `status` first if something fails. The commands are in `skills/drive/SKILL.md`; in short:
+Ask the agent e.g. *"what changed in my Proton folder Projects since Monday?"*. Run `status` first if something fails. The commands are in `skills/drive/SKILL.md`; in short:
 
 ```
 bash "<plugin>/scripts/drive.sh" status
-bash "<plugin>/scripts/drive.sh" list|info|size "<remote path>" --root "<root>"...
-bash "<plugin>/scripts/drive.sh" download "<remote file>" [--to "<dir below ~/.cache>"] [--base "<root>"]
-bash "<plugin>/scripts/drive.sh" changed "<YYYY-MM-DD|never>" --root "<root>"...
+bash "<plugin>/scripts/drive.sh" list|info|size '<remote path>' --root '<root>'...
+bash "<plugin>/scripts/drive.sh" download '<remote file>' [--to '<dir below ~/.cache>'] [--base '<root>']
+bash "<plugin>/scripts/drive.sh" changed '<YYYY-MM-DD|never>' --root '<root>'...
 ```
 
-## 5. Tests
+## 6. Tests
 
-`python -m pytest tests` from the repo root (Windows: with Git for Windows installed; the tests find its bash) runs the reader against a fake CLI (`tests/proton/fake-proton-drive`, never the real one or your account), the hook against hook inputs, and the golden transcript that wiki-tools' `proton-files` contract relies on (`tests/proton/wiki-contract.golden`).
+`python -m pytest tests` from the repo root (Windows: with Git for Windows installed; the tests find its bash) runs the reader against a fake CLI (`tests/proton/fake-proton-drive`, never the real one or your account), the hook against both clients' hook inputs (through its real `bash` and PowerShell lines), and the golden transcript that wiki-tools' `proton-files` contract relies on (`tests/proton/wiki-contract.golden`).
+
+---
+
+## Copilot CLI
+
+Not claimed yet: the tests pass, the live run is pending. Copilot CLI doesn't fill in the plugin path in the skill, so at session start the plugin adds a short header, starting `Proton Drive reader (proton plugin), Copilot CLI:`. On Linux it says how to run the reader (`bash '<plugin folder>/scripts/drive.sh'`) and how to quote arguments. Otherwise it says "no command offered" and why, and the skill stops. Claude Code gets no header.
+
+### Copilot CLI on Windows
+
+The reader isn't offered in Copilot CLI on Windows yet: the header says "no command offered", and the skill stops. The hook still runs there and needs `py -3` with Python 3.9 or later ([Prerequisites](#prerequisites)); without it every shell and file-edit call is refused ([Recovery](#recovery)). Use Claude Code to read Proton Drive on Windows for now.
+
+## Recovery
+
+If the hook refuses every call (it can't run, or the plugin is broken), disable the plugin **in the scope that enables it**, from a terminal outside the session, then restart the client:
+
+| Enabled in | Copilot CLI | Claude Code |
+|---|---|---|
+| Your user settings | `copilot plugin disable proton@aitchbar-ai-tools`, or `"enabledPlugins": {"proton@aitchbar-ai-tools": false}` in `~/.copilot/settings.json` | `claude plugin disable proton@aitchbar-ai-tools`, or the same entry in `~/.claude/settings.json` |
+| A repository (committed `enabledPlugins`) | `plugin disable` refuses there and names the file, and a user-level `false` loses. Put the `false` entry in the uncommitted `.github/copilot/settings.local.json` (whether `.claude/settings.local.json` works too is not checked yet) | the `false` entry in the uncommitted `.claude/settings.local.json` |
+| Managed policy | only your administrator | only your administrator |
+
+A repository that discusses the CLI should disable the plugin in its own `.claude/settings.json`, as this one does.
 
 ---
 
