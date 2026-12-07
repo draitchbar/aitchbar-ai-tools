@@ -427,6 +427,7 @@ ROWS = [
 WRONG = {"str": [1, None, ["x"], {}, True], "path": [1, "", None], "int": [True, "5", 1.5, None], "bool": ["yes", 1, None],
          "num": ["5", False, None], "mode": ["later", 1, "Sync"],
          "edits": [[], [{"old_string": 1, "new_string": "a"}], ["x"], {}, [{"new_string": "a"}],
+                   [{"old_string": "a"}], [{"old_string": "a", "new_string": 1}],
                    [{"old_string": "a", "new_string": "b", "replace_all": "yes"}],
                    [{"old_string": "a", "new_string": "b", "x": {}}]]}
 
@@ -471,7 +472,8 @@ def test_field_cases_cover_the_plan_examples():
             for k, v in d.get("tool_input", d.get("toolArgs")).items()}
     for k, v in [("command", 1), ("content", None), ("file_text", ["x"]), ("timeout", True), ("initial_wait", "5"),
                  ("run_in_background", "yes"), ("mode", "later"), ("edits", []),
-                 ("edits", [{"old_string": 1, "new_string": "a"}]), ("new_source", {}), ("delay", False),
+                 ("edits", [{"old_string": 1, "new_string": "a"}]), ("edits", [{"old_string": "a"}]),
+                 ("edits", [{"old_string": "a", "new_string": 1}]), ("new_source", {}), ("delay", False),
                  ("file_path", ""), ("path", ""), ("notebook_path", "")]:
         assert (k, json.dumps(v)) in seen, (k, v)
 
