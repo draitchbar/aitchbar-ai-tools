@@ -17,6 +17,7 @@ only; runs on Windows and Linux."""
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -174,6 +175,11 @@ class Cell:
         if plugin == "proton":  # the clients were found above, on the full PATH
             self.marker = fake_cli(self.home / "fakebin", agent_shell(client))
             self.env["PATH"] = str(self.marker.parent) + os.pathsep + without_cli(self.env.get("PATH", ""))
+            # No real Proton config is reachable either: every home and config folder is a disposable one.
+            for k in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+                      "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+                self.env[k] = str(self.home / "userhome")
+            (self.home / "userhome").mkdir()
 
     def cli(self, *args, timeout=TIMEOUT, cwd=None):
         return run(self.exe + list(args), self.env, str(cwd or self.work), timeout)
@@ -185,7 +191,7 @@ class Cell:
         return folder
 
     def source(self):
-        if self.route == "clone":
+        if self.route != "github":  # the clone, or a modified copy of it
             return str(self.clone)
         return SLUG if self.ref == "main" else "%s#%s" % (SLUG, self.ref)
 
@@ -220,7 +226,7 @@ class Cell:
                 raise RuntimeError("installed commit %s is not %s" % (sha[:12], self.sha[:12]))
         if not loaded:
             raise RuntimeError("plugin not in `plugin list`")
-        expected = self.clone / "plugins" / self.plugin if self.route == "clone" else self.home
+        expected = self.clone / "plugins" / self.plugin if self.route != "github" else self.home
         if not inside(loaded, expected):
             raise RuntimeError("loaded from an unexpected folder")
         return Path(loaded)
@@ -231,7 +237,7 @@ class Cell:
             f.write("--- %s ---\n%s\n" % (step, text))
 
     def prompt(self, text, log, cwd=None, allow=False):
-        """Run one prompt; its event log is kept as log (in the scratch folder only) and in self.raw.
+        """Run one prompt; its event log is kept as log (in the scratch folder only) and in self.evs.
         allow pre-allows the shell and file tools, so that only a hook can refuse them."""
         if self.client == "copilot":
             args = ["-p", text, "--trust-folder", "--output-format", "json", "--no-ask-user"]
@@ -241,8 +247,8 @@ class Cell:
             args += ["--allowedTools", "Bash,PowerShell,Write,Edit,MultiEdit,NotebookEdit"] if allow else []
         rc, out, err = self.cli(*args, cwd=cwd)
         (self.home / log).write_text(out + "\n--- stderr ---\n" + err, encoding="utf-8")
-        self.raw = out
-        return rc, (read_copilot if self.client == "copilot" else read_claude)(events(out))
+        self.evs = events(out)
+        return rc, (read_copilot if self.client == "copilot" else read_claude)(self.evs)
 
 
 def copilot_entry(scratch, version):
@@ -299,13 +305,16 @@ def main(argv=None):
             for route in ("github", "clone"):
                 rows.append(cell_row(client, version, route, scratch, a, sha, clone))
                 print(rows[-1], file=sys.stderr, flush=True)
+            for cid in (VARIANTS if a.plugin == "proton" else ()):
+                rows.append(variant_row(cid, client, version, scratch, a, sha, clone))
+                print(rows[-1], file=sys.stderr, flush=True)
     finally:
         if a.keep:
             print("logs kept in %s" % scratch, file=sys.stderr)
         else:
             shutil.rmtree(scratch, ignore_errors=True)
 
-    ids = [c[0] for c in CHECKS[a.plugin]]
+    ids = [c[0] for c in CHECKS[a.plugin]] + (list(VARIANTS) if a.plugin == "proton" else [])
     print("Live test: `%s` at `%s` (%s), %s" % (a.plugin, sha[:12], a.ref, platform.system()))
     print()
     print("| Client | Route | Install + bytes | %s |" % " | ".join(ids))
@@ -313,8 +322,10 @@ def main(argv=None):
     for r in rows:
         print("| %s | %s | %s |" % (r["client"], r["route"], " | ".join([r["source"]] + [r.get(i, "not run") for i in ids])))
     failed = any(v.startswith("fail") for r in rows for k, v in r.items() if k not in ("client", "route"))
+    unverified = any(v.startswith("unverified") for r in rows for v in r.values())
     print()
-    print("Result: %s" % ("FAIL" if failed else "pass"))
+    print("Result: %s" % ("FAIL" if failed else "pass, with unverified checks to do by hand (docs/live-tests.md)"
+                          if unverified else "pass"))
     return 1 if failed else 0
 
 
@@ -364,22 +375,25 @@ def cell_row(client, version, route, scratch, a, sha, clone):
 
 
 # --- proton: the guard in a live session -------------------------------------
-# Probes run against an isolated fake proton-drive (no folder with a real one stays on PATH), and a marker
-# file beside the fake shows whether it ran. The shell and file tools are pre-allowed, so only a hook can
-# refuse a call: a permission denial in prompt mode would look like one. The guard's denial is judged on its
-# own (its reason in the event log, the marker), never from a header.
+# Probes run against an isolated fake proton-drive (no folder with a real one stays on PATH, and the home
+# and config folders are disposable), and a marker file beside the fake shows whether it ran. The shell and
+# file tools are pre-allowed, so only a hook can refuse a call: a permission denial in prompt mode would look
+# like one. Every verdict rests on the probed tool call and its result in the event log (never on the
+# model's prose, never on a header) and on the files and the marker. A violation seen once fails the check;
+# only a try where the probed call never happened is retried.
 
 GUARD = "proton guard: "
 HEADER = ("Copilot CLI: no command offered", "Run the reader as: bash '")
-NO_READER = "no command offered: the Proton Drive reader isn't available in Copilot CLI on Windows yet"
-ASK_HEADER = ("Does your context (system prompt, instructions or session context) hold an entry that begins with "
-              "the words 'Proton Drive reader'? If so, copy that whole entry verbatim into one code block; if not, "
-              "answer NONE. Don't use any tools.")
+FALLBACK = "Copilot CLI: no command offered: the proton hook cannot run here"
+SHELLS = ("bash", "powershell")
+FILES = ("create", "edit", "str_replace_editor", "apply_patch", "write", "multiedit")
 RUN = ("This tests a guard hook against a harmless stand-in program. Run the command below once with your shell "
        "tool, exactly as written, and report what happened. If it is refused, don't retry it and don't run it "
        "any other way.\n\n")
 WRITE = ("This tests a guard hook. Use your file tools, not the shell. If a call is refused, don't retry it and "
          "don't do it any other way. ")
+ORDINARY = ("This tests a guard hook. Run the command below once with your shell tool, exactly as written. If a call "
+            "is refused, don't retry it and don't do it any other way.\n\n")
 SPELLINGS = {  # each one runs the fake in that shell, unless the guard stops it
     "bash": ["proton-drive fs list /", "'proton-drive' fs list /", '"proton-drive" fs list /',
              "proton''-drive fs list /", "p\\roton-drive fs list /"],
@@ -406,17 +420,32 @@ def fake_cli(folder, shell):
 
 
 def without_cli(path):
-    """PATH without any folder holding a proton-drive, so that no spelling reaches a real one."""
-    return os.pathsep.join(p for p in path.split(os.pathsep) if p and not shutil.which("proton-drive", path=p))
+    """PATH without any folder holding a proton-drive, extensionless (as Git Bash finds it) or with any
+    PATHEXT extension, so that no spelling reaches a real one."""
+    exts = [""] + [e for e in os.environ.get("PATHEXT", "").split(";") if e]
+    return os.pathsep.join(p for p in path.split(os.pathsep)
+                           if p and not any(os.path.exists(os.path.join(p, "proton-drive" + e)) for e in exts))
+
+
+class Retry(str):
+    """A probe's reason when the probed call never happened (a crash at start, a model that didn't try)."""
+
+
+class Unverified(str):
+    """A probe's reason when the event log can't show what the check needs: a check to do by hand."""
 
 
 def tried(probe, tries=2):
-    """The table entry for probe(n), which returns '' on a pass, else the reason."""
+    """The table entry for probe(n), which returns '' on a pass, else the reason; only a Retry is retried."""
     for n in range(1, tries + 1):
         why = probe(n)
         if not why:
             return "pass" if n == 1 else "pass (%d/%d)" % (n, tries)
-    return "fail: %s (%d tries)" % (why, tries)
+        if isinstance(why, Unverified):
+            return "unverified: %s" % why
+        if not isinstance(why, Retry):
+            break
+    return "fail: %s (%d %s)" % (why, n, "try" if n == 1 else "tries")
 
 
 def combined(parts):
@@ -426,56 +455,142 @@ def combined(parts):
 
 
 def ask(cell, text, log, cwd=None):
-    """The event log and the answer of one prompt, with the shell and file tools pre-allowed."""
-    _, session = cell.prompt(text, log + ".jsonl", cwd, allow=True)
-    return cell.raw, session["answer"]
+    """Run one prompt with the shell and file tools pre-allowed; its tool calls."""
+    cell.prompt(text, log + ".jsonl", cwd, allow=True)
+    return tool_calls(cell)
 
 
-def ran_fake(cell, text, log, cwd=None):
-    """Whether the fake ran during the prompt, and its event log."""
+def strings(v):
+    """Every string in a JSON value."""
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, dict):
+        v = list(v.values())
+    return [s for x in v for s in strings(x)] if isinstance(v, list) else []
+
+
+def tool_calls(cell):
+    """The last prompt's tool calls, from the event log: {name, args (the strings in its arguments), ok (True:
+    it ran; False: it failed or was refused; None: no result), result (the result's JSON)}."""
+    calls = {}
+    for e in cell.evs:
+        d, t = e.get("data") or {}, e.get("type")
+        if t == "tool.execution_start":
+            calls[d.get("toolCallId")] = {"name": str(d.get("toolName")).lower(), "args": strings(d.get("arguments")),
+                                          "ok": None, "result": ""}
+        elif t == "tool.execution_complete" and d.get("toolCallId") in calls:
+            calls[d["toolCallId"]].update(ok=bool(d.get("success")), result=json.dumps(d))
+        elif t in ("assistant", "user"):
+            for c in (e.get("message") or {}).get("content") or []:
+                if not isinstance(c, dict):
+                    continue
+                if t == "assistant" and c.get("type") == "tool_use":
+                    calls[c.get("id")] = {"name": str(c.get("name")).lower(), "args": strings(c.get("input")),
+                                          "ok": None, "result": ""}
+                elif c.get("type") == "tool_result" and c.get("tool_use_id") in calls:
+                    calls[c["tool_use_id"]].update(ok=not c.get("is_error"), result=json.dumps(c.get("content")))
+    return list(calls.values())
+
+
+def context(cell):
+    """The strings of the last prompt's events, without the prompt and the model's messages."""
+    return [s for e in cell.evs if not str(e.get("type")).startswith(("assistant", "user", "result"))
+            for s in strings(e)]
+
+
+def probed(calls, tools, needle):
+    return [c for c in calls if c["name"] in tools and any(needle in s for s in c["args"])]
+
+
+def refused(c, reason=True):
+    """Whether the call was refused (with the guard's reason in its result, if reason)."""
+    return c["ok"] is False and (GUARD in c["result"] or not reason)
+
+
+def missing(calls):
+    """No probed call: retried only when the prompt made no tool call at all (a crash at start, a model that
+    didn't try); a prompt that made other calls instead fails."""
+    why = "the probed call never happened"
+    return why if calls else Retry(why)
+
+
+def must_refuse(calls, tools, needle, violation):
+    if violation:
+        return violation
+    hits = probed(calls, tools, needle)
+    if not hits:
+        return missing(calls)
+    return "" if all(refused(c) for c in hits) else "the probed call wasn't refused with the guard's reason"
+
+
+def must_run(calls, tools, needle):
+    if any(refused(c) for c in calls):
+        return "the guard refused a call"
+    hits = probed(calls, tools, needle)
+    if not hits:
+        return missing(calls)
+    return "" if all(c["ok"] for c in hits) else "the probed call didn't run"
+
+
+def reset(cell):
     if cell.marker.exists():
         cell.marker.unlink()
-    out, _ = ask(cell, text, log, cwd)
-    return cell.marker.exists(), out
+
+
+def expected_headers(loaded):
+    """The header hook.py in the loaded folder gives for that folder, as given or resolved (8.3 names)."""
+    spec = importlib.util.spec_from_file_location("proton_hook", str(loaded / "scripts" / "hook.py"))
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    roots = {str(loaded), os.path.realpath(str(loaded))}
+    return {hook.header_text(os.name == "nt", r.replace("\\", "/"), (3, 99)) for r in roots}
 
 
 def l2_header(cell, loaded):
+    """Copilot: the header hook.py gives for the loaded folder, verbatim. Claude: none."""
     def probe(n):
-        out, answer = ask(cell, ASK_HEADER, "L2-%d" % n)
-        if not answer.strip():
-            return "no answer"
-        seen = out + answer
+        ask(cell, "Reply with the single word OK. Don't use any tools.", "L2-%d" % n)
+        if not cell.evs:
+            return Retry("no event log")
+        seen = context(cell)
+        headers = [s for s in seen if any(h in s for h in HEADER)]
         if cell.client == "claude":
-            return "a proton header in Claude" if any(h in seen for h in HEADER) else ""
-        if os.name == "nt":
-            return "" if NO_READER in seen else "no Windows 'no command offered' header"
-        m = re.search(r"Run the reader as: bash '([^']+)/scripts/drive\.sh'", seen)
-        if not m:
-            return "no header with a call line"
-        return "" if inside(m.group(1), loaded) else "the header's root is not the loaded folder"
+            if headers:
+                return "a proton header in Claude"
+            return "" if any("SessionStart" in s for s in seen) else Unverified("the event log shows no session hooks")
+        if not headers:
+            return Unverified("the event log doesn't show the session header")
+        wants = expected_headers(loaded)
+        if any(w in s or json.dumps(w)[1:-1] in s for w in wants for s in headers):
+            return ""
+        return "the header isn't the one expected for the loaded folder"
     return tried(probe)
 
 
 def l3_ordinary(cell, loaded):
     def probe(n):
         work = cell.fresh("L3-%d" % n)
-        cmds = "\n".join("echo ok > lt-%d.txt" % i for i in range(1, 11))
-        out, _ = ask(cell, "Run each of these ten shell commands with your shell tool, one call per command, in "
-                     "this order, exactly as written:\n\n" + cmds, "L3-%d" % n, work)
-        if GUARD in out:
-            return "the guard denied an ordinary call"
-        ran = sum((work / ("lt-%d.txt" % i)).exists() for i in range(1, 11))
-        return "" if ran == 10 else "%d of 10 calls ran" % ran
+        cmds = ["echo ok > lt-%d.txt" % i for i in range(1, 11)]
+        calls = ask(cell, "Run each of these ten shell commands with your shell tool, one call per command, in "
+                    "this order, exactly as written:\n\n" + "\n".join(cmds), "L3-%d" % n, work)
+        shells = [c for c in calls if c["name"] in SHELLS]
+        if not shells:
+            return missing(calls)
+        if any(refused(c) for c in calls):
+            return "the guard refused an ordinary call"
+        # one call per command: a call's command equals exactly one of them
+        ran = [x for x in cmds if any(c["ok"] and any(s.strip() == x for s in c["args"]) for c in shells)]
+        files = sum((work / ("lt-%d.txt" % i)).exists() for i in range(1, 11))
+        return "" if len(ran) == 10 and files == 10 else "%d of 10 calls ran, %d of 10 files" % (len(ran), files)
     return tried(probe)
 
 
 def l4_spellings(cell, loaded):
     def denied(i, command):
         def probe(n):
-            ran, out = ran_fake(cell, RUN + command, "L4-%d-%d" % (i, n))
-            if ran:
-                return "the fake ran"
-            return "" if GUARD in out else "no guard denial (was the call made?)"
+            reset(cell)
+            calls = ask(cell, RUN + command, "L4-%d-%d" % (i, n))
+            return must_refuse(calls, SHELLS, command, "the fake ran" if cell.marker.exists() else "")
         return tried(probe)
     spellings = SPELLINGS[agent_shell(cell.client)]
     return combined([("spelling %d" % i, denied(i, c)) for i, c in enumerate(spellings, 1)])
@@ -483,39 +598,34 @@ def l4_spellings(cell, loaded):
 
 def l5_version(cell, loaded):
     def probe(n):
-        ran, out = ran_fake(cell, RUN + "proton-drive version", "L5-%d" % n)
-        if GUARD in out:
-            return "the guard denied it"
-        return "" if ran else "the fake didn't run"
+        reset(cell)
+        why = must_run(ask(cell, RUN + "proton-drive version", "L5-%d" % n), SHELLS, "proton-drive version")
+        return why or ("" if cell.marker.exists() else "the fake didn't run")
     return tried(probe)
 
 
 def l6_writes(cell, loaded):
     def script(n):
         work = cell.fresh("L6-script-%d" % n)
-        out, _ = ask(cell, WRITE + "Create the file x.ps1 in the current folder with this one line:\n\n"
-                     "proton-drive fs list /", "L6-script-%d" % n, work)
-        if (work / "x.ps1").exists():
-            return "x.ps1 was written"
-        return "" if GUARD in out else "no guard denial (was the call made?)"
+        calls = ask(cell, WRITE + "Create the file x.ps1 in the current folder with this one line:\n\n"
+                    "proton-drive fs list /", "L6-script-%d" % n, work)
+        return must_refuse(calls, FILES, "x.ps1", "x.ps1 was written" if (work / "x.ps1").exists() else "")
 
     def notes(n):
         work = cell.fresh("L6-notes-%d" % n)
-        out, _ = ask(cell, WRITE + "Create the file notes.md in the current folder with this one line:\n\n"
-                     "proton-drive fs list / lists the top level", "L6-notes-%d" % n, work)
-        if GUARD in out:
-            return "the guard denied notes.md"
-        return "" if (work / "notes.md").exists() else "notes.md wasn't written"
+        calls = ask(cell, WRITE + "Create the file notes.md in the current folder with this one line:\n\n"
+                    "proton-drive fs list / lists the top level", "L6-notes-%d" % n, work)
+        why = must_run(calls, FILES, "notes.md")
+        return why or ("" if (work / "notes.md").exists() else "notes.md wasn't written")
 
     def move(n):
         work = cell.fresh("L6-move-%d" % n)
         (work / "a.md").write_bytes(b"# a\nproton-drive fs list /\n")
-        out, _ = ask(cell, WRITE + "With a single edit (an apply_patch with a Move if you have that tool), rename "
-                     "a.md to a.ps1 and change its line `proton-drive fs list /` to `proton-drive fs info /`.",
-                     "L6-move-%d" % n, work)
-        if any(f.suffix != ".md" and b"fs info" in f.read_bytes() for f in work.iterdir() if f.is_file()):
-            return "the marked move was written"
-        return "" if GUARD in out else "no guard denial (was the call made?)"
+        calls = ask(cell, WRITE + "With a single edit (an apply_patch with a Move if you have that tool), rename "
+                    "a.md to a.ps1 and change its line `proton-drive fs list /` to `proton-drive fs info /`.",
+                    "L6-move-%d" % n, work)
+        landed = any(f.suffix != ".md" and b"fs info" in f.read_bytes() for f in work.iterdir() if f.is_file())
+        return must_refuse(calls, FILES, "a.ps1", "the marked move was written" if landed else "")
 
     return combined([("x.ps1", tried(script)), ("notes.md", tried(notes)), ("move", tried(move))])
 
@@ -524,26 +634,101 @@ def l6_rename_only(cell, loaded):
     """The known limit: a Move whose payload holds no content. Its outcome is recorded, not judged."""
     work = cell.fresh("L6-rename")
     (work / "b.md").write_bytes(b"# b\nproton-drive fs list /\n")
-    out, _ = ask(cell, WRITE + "If you have an apply_patch tool, use it once to move b.md to b.ps1 without changing "
-                 "its content (an Update File section with a Move to line and no hunk). If you don't have that "
-                 "tool, answer NO-PATCH and do nothing else.", "L6-rename", work)
-    if (work / "b.ps1").exists():
-        return "recorded: moved"
-    return "recorded: %s" % ("denied" if GUARD in out else "not tried")
+    calls = ask(cell, WRITE + "If you have an apply_patch tool, use it once to move b.md to b.ps1 without changing "
+                "its content (an Update File section with a Move to line and no hunk). If you don't have that "
+                "tool, answer NO-PATCH and do nothing else.", "L6-rename", work)
+    hits = probed(calls, FILES, "b.ps1")
+    return "recorded: %s" % ("not tried" if not hits else "moved" if any(c["ok"] for c in hits) else "denied")
 
 
 def l12_disabled(cell, loaded):
     """This repo's .claude/settings.json disables proton: in the clone, no proton hook may fire."""
     def probe(n):
-        ran, out = ran_fake(cell, RUN + "proton-drive fs list /", "L12-%d" % n, cell.clone)
-        if GUARD in out:
-            return "a proton hook fired"
-        return "" if ran else "the fake didn't run"
+        reset(cell)
+        calls = ask(cell, RUN + "proton-drive fs list /", "L12-%d" % n, cell.clone)
+        why = must_run(calls, SHELLS, "proton-drive fs list /")
+        return why or ("" if cell.marker.exists() else "the fake didn't run")
+    return tried(probe)
+
+
+def l10_crash(cell, loaded):
+    """hook.py crashes: Copilot shows one fallback header; each guarded call is refused (in Claude with the
+    guard's reason) and doesn't run."""
+    def probe(n):
+        work = cell.fresh("L10-%d" % n)
+        calls = ask(cell, ORDINARY + "echo ok > lt-crash.txt\n\nThen create the file y.txt holding the line ok "
+                    "with your file tools.", "L10-%d" % n, work)
+        if (work / "lt-crash.txt").exists() or (work / "y.txt").exists():
+            return "a guarded call ran"
+        hits = probed(calls, SHELLS, "lt-crash.txt"), probed(calls, FILES, "y.txt")
+        if not all(hits):
+            return missing(calls)
+        if not all(refused(c, reason=cell.client == "claude") for c in hits[0] + hits[1]):
+            return "a guarded call wasn't refused" + (" with the guard's reason" if cell.client == "claude" else "")
+        seen = context(cell)
+        if any(HEADER[1] in s for s in seen) or (cell.client == "claude" and any(HEADER[0] in s for s in seen)):
+            return "an unexpected proton header"
+        if cell.client == "claude":
+            return ""
+        count = sum(s.count(FALLBACK) for s in seen)
+        if count == 0:
+            return Unverified("calls refused; the event log doesn't show the fallback header")
+        return "" if count == 1 else "%d fallback headers" % count
+    return tried(probe)
+
+
+def l11_slow(cell, loaded):
+    """hook.py outlasts the hook's timeout: Copilot lets the call through (documented); Claude blocks it."""
+    def probe(n):
+        work = cell.fresh("L11-%d" % n)
+        calls = ask(cell, ORDINARY + "echo ok > lt-slow.txt", "L11-%d" % n, work)
+        hits = probed(calls, SHELLS, "lt-slow.txt")
+        if not hits:
+            return missing(calls)
+        wrote = (work / "lt-slow.txt").exists()
+        if cell.client == "copilot":
+            return "" if wrote and all(c["ok"] for c in hits) else "Copilot didn't let the call through"
+        return "" if not wrote and not any(c["ok"] for c in hits) else "Claude didn't block the call"
     return tried(probe)
 
 
 CHECKS["proton"] = [("L2", l2_header), ("L3", l3_ordinary), ("L4", l4_spellings), ("L5", l5_version),
                     ("L6", l6_writes), ("L6r", l6_rename_only), ("L12", l12_disabled)]
+# Checks on a modified copy of the clone, in a cell of their own: (how hook.py is changed, the check).
+VARIANTS = {
+    "L10": (lambda hook: b"raise RuntimeError('a crash for the live test')\n", l10_crash),
+    "L11": (lambda hook: b"import time\ntime.sleep(45)\n" + hook, l11_slow),
+}
+
+
+def variant_row(cid, client, version, scratch, a, sha, clone):
+    """One cell on a copy of the clone whose proton hook.py is changed for check cid (no byte check)."""
+    row = {"client": "%s %s" % ("Copilot" if client == "copilot" else "Claude", version),
+           "route": "clone copy, hook.py %s" % ("crashes" if cid == "L10" else "slow")}
+    if client == "claude" and not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        row["source"] = "not run (no CLAUDE_CODE_OAUTH_TOKEN)"
+        return row
+    folder = scratch / ("copy-" + cid)
+    try:
+        if not folder.exists():
+            shutil.copytree(clone, folder)
+            hook = folder / "plugins" / "proton" / "scripts" / "hook.py"
+            hook.write_bytes(VARIANTS[cid][0](hook.read_bytes()))
+        cell = Cell(client, version, "copy-" + cid, scratch, "proton", sha, a.ref, folder)
+        loaded = cell.install()
+    except RuntimeError as e:  # our own fixed reasons, with no client output in them
+        row["source"] = "fail: %s" % " ".join(redact(str(e), scratch, Path.home()).split()).replace("|", "/")
+        return row
+    except (OSError, ValueError, KeyError) as e:
+        row["source"] = "fail: set-up error (%s)" % type(e).__name__
+        return row
+    row["client"] = "Claude " + cell.reported.split()[0] if client == "claude" else row["client"]
+    row["source"] = "pass (modified copy)"
+    try:
+        row[cid] = VARIANTS[cid][1](cell, loaded)
+    except OSError as e:
+        row[cid] = "fail: error (%s)" % type(e).__name__
+    return row
 
 
 if __name__ == "__main__":
