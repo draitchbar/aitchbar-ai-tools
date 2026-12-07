@@ -1,0 +1,1 @@
+{"timestamp": 1765000000000, "cwd": "C:\\Users\\user\\project", "toolName": "powershell", "toolArgs": {"command": "Get-ChildItem", "description": "List files", "mode": "async", "shellId": "list-1", "initial_wait": 30, "detach": false}}

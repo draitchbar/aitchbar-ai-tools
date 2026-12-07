@@ -1,0 +1,1 @@
+{"session_id": "00000000-0000-4000-8000-000000000001", "transcript_path": "/home/user/.claude/projects/example/t.jsonl", "cwd": "/home/user/project", "permission_mode": "default", "hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": "/home/user/project/run.sh", "content": "#!/bin/sh\necho hello\n"}, "tool_use_id": "toolu_example4"}

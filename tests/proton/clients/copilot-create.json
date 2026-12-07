@@ -1,0 +1,1 @@
+{"timestamp": 1765000000000, "cwd": "/home/user/project", "toolName": "create", "toolArgs": {"path": "/home/user/project/run.sh", "file_text": "#!/bin/sh\necho hello\n"}}
