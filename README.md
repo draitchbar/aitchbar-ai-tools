@@ -70,4 +70,4 @@ docs/plans/                       plans for work not yet done
 tests/                           the plugins' tests (pytest), with fakes in tests/<plugin>/
 ```
 
-The `proton` plugin must be loaded from a local clone, not installed: see [plugins/proton/README.md](plugins/proton/README.md#2-load-the-plugin-from-a-local-clone).
+Inside a wiki, the `proton` plugin must be loaded from a local clone, not installed: see [plugins/proton/README.md](plugins/proton/README.md#2-load-the-plugin-from-a-local-clone).
