@@ -1,96 +1,111 @@
-# shellcheck shell=bash
-# guard.sh: the proton plugin's PreToolUse hook. Keeps the proton-drive CLI
-# out of Claude's hands in every session where the plugin is enabled, so the
-# only way to Proton Drive is drive.sh (read-only operations).
+#!/usr/bin/env bash
+# guard.sh: starts the proton plugin's hooks from hooks.json's bash line
+# (Claude Code everywhere, Copilot CLI outside Windows). Probe and launch
+# only: hook.py (next to this file) makes every decision.
 #
-# hooks.json sources this file where sh is bash (Git Bash) and runs it with
-# bash elsewhere (dash):
-#   if [ -n "$BASH_VERSION" ]; then . "<plugin>/scripts/guard.sh";
-#   else exec bash "<plugin>/scripts/guard.sh"; fi
+#   guard.sh guard          PreToolUse. Passes (exit 0, no output) or denies
+#                           (exit 0, one deny line) as hook.py says; anything
+#                           else is a block: a reason on stderr, exit 2. In
+#                           Claude Code that reason is how a missing Python
+#                           shows up.
+#   guard.sh session-start  Copilot CLI's session header: hook.py's line, or
+#                           on any failure the fixed fallback line below.
+#                           Exactly one line and exit 0, always.
 #
-# Blocks (exit 2) when the word proton-drive, in any case, appears in
-# - a Bash or PowerShell command, unless the whole command is exactly one of
-#     proton-drive version | proton-drive [<group>] --help
-#     proton-drive filesystem|fs list|info|size|download --help
-#   (help only for groups and the reader's read commands: whether the CLI
-#   ignores --help on a write command is unverified);
-# - the input of Write, Edit or MultiEdit on a file that isn't Markdown
-#   (a script written to call the CLI); Markdown may mention it.
-# Everything else exits 0 at once. Text matching: a guardrail against
-# accidents and plain misuse, not a security boundary (README).
+# The interpreter: python, python3 and `py -3`, in that order, are asked for
+# their version and sys.executable, exactly as drive.sh asks; the first 3.9
+# or later runs hook.py, isolated (-I -S) with UTF-8 I/O. stdin goes to
+# hook.py untouched (bash never reads it).
 #
-# Builtins only: every process start costs ~30-50 ms in Git Bash, and this
-# runs on every Bash, PowerShell, Write and Edit call.
+# hook.py's stdout is caught in a temp file and checked before anything is
+# printed: zero bytes, or exactly one line matching grammar G (one anchored
+# regex: the deny or header prefix, a JSON string body of printable ASCII and
+# json.dumps's escapes, the closing braces) plus one LF or CRLF, re-emitted
+# unchanged. Anything else (a NUL, blank lines, a missing or extra line end,
+# another key or decision) is a failure, so a field spelling the guard
+# didn't expect can't pass unseen. A timeout is the one exception: Claude
+# blocks the call, Copilot lets it run (README).
+#
+# A pass starts bash, mktemp, two Pythons (probe and hook) and rm: this runs
+# on every guarded call, so nothing else is started unless there is output.
 
-_pg_in=
-IFS= read -r -d '' _pg_in || true
-_pg_lc=${_pg_in,,}
-case "$_pg_lc" in
-  *proton-drive*) ;;
-  *) exit 0 ;;
-esac
+_g_fallback='{"additionalContext": "Proton Drive reader (proton plugin), Copilot CLI: no command offered: the proton hook cannot run here (it needs Python 3.9 or later); the proton guard refuses every shell and file-edit call. See the proton README, Prerequisites and Recovery."}'
 
-_pg_block() {
-  printf 'proton guard: %s\n' "$1" >&2
+_g_cmd=${1-}
+_g_fail() {
+  if [ "$_g_cmd" = session-start ]; then
+    printf '%s\n' "$_g_fallback"
+    exit 0
+  fi
+  printf 'proton guard: %s, so the call is refused (fail closed). See the proton README, Prerequisites and Recovery.\n' "$1" >&2
   exit 2
 }
 
-# The reader's path for the messages, from CLAUDE_PLUGIN_ROOT (set for hooks).
-# Windows passes it with backslashes; the user's allow rule uses forward
-# slashes (README), so print those. <plugin> when it is unset.
-_pg_root=${CLAUDE_PLUGIN_ROOT:-<plugin>}
-_pg_root=${_pg_root//\\//}
-_pg_reader="bash \"$_pg_root/scripts/drive.sh\""
+case "$#:$_g_cmd" in
+  1:guard|1:session-start) ;;
+  *) _g_cmd=; _g_fail "guard.sh was started wrongly (usage: guard.sh guard|session-start)" ;;
+esac
 
-# _pg_str KEY: the first JSON string value of "KEY" in the lowercased input
-# (still JSON-escaped), in _pg_val; fails if there is none.
-_pg_str() {
-  _pg_val=
-  local re='"'"$1"'"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
-  [[ $_pg_lc =~ $re ]] || return 1
-  _pg_val=${BASH_REMATCH[1]}
+_g_src=${BASH_SOURCE[0]//\\//}
+_g_dir=${_g_src%/*}
+[ "$_g_dir" != "$_g_src" ] || _g_dir=.
+_g_hook=$_g_dir/hook.py
+[ -f "$_g_hook" ] || _g_fail "the proton hook is missing ($_g_hook)"
+
+# As drive.sh: an absolute path to an executable named python*.
+_g_ok() {
+  case "$1" in /*|[A-Za-z]:/*) ;; *) return 1 ;; esac
+  case "${1##*/}" in python*|Python*) ;; *) return 1 ;; esac
+  [ -f "$1" ] && [ -x "$1" ]
 }
 
-_pg_str tool_name || _pg_block "can't read the tool call; refusing anything that mentions proton-drive (fail closed)."
-case "$_pg_val" in
-  bash|powershell)
-    _pg_str command || _pg_block "a $_pg_val call mentioning proton-drive without a readable command; refusing (fail closed)."
-    _pg_cmd=$_pg_val
-    # Trim surrounding blanks (JSON-escaped newlines count as blanks).
-    while :; do
-      case "$_pg_cmd" in
-        [[:space:]]*) _pg_cmd=${_pg_cmd#?} ;;
-        '\n'*|'\t'*|'\r'*) _pg_cmd=${_pg_cmd#??} ;;
-        *) break ;;
-      esac
-    done
-    while :; do
-      case "$_pg_cmd" in
-        *[[:space:]]) _pg_cmd=${_pg_cmd%?} ;;
-        *'\n'|*'\t'|*'\r') _pg_cmd=${_pg_cmd%??} ;;
-        *) break ;;
-      esac
-    done
-    _pg_help='^proton-drive( [a-z][a-z-]*)? (--help|-h)$'
-    _pg_help2='^proton-drive (filesystem|fs) (list|info|size|download) (--help|-h)$'
-    if [ "$_pg_cmd" = "proton-drive version" ] || [[ $_pg_cmd =~ $_pg_help ]] || [[ $_pg_cmd =~ $_pg_help2 ]]; then
-      exit 0
-    fi
-    case "$_pg_cmd" in
-      *proton-drive*)
-        _pg_block "the proton-drive CLI can write to Proton Drive, so Claude may not run it. Read through the proton plugin's reader instead: $_pg_reader (skill proton:drive). Only 'proton-drive version' and help for a group or a read command may run directly." ;;
-    esac
-    exit 0
-    ;;
-  write|edit|multiedit)
-    if _pg_str file_path; then
-      case "$_pg_val" in
-        *.md|*.markdown) exit 0 ;;
-      esac
-    fi
-    _pg_block "this would write a file (not Markdown) that mentions proton-drive. A script calling the CLI is a way around the read-only reader; read through the reader instead: $_pg_reader (skill proton:drive)."
-    ;;
-  *)
-    exit 0
-    ;;
+_g_py=
+_g_probe='import sys; print(("ok " if sys.version_info >= (3, 9) else "old ") + sys.executable.replace(chr(92), "/"))'
+for _g_c in python python3 "py -3"; do
+  # shellcheck disable=SC2086 # "py -3" is two words
+  _g_out=$($_g_c -I -S -c "$_g_probe" 2>/dev/null </dev/null) || continue
+  _g_out=${_g_out%$'\r'}
+  case "$_g_out" in "ok "*) ;; *) continue ;; esac
+  _g_ok "${_g_out#ok }" || continue
+  _g_py=${_g_out#ok }
+  break
+done
+[ -n "$_g_py" ] || _g_fail "the proton hook needs Python 3.9 or later and found none (tried python, python3, py -3)"
+
+_g_tmp=$(mktemp) || _g_fail "the proton hook could not make a temp file"
+trap 'rm -f "$_g_tmp"' EXIT
+if [ "$_g_cmd" = guard ]; then
+  "$_g_py" -I -S -X utf8 "$_g_hook" guard >"$_g_tmp"
+else
+  "$_g_py" -I -S -X utf8 "$_g_hook" session-start >"$_g_tmp" 2>/dev/null
+fi
+_g_rc=$?
+[ "$_g_rc" -eq 0 ] || _g_fail "the proton hook failed (exit $_g_rc)"
+if [ ! -s "$_g_tmp" ]; then
+  [ "$_g_cmd" = guard ] && exit 0
+  _g_fail "the proton hook printed nothing"
+fi
+
+_g_n=$(wc -c <"$_g_tmp") && _g_m=$(tr -d '\000' <"$_g_tmp" | wc -c) && [ "$_g_n" -eq "$_g_m" ] ||
+  _g_fail "the proton hook printed a NUL byte"
+
+# Grammar G. In a bracket \ is literal, so [^"\\] is any byte but " and \;
+# the [:print:] test under LC_ALL=C rejects control and non-ASCII bytes.
+_g_s='([^"\\]|\\["\\/bfnrt]|\\u[0-9A-Fa-f]{4})*'
+if [ "$_g_cmd" = guard ]; then
+  _g_re='^\{"hookSpecificOutput": \{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "proton guard: '$_g_s'"\}\}$'
+else
+  _g_re='^\{"additionalContext": "Proton Drive reader \(proton plugin\), Copilot CLI:'$_g_s'"\}$'
+fi
+LC_ALL=C
+_g_text=
+IFS= read -r -d '' _g_text <"$_g_tmp"
+case "$_g_text" in
+  *$'\n') ;;
+  *) _g_fail "the proton hook's output has no line end" ;;
 esac
+_g_line=${_g_text%$'\n'}
+_g_line=${_g_line%$'\r'}
+[[ $_g_line != *[![:print:]]* && $_g_line =~ $_g_re ]] || _g_fail "the proton hook's output is not one valid line"
+printf '%s' "$_g_text"
+exit 0
