@@ -337,6 +337,8 @@ As built in proton PR 1b (A1.3). One header for both clients.
   ```
   <label>
   Run the reader from bash as: bash '<root>/scripts/<launcher>.sh'   (written {<placeholder>} in the skill)
+  [Windows only: That line is for a bash tool (Claude Code's Bash tool, Git Bash); never run it from PowerShell.]
+  The skill writes this call as {<placeholder>}.
   Quoting: bash; put every argument in single quotes, and write a ' inside one as '\''.
   [Windows only: the PowerShell line]
   ```
@@ -773,7 +775,7 @@ Any line matching G is therefore valid JSON with exactly the expected keys and v
     `ReadToEnd()`, stdin inherited, `ExitCode` kept), not `$o = & py …`, which loses line framing.
   - Accept exit 0 only with **zero bytes**, or with **exactly one line matching G followed by one LF or one CRLF and
     nothing else**. Anything else (blank lines, an extra or missing terminator, NUL) is a failure: exit 2 for the
-    guard, the fixed fallback for SessionStart. The accepted line is re-emitted unchanged.
+    guard, the fixed fallback for SessionStart. An accepted deny line is re-emitted unchanged; a header's body is wrapped into the both-keys line (3.3).
 
 **Fails closed (deny, or exit 2):**
 - no interpreter, Python < 3.9, `hook.py` missing;

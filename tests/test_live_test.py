@@ -234,3 +234,13 @@ def test_verdict_fail_pass_unverified():
     assert lt.verdict([row("pass", L2="pass"), row("not run (no CLAUDE_CODE_OAUTH_TOKEN)")]) == ("pass", 0)
     result, code = lt.verdict([row("pass", L2="unverified: why")])
     assert code == 0 and result.startswith("pass, with unverified")
+
+
+def test_label_and_fallback_follow_the_hook():
+    """live-test.py keeps its own copies of the header label and the fixed fallback: they must stay equal to the
+    plugin's, or a label change would leave the live judging behind."""
+    assert lt.LABEL == hook.LABEL
+    text = (PLUGIN / "scripts" / "guard.sh").read_text(encoding="utf-8")
+    line = next(s for s in text.splitlines() if s.startswith("_g_fallback='"))
+    fallback = json.loads(line[len("_g_fallback='"):-1])
+    assert fallback["additionalContext"] == fallback["hookSpecificOutput"]["additionalContext"] == lt.FALLBACK

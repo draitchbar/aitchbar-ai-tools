@@ -12,7 +12,7 @@ Each entry: the decision, why, the alternatives turned down, and what it costs.
 - **From a local clone:** the clone added as a directory marketplace, updated with `git pull`.
 - **In Copilot CLI:** from GitHub, `copilot plugin marketplace add draitchbar/aitchbar-ai-tools`, then `copilot plugin install <plugin>@aitchbar-ai-tools` (installed under `~/.copilot/installed-plugins/`); from a clone, `copilot plugin marketplace add <clone path>`, which loads the plugin live from the clone.
 
-A plugin therefore never assumes where it's installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, and scripts relative to themselves; a reader skill gets its call line from the plugin's own SessionStart header, in both clients (entry 13). Its README gives both routes.
+A plugin therefore never assumes where it's installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, and scripts relative to themselves; a reader skill gets its call line from the plugin's own SessionStart header, in both clients (entry 13; `onenote` with its own change). Its README gives both routes.
 
 **Why.**
 - **GitHub:** the usual route for anyone, and no clone to keep.

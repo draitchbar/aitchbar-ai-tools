@@ -98,7 +98,7 @@ The tests ([docs/tests.md](../../docs/tests.md)) run the reader against a fake C
 
 ## Session header
 
-At the start of every session, in Claude Code and in Copilot CLI alike, the plugin adds one short header to the context. It starts `Proton Drive reader (proton plugin):` and says how to run the reader from each shell. The skill writes that call `{drive}` and finds it only in this header: Copilot CLI doesn't fill in the plugin's path in the skill text, so one header serves both clients. Neither client's name appears in it.
+At the start of every session, in Claude Code and in Copilot CLI alike, the plugin adds one short header to the context. It starts `Proton Drive reader (proton plugin):` and says how to run the reader from each shell. The skill writes that call `{drive}` and finds it only in this header: Copilot CLI doesn't fill in the plugin's path in the skill text, so one header serves both clients. Its label names neither client.
 
 | Where | Call lines in the header |
 |---|---|
@@ -117,7 +117,7 @@ The skill stops and shows the reason. What to do:
 | the proton hook cannot run here (it needs Python 3.9 or later); the proton guard refuses every shell and file-edit call | the fixed text used when the hook can't start: see [Prerequisites](#prerequisites) and [Recovery](#recovery) |
 | the plugin's folder path holds a quote or a control character | install or clone the plugin to a folder whose path has none, restart |
 | the plugin's folder isn't on a drive-letter path (Windows) | install or clone it below a drive letter such as `C:/Users/<you>/...`, restart |
-| `PowerShell: no command offered` | use a bash tool (Claude Code's Bash tool, Git Bash); the reader isn't available from PowerShell yet |
+| `PowerShell: no command offered` | in Claude Code, use its Bash tool and the bash line (Copilot CLI on Windows has no bash tool); the reader isn't available from PowerShell yet |
 
 If the hook itself can't run, the header is a fixed text saying so; see [Recovery](#recovery).
 
