@@ -4,8 +4,9 @@
                          tool call (JSON) on stdin and keeps the proton-drive
                          CLI out of the agent's hands, so the only way to
                          Proton Drive is the reader (drive.sh, read-only).
-  hook.py session-start  Copilot CLI's session header: how to run the reader,
-                         or why no command is offered.
+  hook.py session-start  SessionStart, in Claude Code and Copilot CLI: the
+                         session header, how to run the reader from each
+                         shell, or why no command is offered.
 
 guard checks, in order, and the first failure denies (docs/plans/
 copilot-dual-client.md, 4.3): the bytes (no NUL, strict UTF-8); the JSON (an
@@ -33,8 +34,9 @@ import re
 import sys
 
 CLI = "proton-drive"
-LABEL = "Proton Drive reader (proton plugin), Copilot CLI:"
+LABEL = "Proton Drive reader (proton plugin):"
 NEEDS = (3, 9)
+README_SECTION = "Session header"
 
 
 class Deny(Exception):
@@ -289,9 +291,9 @@ INPUTS = ("write_bash", "write_powershell")
 WRITES = ("write", "create", "edit", "str_replace_editor", "apply_patch", "multiedit", "notebookedit")
 
 
-def reader(env, here):
-    root = env.get("CLAUDE_PLUGIN_ROOT") or env.get("COPILOT_PLUGIN_ROOT") or plugin_root(here)
-    return 'bash "%s/scripts/drive.sh"' % root.replace("\\", "/")
+# Where a deny sends the agent. No path: a path would send the model to WSL's
+# bash from PowerShell on Windows, and to a wiki guard's refusal in a wiki.
+VIA = "the proton:drive skill's {drive} call from the session header"
 
 
 def _one(obj, names):
@@ -301,7 +303,7 @@ def _one(obj, names):
     return obj[present[0]]
 
 
-def check(data, env, here):
+def check(data):
     """Raise Deny, or return for a pass."""
     obj = parse(data)
     name = _one(obj, ("tool_name", "toolName"))
@@ -311,20 +313,19 @@ def check(data, env, here):
     if "hook_event_name" in obj and obj["hook_event_name"] not in ("PreToolUse", "preToolUse"):
         bad("hook_event_name is not PreToolUse")
     tool = name.casefold()
-    via = reader(env, here)
     if tool in SHELLS:
         command = fields(args, SHELL, "the tool input")["command"]
         if mentions(command) and not allowed_cli(command):
             raise Deny("the proton-drive CLI can write to Proton Drive, so the agent may not run it. Read through the "
-                       "proton plugin's reader instead: %s (skill proton:drive). Only 'proton-drive version' and help "
-                       "for a group or a read command may run directly." % via)
+                       "proton plugin's reader instead: %s. Only 'proton-drive version' and help for a group or a read "
+                       "command may run directly." % VIA)
         return
     if tool in INPUTS:
         fields(args, INPUT, "the tool input")
         if any(mentions(s) for s in strings(args)):
             raise Deny("this would send input that mentions proton-drive to a running shell. The proton-drive CLI can "
                        "write to Proton Drive, so the agent may not run it; read through the proton plugin's reader "
-                       "instead: %s (skill proton:drive)." % via)
+                       "instead: %s." % VIA)
         return
     if tool not in WRITES:
         raise Deny("the tool %s isn't one the proton guard knows; refusing it (fail closed)." % json.dumps(name[:64]))
@@ -347,16 +348,16 @@ def check(data, env, here):
         return
     if any(mentions(s) for s in strings(obj)):
         raise Deny("this would write a file (not Markdown) that mentions proton-drive. A script calling the CLI is a "
-                   "way around the read-only reader; read through the reader instead: %s (skill proton:drive)." % via)
+                   "way around the read-only reader; read through the reader instead: %s." % VIA)
 
 
-def decide(data, env, here=__file__, version=sys.version_info):
+def decide(data, version=sys.version_info):
     """The deny reason for a PreToolUse payload (bytes), or None to pass."""
     if tuple(version[:2]) < NEEDS:
         return ("proton guard: the proton hook needs Python 3.9 or later and runs on %d.%d, so it refuses every "
                 "shell and file-edit call. See the proton README, Prerequisites and Recovery." % tuple(version[:2]))
     try:
-        check(data, env, here)
+        check(data)
     except Deny as e:
         return "proton guard: %s" % e
     return None
@@ -373,24 +374,27 @@ _QUOTES = re.compile("[\"'\u2018-\u201f\x00-\x1f\x7f-\x9f]")
 
 
 def header_text(windows, root, version):
-    """Copilot's session header for a plugin at root (forward slashes)."""
+    """The session header (both clients) for a plugin at root (forward
+    slashes): a call line per shell the agent may call the reader from, or
+    "no command offered" for every shell."""
     if tuple(version[:2]) < NEEDS:
         reason = "the proton hook's Python is %d.%d and it needs 3.9 or later" % tuple(version[:2])
     elif _QUOTES.search(root):
         reason = "the plugin's folder path holds a quote or a control character"
     elif windows and not re.match("[A-Za-z]:/", root):
         reason = "the plugin's folder isn't on a drive-letter path"
-    elif windows:
-        reason = "the Proton Drive reader isn't available in Copilot CLI on Windows yet"
     else:
-        return "\n".join([
-            LABEL,
-            "Run the reader as: bash '%s/scripts/drive.sh'" % root,
-            "The skill writes this call as {drive}.",
-            "Quoting: bash; put every argument in single quotes, and write a ' inside one as '\\''.",
-        ])
+        lines = [LABEL, "Run the reader from bash as: bash '%s/scripts/drive.sh'" % root]
+        if windows:
+            lines.append("That line is for a bash tool (Claude Code's Bash tool, Git Bash); never run it from PowerShell.")
+        lines += ["The skill writes this call as {drive}.",
+                  "Quoting: bash; put every argument in single quotes, and write a ' inside one as '\\''."]
+        if windows:
+            lines.append("PowerShell: no command offered (the reader isn't available from PowerShell yet; use the bash "
+                         "line in Claude Code).")
+        return "\n".join(lines)
     return ("%s no command offered: %s. Don't run the reader in this session; see the proton README "
-            "\"Copilot CLI\"." % (LABEL, reason))
+            "\"%s\"." % (LABEL, reason, README_SECTION))
 
 
 def header_line(text):
@@ -404,7 +408,7 @@ def main(argv):
         sys.stderr.write("hook.py: usage: hook.py guard|session-start\n")
         return 2
     if argv[1] == "guard":
-        reason = decide(sys.stdin.buffer.read(), os.environ)
+        reason = decide(sys.stdin.buffer.read())
         out = "" if reason is None else deny_line(reason)
     else:
         try:
