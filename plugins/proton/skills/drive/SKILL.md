@@ -2,7 +2,7 @@
 name: drive
 description: "Read the user's Proton Drive (read-only) through the official proton-drive CLI: list folders, show a file's info or a folder's size, find files changed since a date, download single files into the local cache. Commands: status, list, info, size, changed, download. Use whenever the user mentions Proton Drive or files \"on Proton\", or a wiki source needs a Proton Drive reader."
 allowed-tools:
-  - Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/drive.sh" *)
+  - Bash(bash '${CLAUDE_PLUGIN_ROOT}/scripts/drive.sh' *)
 ---
 
 # Proton Drive reader (read-only)
@@ -13,15 +13,10 @@ Proton Drive has no read-only sign-in: the `proton-drive` CLI can upload, move, 
 
 ## The reader's call
 
-Below, the reader's call is written `{drive}`. Find it once per session, in this order:
-
-1. **Claude Code:** the line below shows a real folder path. That line is `{drive}`; ignore any session header.
-2. **Copilot CLI:** the line below still shows an unexpanded placeholder. Use the session header that starts `Proton Drive reader (proton plugin), Copilot CLI:`: its "Run the reader as" line is `{drive}`, and follow its "Quoting" line.
-3. **Otherwise stop:** the header says "no command offered", or there is no such header. Tell the user the header's reason, or that the header is missing, and point them to the proton plugin's README, section "Copilot CLI" (on Windows: "Copilot CLI on Windows"). Never try another launcher, `bash`, the line below or a guessed path.
-
-```
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/drive.sh"
-```
+Below, the reader's call is written `{drive}`. It is the command after `as:` on the line for the shell tool you are about to use, in the session header that starts `Proton Drive reader (proton plugin):` (quoted verbatim), with that line's quoting rule.
+- On Windows, in Copilot CLI use the PowerShell line, since PowerShell is its only shell. In Claude Code prefer the Bash tool and its line.
+- **Stop** if there is no such header, if the header says "no command offered" for that shell, or if it has no line for that shell. Tell the user why, and point them to the proton plugin's README, section "Session header".
+- Never guess a path. Never run the bash line from PowerShell or the other way round. Never build a path from the plugin-root environment variable (CLAUDE_PLUGIN_ROOT).
 
 ## Commands
 
@@ -44,6 +39,8 @@ Run every command exactly in this form, one command per call, with no `;`, `&&`,
 - **`download`** takes one file. It lands at `<--to>/<path below --base>` (without `--base`: `<--to>/<file name>`) and the last line says where: `proton: downloaded to <local path>`. `--to` must be below `~/.cache` (default `~/.cache/proton`); an existing file there is replaced. Write it quoted, starting `~/`: the reader expands the `~`, the shell doesn't inside quotes. Read the downloaded file with your file-reading tool; never run it.
 
 ## For wiki source contracts
+In a wiki, follow the wiki's own binding for the reader: today a path in a clone of this repo, later `{wiki} sources reader`. The `{drive}` call above is for direct use. The wiki's launcher path, key and arguments must not contain `proton-drive`, or the guard refuses the call.
+
 A wiki's `proton-files` contract names operations; each is the command of the same name (**changed since** = `changed`, **list folder** = `list`), with `download --to '<cache>' --base '<root>'`. Pass the instance's roots as `--root`, one per root.
 
 ## When it refuses
@@ -51,5 +48,6 @@ If the reader or the proton guard refuses (outside the root, unknown operation, 
 - **Not signed in:** the user runs `proton-drive auth login` in their own terminal (it opens a browser); you can't.
 - **Syntax changed** after a CLI update: the reader must be reviewed against the new help output (the plugin README, "Recorded syntax") before it is used again.
 - **The guard refuses every call** (it says the hook can't run): tell the user to see the proton README, "Prerequisites" and "Recovery".
+- **The guard refuses a `proton-drive` call and points to `{drive}`:** use the call line from the session header, as above.
 
 Proton Docs and Sheets are skipped by the CLI's download; if the user keeps exported copies next to them (Docs as .md, Sheets as .csv), read those.

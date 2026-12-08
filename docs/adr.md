@@ -5,14 +5,14 @@ The decisions that shape this repo, numbered. An entry is never renumbered or de
 Each entry: the decision, why, the alternatives turned down, and what it costs.
 
 ## 1. A plugin marketplace, installed from GitHub or a local clone
-*2026-11-07; both install routes required since 2026-12-05; Copilot CLI routes since 2026-12-06.*
+*2026-11-07; both install routes required since 2026-12-05; Copilot CLI routes since 2026-12-06; session header in both clients since 2026-12-08.*
 
 **Decision.** The repo is a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`), one folder per plugin under `plugins/`. Every plugin must work when installed either way:
 - **From GitHub:** `/plugin marketplace add draitchbar/aitchbar-ai-tools`, then `/plugin install <plugin>@aitchbar-ai-tools`. The plugin then runs from Claude Code's plugin cache.
 - **From a local clone:** the clone added as a directory marketplace, updated with `git pull`.
 - **In Copilot CLI:** from GitHub, `copilot plugin marketplace add draitchbar/aitchbar-ai-tools`, then `copilot plugin install <plugin>@aitchbar-ai-tools` (installed under `~/.copilot/installed-plugins/`); from a clone, `copilot plugin marketplace add <clone path>`, which loads the plugin live from the clone.
 
-A plugin therefore never assumes where it's installed. It finds its own files through `${CLAUDE_PLUGIN_ROOT}`, or relative to the script that's running, and its README gives both routes.
+A plugin therefore never assumes where it's installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, and scripts relative to themselves; a reader skill gets its call line from the plugin's own SessionStart header, in both clients (entry 13; `onenote` with its own change). Its README gives both routes.
 
 **Why.**
 - **GitHub:** the usual route for anyone, and no clone to keep.
@@ -23,7 +23,6 @@ A plugin therefore never assumes where it's installed. It finds its own files th
 **Cost.**
 - Both routes are tested per client by the owner's live run (`tests/live-test.py`, entry 15), not in CI.
 - A permission rule written with a clone's absolute path doesn't match a GitHub install, so a README that gives such a rule gives one for each route.
-- The Proton README describes the clone route only, until it's brought in line.
 
 ## 2. Each plugin stands alone
 *2026-11-07.*
@@ -196,13 +195,20 @@ Live checks run through the readers on the owner's real accounts. The owner is n
 **Cost.** The skills name this repo's commands and files, so a change to CI, a plugin's layout or a safeguard may need a matching change in `agent-pr-flow.md`.
 
 ## 13. Copilot CLI is a target alongside Claude Code
-*2026-12-04.*
+*2026-12-04; one session header for both clients since 2026-12-08.*
 
-**Decision.** New plugins and agent files are written for Claude Code and GitHub Copilot CLI. Hooks have a `powershell` line next to the `command` line, hooks read both clients' tool names, and skills give Copilot a direct command where it doesn't substitute `${CLAUDE_PLUGIN_ROOT}`.
+**Decision.** New and existing plugins are written for Claude Code and GitHub Copilot CLI from one folder:
+- hooks have a `powershell` line next to the `command` line and read both clients' tool names and fields; a guard denies with a JSON decision and fails closed with exit 2;
+- skills that call a plugin script (the readers) get their call line, in both clients, from the plugin's SessionStart header: one JSON object with the same text under Copilot's key and Claude's, with a call line per shell (the `.sh` launcher for bash; `py -3` direct for PowerShell, on Windows), and stop when there is none. Skill bodies don't name `${CLAUDE_PLUGIN_ROOT}`. A skill that calls no script (e.g. `misc`) needs neither. (The same context shape as wiki-tools' entry 23, with a call line per shell.)
+- readers stay callable without any skill or header, as `<py> -I -S -X utf8 <reader>.py` or through their `.sh` launcher, which is how wiki-tools runs them (entry 5);
+- no hook answers `allow`; Copilot asks per call;
+- PowerShell 7.3+ with default argument passing is the Windows baseline for Copilot.
+
+The conventions are shared as documentation and tests, not code (entry 2).
 
 **Why.** The owner uses both.
 
-**Cost.** The existing `onenote` and `proton` plugins don't meet this yet: their skills rely on `${CLAUDE_PLUGIN_ROOT}`, and the Proton hook has no `powershell` line. Copilot support is untested until a live run on Copilot. `misc` meets this since 2026-12-06, live-checked on Copilot 1.0.117 and 1.0.121 (Windows, Linux), both routes.
+**Cost.** Copilot lets a call through when a hook times out, so a guard must stay fast. Not met yet: the `onenote` skill still relies on `${CLAUDE_PLUGIN_ROOT}`, and `proton`'s reader has no PowerShell line on Windows (its guard and session header run on both OSes). Copilot support is untested until a live run on Copilot. `misc` meets this since 2026-12-06, live-checked on Copilot 1.0.117 and 1.0.121 (Windows, Linux), both routes.
 
 ## 14. Two coding agents, one set of rules
 *2026-12-05.*
