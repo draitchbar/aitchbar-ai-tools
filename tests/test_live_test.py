@@ -3,6 +3,8 @@ docs/live-tests.md), on synthetic event logs in each client's shape. No client
 or CLI runs here."""
 
 import importlib.util
+import json
+import types
 
 import pytest
 from conftest import PLUGIN, TESTS
@@ -168,9 +170,34 @@ def test_copilot_log_without_hook_events_is_unverified_with_a_plain_reason():
 
 
 def test_claude_header_verdicts():
-    assert lt.header_verdict("claude", [], set()) == ""
-    assert lt.header_verdict("claude", [lt.FALLBACK], set()) == "a proton header in Claude"
-    assert "no SessionStart hook event" in lt.header_verdict("claude", None, set())
+    want = {lt.FALLBACK}
+    assert lt.header_verdict("claude", [lt.FALLBACK], want) == ""
+    assert lt.header_verdict("claude", [], want) == "no proton header in the SessionStart hook events"
+    assert lt.header_verdict("claude", ["other context"], want) == "no proton header in the SessionStart hook events"
+    assert lt.header_verdict("claude", [lt.FALLBACK, lt.FALLBACK], want) == "2 proton headers"
+    assert lt.header_verdict("claude", [lt.LABEL + " other"], want) == "the header isn't the one expected"
+    why = lt.header_verdict("claude", None, want)
+    assert "no SessionStart hook event" in why
+    assert not isinstance(why, lt.Unverified)
+
+
+def test_claude_hook_event_context():
+    """Claude's hook_response event holds the hook's JSON in stdout and output; both keys, one header."""
+    text = hook.header_text(False, "/home/u/p/proton", (3, 99))
+    assert "\n" in text
+    out = json.dumps({"additionalContext": text,
+                      "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}) + "\n"
+
+    def response(hook_id):
+        return {"type": "system", "subtype": "hook_response", "hook_id": hook_id, "hook_event": "SessionStart",
+                "hook_name": "SessionStart:startup", "stdout": out, "output": out}
+    started = {"type": "system", "subtype": "hook_started", "hook_id": "h1", "hook_event": "SessionStart"}
+    cell = types.SimpleNamespace(evs=[started, response("h1")])
+    assert lt.session_contexts(cell) == [text]
+    assert lt.header_verdict("claude", lt.session_contexts(cell), {text}) == ""
+    assert lt.session_contexts(types.SimpleNamespace(evs=[{"type": "assistant"}])) is None
+    two = types.SimpleNamespace(evs=[response("h1"), response("h2")])
+    assert lt.header_verdict("claude", lt.session_contexts(two), {text}) == "2 proton headers"
 
 
 def test_copilot_header_verdicts():
