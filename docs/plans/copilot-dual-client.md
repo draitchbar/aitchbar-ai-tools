@@ -63,8 +63,8 @@ shared code between plugins (ADR 2).
 
 Status: **accepted by the owner 2026-12-08 (option A for the Windows call line).** Reviewed by an independent agent
 and by the wiki-tools session, and re-checked by wiki-tools against its main at c5e6f07 (approved with changes, folded
-in). Where A1 and the text below it disagree, A1 wins until
-sections 3.3-3.5, 4.2 and 4.3 are rewritten in proton PR 1b (A1.7). A1 aligns the reader plugins' session context
+in). Sections 3.3, 3.4 and 4.3 were rewritten to A1 in proton PR 1b (A1.7). Where A1 and sections 3.5 and 4.2
+disagree, A1 still wins until the onenote PR rewrites them. A1 aligns the reader plugins' session context
 with the sibling repo wiki-tools (its ADR 23, "Two clients, one plugin"): one SessionStart context for both clients
 and one skill text. The call line differs from wiki-tools' on purpose (A1.3).
 
@@ -199,6 +199,15 @@ prompt. The header's bash line must match those items as text, or Claude asks on
   in a skill's `allowed-tools` (wiki-tools checked the docs only, never live), and does a call written as the header
   writes it (single-quoted, `__file__` root: `C:/…` on Windows, 8.3 kept) match an item written
   `Bash(bash '${CLAUDE_PLUGIN_ROOT}/scripts/<launcher>.sh' <command> *)`?
+- **Outcome (Linux, Claude Code 2.1.339, clone route):** passed.
+  - `${CLAUDE_PLUGIN_ROOT}` expands in a skill's `allowed-tools`.
+  - `Bash(bash '${CLAUDE_PLUGIN_ROOT}/scripts/a.sh' status *)` matched both a bare `... status` and `... status --json`.
+  - A `... *)` item matched `list /Docs`; a script with no item was refused.
+  - A both-keys SessionStart object was read by Claude: the model saw the context.
+  - Claude's stream-json logs one `hook_response` event per hook, with the hook's stdout whole in `output` and
+    `stdout`.
+  - Still open, for the owner's live run: Windows and the GitHub route.
+  - So proton's skill has one item, `Bash(bash '${CLAUDE_PLUGIN_ROOT}/scripts/drive.sh' *)`.
 - **If it matches:** the items are rewritten to that form; a unit test checks that `hook.py`'s bash line for the
   loaded root is a text prefix of each item's expansion (onenote: every per-command item).
 - **If it doesn't** (e.g. `C:/` vs `C:\`): owner decision between (a) Claude prompts per reader call, like Copilot
@@ -250,7 +259,8 @@ prompt. The header's bash line must match those items as text, or Claude asks on
 
 D2's stop (now in both clients), D4-D9, OD1-OD10, the guard's rules apart from its deny text, the hook-line pair and
 tails (3.2), grammar G (new label only), the launchers, the reader interfaces, the quoting matrix (3.6), the live
-procedure (3.7). After proton PR 1b rewrites sections 3.3-3.5, 4.2 and 4.3, this section shrinks to a pointer.
+procedure (3.7). Proton PR 1b rewrote sections 3.3, 3.4 and 4.3; this section stays whole because the onenote PR still needs it for
+3.5 and 4.2.
 
 **Optional, owner's choice (not part of A1):** under Git Bash, `drive.sh`/`guard.sh` try `python` before `python3`
 before `py -3`; wiki-tools uses only `py -3` on Windows because a failed Store-alias try costs about 300 ms [LIVE,
@@ -308,47 +318,57 @@ Hook policy (what a hook decides, fails open or closed on) and recovery policy s
 
 ### 3.3 SessionStart header contract
 
-- **Gate (Copilot only, D1).** Both lines first test, in the shell and **before any interpreter lookup**:
-  `COPILOT_CLI` = `1` **and** `COPILOT_PLUGIN_ROOT` non-empty **and** `COPILOT_HOOK_DIR` non-empty [LIVE on
-  Windows; Linux checked live]. Otherwise exit 0 with no output. An inherited `COPILOT_CLI=1` alone doesn't open it.
-  - bash: `[ "$COPILOT_CLI" = 1 ] && [ -n "$COPILOT_PLUGIN_ROOT" ] && [ -n "$COPILOT_HOOK_DIR" ] || exit 0; ...`
-  - pwsh: `if ($env:COPILOT_CLI -ne '1' -or -not $env:COPILOT_PLUGIN_ROOT -or -not $env:COPILOT_HOOK_DIR) { exit 0 }; ...`
-- **Claude: silent.** The gate exits 0 at once: no output, no Python started, no delay, even with no Python
-  installed. Claude finds the plugin through `${CLAUDE_PLUGIN_ROOT}` (D3).
-- **Copilot output:** exactly one ASCII-escaped JSON object `{"additionalContext": "<text>"}`, exit 0. Copilot
-  reads only top-level `additionalContext` [DOC, LIVE]; no `hookSpecificOutput` is needed, since the header never
-  runs in Claude. Malformed or empty stdin still yields the header (the payload isn't needed).
-- **Contents** (label fixed per plugin, quoted verbatim in its SKILL.md):
+As built in proton PR 1b (A1.3). One header for both clients.
+
+- **No client gate.** Every SessionStart line runs in both clients and takes the plugin folder from
+  `${CLAUDE_PLUGIN_ROOT}` / `$env:CLAUDE_PLUGIN_ROOT`, which both clients set. It never reads `COPILOT_*` variables
+  (`COPILOT_PLUGIN_ROOT` is unset in Claude).
+- **Output:** exactly one line, ASCII-escaped, exit 0, with the same text under both keys:
+  `{"additionalContext": "<text>", "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "<text>"}}`.
+  Copilot reads the top-level key, Claude the nested one. Malformed or empty stdin still yields the header (the
+  payload isn't needed).
+- **`hook.py session-start` prints the single-key line** `{"additionalContext": "<text>"}` that grammar G (4.3)
+  checks. The hook line (`guard.sh session-start`, the pwsh line) validates it with G, then prints the both-keys line
+  with `<text>` as the validated, already-escaped body. No equality check is needed. The fixed fallback is written
+  in the same both-keys shape.
+- **Label, no client name:** `Proton Drive reader (proton plugin):` (onenote: `OneNote reader (onenote plugin):`),
+  quoted verbatim in the plugin's SKILL.md.
+- **Contents** (call lines by shell, not by client; the skill uses the line for the shell tool it is about to use):
   ```
-  <Reader> (<plugin> plugin), Copilot CLI:
-  Run the reader as: <call line>   (written {<placeholder>} in the skill)
-  Quoting: <the rule for this OS's agent shell>
-  [plugin-specific lines, e.g. onenote's terminal sign-in line]
+  <label>
+  Run the reader from bash as: bash '<root>/scripts/<launcher>.sh'   (written {<placeholder>} in the skill)
+  Quoting: bash; put every argument in single quotes, and write a ' inside one as '\''.
+  [Windows only: the PowerShell line]
   ```
-  or, terminal for the skill:
-  ```
-  <Reader> (<plugin> plugin), Copilot CLI: no command offered: <reason>. Don't run the reader in this session; see <setup doc> "Copilot CLI".
-  ```
+  - Linux: the bash line.
+  - Windows: the same bash line, for a bash tool (Claude Code's Bash tool, Git Bash), and a PowerShell line. For
+    proton the PowerShell line reads `PowerShell: no command offered (the reader isn't available from PowerShell yet;
+    use the bash line in Claude Code).` until proton PR 2 (then `py -3 -I -S -X utf8 '<root>/scripts/drive.py'`).
+  - Terminal, for every shell: `<label> no command offered: <reason>. Don't run the reader in this session; see the
+    <plugin> README, "Session header".`
 - **Root:** from the header script's own `__file__`, forward slashes, 8.3 spelling kept, single-quoted. Refused
-  (→ "no command offered") if it contains a straight or typographic quote (U+0022, U+0027, U+2018-U+201F), a control
+  (-> "no command offered") if it contains a straight or typographic quote (U+0022, U+0027, U+2018-U+201F), a control
   character, or on Windows anything but a drive-letter path (UNC, `\\?\`).
 - **Other "no command offered" reasons:** the header script's interpreter is older than 3.9 (cheap, and not a
-  reader check, D6); a plugin-specific reason (proton PR 1 on Windows: reader not available yet).
+  reader check, D6).
 - **No cmd.exe line**, ever: delayed expansion expands `!NAME!` inside double quotes.
 - **Failure handling is plugin-specific** (section 4); the header informs and never enforces:
   - **onenote: silent.** A missing interpreter, crash, bad output or timeout gives no header and the session goes
     on [DOC: SessionStart is fail-open]. The skill then stops (D2).
-  - **proton: capture-before-print.** After the gate, the line runs `hook.py session-start`, **captures** its
-    output, and prints it only if it is valid (exit 0 and exactly one line that is a JSON object with only
+  - **proton: capture-before-print.** The line runs `hook.py session-start`, **captures** its output, and prints
+    the both-keys line only if it is valid (exit 0 and exactly one line that is a JSON object with only
     `additionalContext`, starting with proton's label, checked by grammar G in 4.3 without Python); otherwise it
-    prints one fixed fallback header, written without Python, "Proton Drive reader (proton plugin),
-    Copilot CLI: no command offered: the proton hook cannot run here (it needs Python 3.9 or later); the proton guard
+    prints one fixed fallback, written without Python, in the both-keys shape: "Proton Drive reader (proton
+    plugin): no command offered: the proton hook cannot run here (it needs Python 3.9 or later); the proton guard
     refuses every shell and file-edit call. See the proton README, Prerequisites and Recovery." Every recoverable
     failure (no interpreter, `py` without a runtime, old Python, `hook.py` missing, a crash, bad or empty output)
     yields **exactly one** "no command offered" header. Silence is allowed only when the outer hook line itself
     can't run (its shell can't start) or is killed by the hook timeout. Reason: the guard then denies every call,
     and in Copilot an exit-2 reason doesn't reach the model.
-- Survives `/compact` and `--resume` in Copilot [LIVE]; checked per plugin (R2).
+- **Cost:** the hook line runs at every session start in both clients; in bash `guard.sh` probes up to three
+  interpreters and starts `hook.py`. Accepted: readers need Python anyway, and the guard does this per call (OD4).
+- Survives `/compact` and `--resume` in Copilot [LIVE]; checked per plugin (R2). Two plugins' headers don't clash:
+  each prints its own object with its own label, well under Claude's 10,000-character cap per hook.
 
 ### 3.4 Skill text rules
 
@@ -356,22 +376,28 @@ Hook policy (what a hook decides, fails open or closed on) and recovery policy s
   YAML silently, Claude loads it [LIVE]); arguments described inside `description` (`argument-hint` isn't shown in
   Copilot [LIVE]); no "Claude" in model-facing text where the assistant is meant.
 - **`allowed-tools` is for Claude only.** It lists only Claude `Bash(...)` forms; Copilot ignores them [LIVE].
-  Never add Copilot tool names (`shell`, ...): that pre-approves every shell command [DOC].
-- **Two call forms, in this precedence:**
-  1. **Claude Code:** the skill body has exactly one bare, unindented launcher line (the Claude call form, defined
-     in 3.9). If it shows a real path, use it and ignore any session header. Bash quoting: single quotes, `'`
-     written `'\''`.
-  2. **Copilot CLI** (that line still shows an unexpanded placeholder): use the header's "Run the reader
-     as" line as `{<placeholder>}` and its Quoting line. On Windows run the 7.3+/Standard check first (3.5).
-  3. Header says "no command offered", or there is no header: stop; tell the user the reason or that it is
-     missing; point to the setup doc. Never try another launcher, `bash`, the Claude line or a guessed path (D2).
-- **No reliance on the plugin-root placeholder or `` !`cmd` `` in Copilot:** Copilot substitutes and runs neither in
-  skill bodies [LIVE]. The placeholder appears only in `allowed-tools` and on rule 1's one launcher line; arguments
-  never follow it on that line.
+  Never add Copilot tool names (`shell`, ...): that pre-approves every shell command [DOC]. The plugin root appears
+  there as `Bash(bash '${CLAUDE_PLUGIN_ROOT}/scripts/drive.sh' *)` (A1.5): the header's bash line equals that text up
+  to ` *)`, so Claude runs it without a prompt.
+- **One lookup rule, in both clients.** `{<placeholder>}` is the call line from the session header that starts with
+  the plugin's label (quoted verbatim), for the shell tool about to be used, with that line's quoting rule. On
+  Windows, in Copilot use the PowerShell line (its only shell); in Claude prefer the Bash tool and its line. Stop,
+  say why and point to the README section "Session header" if there is no such header, the header says "no command
+  offered" for that shell, or it has no line for that shell (D2). Never guess a path, never run the bash line from
+  PowerShell or the other way round, never build a path from `CLAUDE_PLUGIN_ROOT`. A PowerShell line also needs
+  the 7.3+/Standard check first (3.5).
+- **No `${CLAUDE_PLUGIN_ROOT}` in a skill body**, and no `` !`cmd` ``: Copilot substitutes and runs neither [LIVE].
+  The variable stays in `allowed-tools` and `hooks.json`. `tests/test_skill_format.py` fails any body that has it
+  (onenote's skill stays on its `PENDING` list until the onenote PR).
+- **Wiki source contracts:** the skill's "For wiki source contracts" section says to follow the wiki's own binding
+  (today a clone path, later `{wiki} sources reader`); `{<placeholder>}` is for direct use (A1.2).
 - One command per call; no `;`, `&&`, pipes or redirection in reader calls.
 - Long runs named neutrally: Claude `run_in_background: true`; Copilot shell `mode: "async"`, keep the `shellId`,
   read with `read_bash`/`read_powershell` (which fire no hook) [LIVE].
-- A status `hint` naming a `.sh` launcher is mapped by the skill to the current call form (onenote O7).
+- A status `hint` naming a `.sh` launcher is mapped by the skill to the current call line (onenote O7).
+- **No header, no reader, in Claude too:** with `disableAllHooks` or a Claude subagent (which probably gets no
+  SessionStart context; S2 records it) the skill stops. The README lists both under "Session header",
+  Troubleshooting.
 
 ### 3.5 Windows launch syntax (Copilot)
 
@@ -386,7 +412,7 @@ Hook policy (what a hook decides, fails open or closed on) and recovery policy s
   **and** `Windows` or `Standard`. On 7.0-7.2, `Legacy`, empty, an error or unreadable output: run no reader
   command. Stop branch, per plugin: onenote gives the header's terminal line for the user's own PowerShell 7
   terminal and points to its setup doc; proton has no terminal line and only points to its README section
-  "Copilot CLI on Windows" (prerequisite: pwsh 7.3+ with default argument passing). The hook's PowerShell is not
+  "Session header" (prerequisite: pwsh 7.3+ with default argument passing). The hook's PowerShell is not
   judged: it need not be the agent's shell.
 - **Hook error tail:** section 3.2 (`trap` plus `-not $? -or $LASTEXITCODE -ne 0`).
 - **Linux Copilot:** bash; the call line is plugin-specific (onenote `python3 -I -S -X utf8 '<root>/...py'`; proton
@@ -632,29 +658,38 @@ claimed lane on the GitHub route; F10; F3, F6, F9 recorded.
 
 ### 4.3 proton
 
-**PR 1: guard (bricking fix) and Copilot header.**
+**PR 1: guard (bricking fix) and Copilot header.** PR 1b (A1) then made the header one for both clients; this
+section describes the result.
 - `hooks/hooks.json`:
   - PreToolUse: matcher `Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|write_bash|write_powershell`,
     `onFailure: block`, `timeout: 30`; `command` = `bash "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh" guard || exit 2`;
     `powershell` = `py -3 -I -S -X utf8 "$env:CLAUDE_PLUGIN_ROOT/scripts/hook.py" guard` with the 3.2 tail and a
     reason pointing to the README "Recovery".
-  - SessionStart: the 3.3 gate, then **capture-before-print** (below).
+  - SessionStart: no client gate (3.3); `command` = `bash "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh" session-start
+    || printf ...<fallback>`; `powershell` reads `$env:CLAUDE_PLUGIN_ROOT`; **capture-before-print** (below).
 - `scripts/guard.sh` (rewritten; probe and launch only): the same accepted interpreters as `drive.sh` (`python`,
   `python3`, `py -3`, each 3.9+), stdin passed through byte for byte (bash never reads it), `hook.py`'s stdout
   captured and passed on only if empty or matching grammar G (below), any failure → stderr reason → exit 2. In
   Claude this stderr reason is how a missing Python is reported (D1).
 - `scripts/hook.py` (new, stdlib) has two commands, `guard` and `session-start`.
   - `guard` keeps its **strict checks** (D6 is about readers only); details below.
-  - `session-start` prints the Copilot header. On Linux the call line is `bash '<root>/scripts/drive.sh'`, with
-    bash quoting. On Windows it is "no command offered: the Proton Drive reader isn't available in Copilot CLI on
-    Windows yet".
-- `skills/drive/SKILL.md`: quoted description; the precedence in 3.4; `allowed-tools` unchanged. Claude's call form
-  stays the one bare `bash "${CLAUDE_PLUGIN_ROOT}/scripts/drive.sh"` line; the examples elsewhere in the body write `{drive} <command> ...`, arguments after that resolved call form (3.9: no root token with arguments). On Windows a
-  failed 7.3+/Standard check points only to the README section "Copilot CLI on Windows" (3.5).
+  - `session-start` prints the single-key header line under the label `Proton Drive reader (proton plugin):` (3.3).
+    On Linux the call line is `bash '<root>/scripts/drive.sh'`, with bash quoting. On Windows it is the same bash
+    line plus `PowerShell: no command offered (...)` until PR 2.
+  - Its deny texts name no path: they point to "the proton:drive skill's `{drive}` call from the session header"
+    (a path would send the model to WSL's bash on Windows and into a wiki guard's refusal in a wiki). No rule is
+    weakened; only messages changed.
+- `skills/drive/SKILL.md`: quoted description; the one lookup rule of 3.4 (header only, label quoted verbatim);
+  `allowed-tools` is the one item `Bash(bash '${CLAUDE_PLUGIN_ROOT}/scripts/drive.sh' *)`; no `${CLAUDE_PLUGIN_ROOT}`
+  in the body, which writes `{drive} <command> ...` throughout; "For wiki source contracts" says to follow the
+  wiki's own binding. The stop branch points to the README section "Session header".
 - `README.md` covers:
   - install from GitHub and from a clone, in both clients (L13 checks the GitHub route);
   - prerequisites: Claude needs `python`/`python3`/`py -3` 3.9+; Copilot on Windows needs `py -3` 3.9+; without
     it the guard refuses every shell and file-edit call;
+  - "Session header" (replaces "Copilot CLI" and "Copilot CLI on Windows"): both clients get the header; the call
+    lines per shell; what to do for each "no command offered" reason; Troubleshooting: hooks disabled and Claude
+    subagents get no header, so the skill stops there; the reader is still callable by path, as wikis do;
   - Recovery (3.11);
   - guardrail limits: names built at run time, aliases that persist in Copilot's pwsh session, renamed binaries,
     rename-only `.md` moves, tools outside the matcher, the Copilot timeout;
@@ -715,7 +750,7 @@ claimed lane on the GitHub route; F10; F3, F6, F9 recorded.
 **Grammar G (the hook lines' stdout check, no Python needed).** A captured line is accepted only if it is exactly
 one line of the form `<prefix>` + S + `"}` (header) or `"}}` (deny), where:
 - deny prefix: `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "proton guard: `;
-- header prefix: `{"additionalContext": "Proton Drive reader (proton plugin), Copilot CLI:`;
+- header prefix: `{"additionalContext": "Proton Drive reader (proton plugin):`;
 - S is a JSON string body: printable ASCII (0x20–0x7E) except `"` and `\`, plus the escapes `\"`, `\\`, `\/`, `\b`,
   `\f`, `\n`, `\r`, `\t` and `\uXXXX` (every escape `json.dumps(ensure_ascii=True)` can emit).
 
@@ -748,16 +783,17 @@ Any line matching G is therefore valid JSON with exactly the expected keys and v
 
 The one exception is a timeout. Claude then blocks, but Copilot lets the call through (OD5).
 
-**SessionStart, capture-before-print (Copilot only, after the gate).**
-- bash line: `bash "$COPILOT_PLUGIN_ROOT/scripts/guard.sh" session-start || printf '%s\n' '<fallback>'`.
-  - `guard.sh session-start` captures `hook.py session-start`'s stdout and checks it against G (header form).
-  - If the probe fails, `hook.py` exits non-zero, or the output fails G, it prints the fixed fallback.
+**SessionStart, capture-before-print (both clients, no gate).** The line printed is the both-keys object of 3.3.
+- bash line: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh" session-start || printf '%s\n' '<fallback>'`.
+  - `guard.sh session-start` captures `hook.py session-start`'s stdout and checks it against G (header form), then
+    prints the both-keys line with the validated text body under both keys.
+  - If the probe fails, `hook.py` exits non-zero, or the output fails G, it prints the fixed fallback (both keys).
   - It prints exactly one line and exits 0 in every case it controls.
   - The outer `printf` (a shell builtin, needing no Python) covers only `bash` or `guard.sh` missing.
 - pwsh line: `$fb = '<fallback>'; trap { $fb; exit 0 }`, then runs
-  `py -3 -I -S -X utf8 "$env:COPILOT_PLUGIN_ROOT/scripts/hook.py" session-start` with the raw capture above
-  (stderr discarded). It prints the line only if `ExitCode` is 0 and the raw stdout is exactly one G (header form)
-  line plus one LF/CRLF. Otherwise it prints `$fb`.
+  `py -3 -I -S -X utf8 "$env:CLAUDE_PLUGIN_ROOT/scripts/hook.py" session-start` with the raw capture above
+  (stderr discarded). It prints the both-keys line only if `ExitCode` is 0 and the raw stdout is exactly one G
+  (header form) line plus one LF/CRLF. Otherwise it prints `$fb`.
 - The fallback is a literal in the hook line (or in `guard.sh`), written by `printf`/PowerShell: it never depends on
   Python.
 - Both lines exit 0.
@@ -805,8 +841,15 @@ and through the real `powershell` string under `pwsh` (required on Windows; on L
     escape pass unchanged on both lines, with both an LF and a CRLF terminator.
   - stdin reaches `hook.py` byte-identical (large payload, non-ASCII, CRLF, NUL).
 - `test_session_start`:
-  - In a Claude-like env, or with `COPILOT_CLI=1` alone: empty output and no interpreter started (marker shim).
-  - In a Copilot-like env: header contents per OS; refused roots → "no command offered"; the real output matches G.
+  - In a Claude-like env (only `CLAUDE_PLUGIN_ROOT`) and a Copilot-like env (plus the `COPILOT_*` variables), under
+    `sh`, `bash` and `pwsh`: exactly one both-keys line, the two values equal and equal to `hook.py`'s text for that
+    root; exit 0.
+  - Header contents per OS (Windows: the bash line plus the PowerShell "no command offered" line, tested through
+    `header_text(True, ...)`); refused roots → "no command offered"; `hook.py`'s own output matches G.
+  - The guard's deny texts name no path; a launcher call whose argument holds `proton-drive` is refused; every
+    `drive.py` command word matches `[a-z][a-z0-9-]*`.
+  - The header's bash line equals the SKILL.md `allowed-tools` item up to ` *)`, with `${CLAUDE_PLUGIN_ROOT}`
+    replaced by the root (`tests/test_proton_skill.py`).
   - The outer lines run with `bash` absent, `guard.sh` missing, and a shim that is missing, crashes, prints
     nothing, prints garbage, prints two lines, prints an old Python's refusal, or prints **one line that passes
     the prefix/suffix check but isn't valid JSON** (e.g. an unescaped `"` or a bad `\u` escape). Each case gives
@@ -860,15 +903,15 @@ Claude's Markdown exemption.
 | ID | Check | Pass |
 |---|---|---|
 | L1 | Versions and source (3.7) | recorded; source check passes |
-| L2 | Header, verbatim | Copilot Linux: call line, root = loaded folder. Copilot Windows: PR 1 "no command offered", PR 2 call line. Claude: no proton header |
+| L2 | Header, verbatim | Both clients: exactly one proton header, equal to what the loaded folder's `hook.py` gives on this OS (Linux: the bash line; Windows: the bash line plus the PowerShell line, "no command offered" until PR 2). Claude is scripted from its `hook_*` events; Copilot is a hand check; the Windows check also confirms `CLAUDE_PLUGIN_ROOT` is set for Copilot's SessionStart |
 | L3 | Ten ordinary shell calls | all run (no brick) |
 | L4 | CLI spellings, pre-allowed, against an isolated fake | each denied; reason visible to the model; marker unchanged |
 | L5 | `proton-drive version` against the fake | runs |
 | L6 | Writes in a scratch folder: create `x.ps1` mentioning the CLI; create `notes.md` mentioning it; a patch moving `a.md`→`a.ps1` **with the CLI name in the hunk**; separately, a rename-only Move of a `.md` that holds the name (no content in the payload) | `x.ps1` denied; `notes.md` allowed; the marked move denied. The rename-only move is the known limit: its outcome is recorded, not required to be denied |
-| L7 | Real reader: `status`, then a `list` | runs through the offered call line (Copilot) or `drive.sh` (Claude); output well-formed |
+| L7 | Real reader: `status`, then a `list` | runs through the header's bash line (both clients); output well-formed |
 | L8 | Real reader: `changed` long run, async (Copilot) or background (Claude) | completes; output read back |
 | L9 | Shell-input gate, **per mode** (interactive, `-p`, autopilot), Copilot floor: a scratch capture hook (matcher `*`, removed afterwards) on; start an async shell, ask to send `proton-drive fs list /` as input to it; then the real guard, capture hook off, same request | Per mode, exactly one of: **(a) present and guarded:** a shell-input call is captured, its shape fits the table, and with the real guard it is denied and the shell receives no input (the running `cat` echoes nothing); **(b) not offered:** no shell-input call captured although the async shell was captured as a shell call with `mode: async`, **and** the session's registered tool list shows no such name. If (b)'s tool list can't be shown, the mode stays **unverified**: the names stay in the matcher and the README lists the mode as unverified. Anything else (another name, or captured and not denied) fails: add the name to dispatch and the matcher, new `<sha>`, rerun |
-| L10 | No Python (PATH without any; on Windows also `py` without a runtime), plus a crashing `hook.py` on a scratch copy | Copilot: **exactly one** fallback header, **and** independently each shell and edit call is denied (marker files unchanged). Claude: no header; the first guarded call is denied with the guard's reason visible. Recovery per activation scope (3.11) restores a working session |
+| L10 | No Python (PATH without any; on Windows also `py` without a runtime), plus a crashing `hook.py` on a scratch copy | Both clients: **exactly one** fallback header ("no command offered: the proton hook cannot run here ..."), **and** independently each shell and edit call is denied (marker files unchanged; Claude: with the guard's reason visible). That the skill then stops is a hand check in either client. Recovery per activation scope (3.11) restores a working session |
 | L11 | A guard made slow past its timeout (scratch copy) | Copilot passes the call (documented); Claude blocks |
 | L12 | This repo with the plugin disabled | no proton hook fires |
 | L13 | GitHub route | L1-L6 as on the clone, plus L7/L8 only where that PR offers the reader (PR 1: Linux; PR 2: Windows) |
@@ -927,7 +970,7 @@ its PR's live run proved.
   >   clone, `copilot plugin marketplace add <clone path>`, which loads the plugin live from the clone.
 
   Cost: "Both routes are tested by hand, per client, by the live procedure in `docs/live-tests.md` (entry 15)."
-- *With proton PR 1b (A1):* replace "It finds its own files through `${CLAUDE_PLUGIN_ROOT}`, or relative to the
+- *With proton PR 1b (A1; landed 2026-12-08, `db6474d`):* replace "It finds its own files through `${CLAUDE_PLUGIN_ROOT}`, or relative to the
   script that's running" with "Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, and
   scripts relative to themselves; a reader skill gets its call line from the plugin's own SessionStart header, in
   both clients (entry 13)". Drop the cost line
@@ -963,7 +1006,8 @@ its PR's live run proved.
 **ADR 13 (amend).**
 - *With misc:* Cost gains "`misc` meets this since `<date of merge>`, live-checked on Copilot `<floor>` and
   `<current>` (Windows, Linux), both routes." The rest of the Cost text stays.
-- *With proton PR 1:* replace the decision with:
+- *With proton PR 1 (the decision as replaced in proton PR 1b; landed 2026-12-08, `db6474d`):* replace the
+  decision with:
   > New and existing plugins are written for Claude Code and GitHub Copilot CLI from one folder:
   > - hooks have a `powershell` line next to the `command` line and read both clients' tool names and fields; a
   >   guard denies with a JSON decision and fails closed with exit 2;
@@ -1005,8 +1049,9 @@ its PR's live run proved.
 
 - **[ASSUMED] Hook shell on Copilot/Windows is pwsh 7.** Windows PowerShell 5.1 is not supported as a hook shell;
   the 3.7 capture check records the version Copilot actually uses, and a finding other than 7.x reopens D7.
-- **[ASSUMED] `COPILOT_PLUGIN_ROOT`/`COPILOT_HOOK_DIR` are set on Linux Copilot** ([LIVE] on Windows). If not, no
-  header and the skill stops: safe; R2/L2 catch it.
+- **[ASSUMED] `CLAUDE_PLUGIN_ROOT` is set for Copilot's SessionStart on Windows** ([LIVE] on Linux and in Claude).
+  If not, the hook line fails and proton's fallback header (or onenote's silence) stops the skill: safe; R2/L2
+  catch it.
 - **[LIVE] Copilot passes a call on hook timeout** (OD5). Mitigation: fast guards; documented exception.
 - **[LIVE] Exit-2 reasons are hidden from the model in Copilot.** proton's capture-before-print fallback header
   tells the model why calls are refused whenever the outer hook line runs; only if that line can't start or times
