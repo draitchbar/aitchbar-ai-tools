@@ -75,11 +75,23 @@ class Lines:
         self.d = d
         self.driver = d / "driver.sh"
         self.driver.write_bytes(_DRIVER.encode())
+        self.pybin = None
+        if not IS_WIN:
+            # The powershell line starts `py`, which only Windows has; outside
+            # Windows a real-mode stand-in runs hook.py as py would.
+            self.pybin = d / "pybin"
+            self.pybin.mkdir()
+            w = self.pybin / "py"
+            w.write_bytes(("#!/bin/sh\nexec '%s' -I -S '%s' \"$0\" \"$@\"\n"
+                           % (sys.executable, TESTS / "proton" / "shim.py")).encode())
+            os.chmod(str(w), 0o755)
 
     def __call__(self, shell, script, data=b"", env=None, cwd=None):
         f = None
         if shell == "pwsh":
             argv = [PWSH, "-NoProfile", "-NonInteractive", "-Command", script]
+            if self.pybin and "PATH" not in (env or {}):
+                env = dict(env or {}, PATH=str(self.pybin) + os.pathsep + os.environ.get("PATH", ""))
         else:
             exe = _msys({"sh": SH, "bash": BASH}[shell])
             argv = [exe, "-c", script]
@@ -391,7 +403,7 @@ STDIN = [
 
 
 @pytest.mark.parametrize("shell", SHELLS)
-@pytest.mark.parametrize("i,data", STDIN)
+@pytest.mark.parametrize("i,data", [pytest.param(i, d, id=i) for i, d in STDIN])
 def test_stdin_passes_through(lines, shims, tmp_path, shell, i, data):
     need(shell)
     f = tmp_path / "stdin"
