@@ -25,9 +25,9 @@
 # regex: the deny or header prefix, a JSON string body of printable ASCII and
 # json.dumps's escapes, the closing braces) plus one LF or CRLF. A deny is
 # re-emitted unchanged; a header's checked string body is written twice into
-# the two-key line, with printf. Anything else (a NUL, blank lines, a missing or extra line end,
-# another key or decision) is a failure, so a field spelling the guard
-# didn't expect can't pass unseen. A timeout is the one exception: Claude
+# the two-key line, with printf. Anything else (a NUL, blank lines, a missing
+# or extra line end, another key or decision) is a failure, so a field
+# spelling the guard didn't expect can't pass unseen. A timeout is the one exception: Claude
 # blocks the call, Copilot lets it run (README).
 #
 # A pass starts bash, mktemp, two Pythons (probe and hook) and rm: this runs
