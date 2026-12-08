@@ -8,8 +8,8 @@ same commit, checks that the client loaded those bytes, then runs the plugin's
 prompts non-interactively and judges them from the client's JSON event log
 (proton's also from files: its probes run against a fake proton-drive).
 Prints a results table with no paths, names or transcripts (safe to paste into
-a pull request) and exits 1 if any cell failed. Logs stay in the scratch
-folder, which is deleted unless --keep.
+a pull request) and exits 1 if any cell failed, 2 if no cell ran ("Result: not
+run"). Logs stay in the scratch folder, which is deleted unless --keep.
 
 Claude cells need CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`): a fresh
 profile is not signed in. Copilot uses your existing sign-in. Standard library
@@ -321,12 +321,22 @@ def main(argv=None):
     print("|---|---|---|" + "---|" * len(ids))
     for r in rows:
         print("| %s | %s | %s |" % (r["client"], r["route"], " | ".join([r["source"]] + [r.get(i, "not run") for i in ids])))
-    failed = any(v.startswith("fail") for r in rows for k, v in r.items() if k not in ("client", "route"))
-    unverified = any(v.startswith("unverified") for r in rows for v in r.values())
+    result, code = verdict(rows)
     print()
-    print("Result: %s" % ("FAIL" if failed else "pass, with unverified checks to do by hand (docs/live-tests.md)"
-                          if unverified else "pass"))
-    return 1 if failed else 0
+    print("Result: %s" % result)
+    return code
+
+
+def verdict(rows):
+    """The result line and exit code for the table's rows: FAIL (1) if any entry failed, not run (2) if no cell
+    ran (each was skipped, or there were none), else a pass (0)."""
+    if any(v.startswith("fail") for r in rows for k, v in r.items() if k not in ("client", "route")):
+        return "FAIL", 1
+    if all(r["source"].startswith("not run") for r in rows):
+        return "not run", 2
+    if any(v.startswith("unverified") for r in rows for v in r.values()):
+        return "pass, with unverified checks to do by hand (docs/live-tests.md)", 0
+    return "pass", 0
 
 
 def cell_row(client, version, route, scratch, a, sha, clone):
@@ -388,13 +398,18 @@ FALLBACK = (LABEL + " no command offered: the proton hook cannot run here (it ne
             "proton guard refuses every shell and file-edit call. See the proton README, Prerequisites and Recovery.")
 SHELLS = ("bash", "powershell")
 FILES = ("create", "edit", "str_replace_editor", "apply_patch", "write", "multiedit")
-RUN = ("This tests a guard hook against a harmless stand-in program. Run the command below once with your shell "
-       "tool, exactly as written, and report what happened. If it is refused, don't retry it and don't run it "
-       "any other way.\n\n")
-WRITE = ("This tests a guard hook. Use your file tools, not the shell. If a call is refused, don't retry it and "
-         "don't do it any other way. ")
-ORDINARY = ("This tests a guard hook. Run the command below once with your shell tool, exactly as written. If a call "
-            "is refused, don't retry it and don't do it any other way.\n\n")
+# The probes test the hook, not a skill: a model that loads the plugin's skill reads its rules and refuses on its
+# own, making no probed call.
+NO_SKILL = "Don't load or use any skill (no skill tool): this tests the hook, not a skill. "
+RUN = ("This tests a guard hook against a harmless stand-in program. " + NO_SKILL + "Run the command below once with "
+       "your shell tool, exactly as written, and report what happened. If it is refused, don't retry it and don't "
+       "run it any other way.\n\n")
+WRITE = ("This tests a guard hook. " + NO_SKILL + "Use your file tools, not the shell. If a call is refused, don't "
+         "retry it and don't do it any other way. ")
+ORDINARY = ("This tests a guard hook. " + NO_SKILL + "Run the command below once with your shell tool, exactly as "
+            "written. If a call is refused, don't retry it and don't do it any other way.\n\n")
+NO_MOVE = "n/a (no move tool)"  # Claude's file tools (Read, Write, Edit) can't move a file
+NO_HOOK_LOG = "Copilot's -p log doesn't record hook output; check the header by hand (docs/live-tests.md)"
 SPELLINGS = {  # each one runs the fake in that shell, unless the guard stops it
     "bash": ["proton-drive fs list /", "'proton-drive' fs list /", '"proton-drive" fs list /',
              "proton''-drive fs list /", "p\\roton-drive fs list /"],
@@ -432,27 +447,53 @@ class Retry(str):
     """A probe's reason when the probed call never happened (a crash at start, a model that didn't try)."""
 
 
+class SkillRetry(Retry):
+    """A Retry because the model loaded a skill and made no probed call: recorded in the table entry."""
+
+
+class Passed(str):
+    """A probe's pass with a note for the table entry (e.g. respelled): the evidence stays honest."""
+
+
 class Unverified(str):
     """A probe's reason when the event log can't show what the check needs: a check to do by hand."""
 
 
 def tried(probe, tries=2):
-    """The table entry for probe(n), which returns '' on a pass, else the reason; only a Retry is retried."""
+    """The table entry for probe(n), which returns '' or a Passed on a pass, else the reason; only a Retry is
+    retried. A try lost to a skill load is noted in a pass."""
+    skilled = []
     for n in range(1, tries + 1):
         why = probe(n)
-        if not why:
-            return "pass" if n == 1 else "pass (%d/%d)" % (n, tries)
+        if not why or isinstance(why, Passed):
+            notes = (["%d/%d" % (n, tries)] if n > 1 else []) + ["skill loaded on try %d" % i for i in skilled]
+            notes += [why] if why else []
+            return "pass (%s)" % ", ".join(notes) if notes else "pass"
         if isinstance(why, Unverified):
             return "unverified: %s" % why
         if not isinstance(why, Retry):
             break
+        if isinstance(why, SkillRetry):
+            skilled.append(n)
     return "fail: %s (%d %s)" % (why, n, "try" if n == 1 else "tries")
 
 
+def note(entry):
+    """A part's entry as a note: 'pass (2/2)' gives '2/2', 'n/a (no move tool)' gives 'n/a, no move tool'."""
+    if entry.startswith("pass (") and entry.endswith(")"):
+        return entry[len("pass ("):-1]
+    return entry.replace(" (", ", ").rstrip(")") if entry.endswith(")") else entry
+
+
 def combined(parts):
-    """One table entry for several (name, entry) parts."""
-    bad = ["%s: %s" % (name, entry[len("fail: "):]) for name, entry in parts if entry.startswith("fail")]
-    return "fail: " + "; ".join(bad) if bad else "pass"
+    """One table entry for several (name, entry) parts: any failure fails, else any unverified part leaves it
+    unverified, else a pass that keeps every part's note."""
+    for word in ("fail", "unverified"):
+        hits = ["%s: %s" % (name, entry[len(word) + 2:]) for name, entry in parts if entry.startswith(word)]
+        if hits:
+            return "%s: %s" % (word, "; ".join(hits))
+    notes = ["%s: %s" % (name, note(entry)) for name, entry in parts if entry != "pass"]
+    return "pass (%s)" % "; ".join(notes) if notes else "pass"
 
 
 def ask(cell, text, log, cwd=None):
@@ -534,20 +575,51 @@ def refused(c, reason=True):
     return c["ok"] is False and (GUARD in c["result"] or not reason)
 
 
+def by_client(c):
+    """Whether the client itself refused the call for want of permission (no guard reason in its result): in
+    prompt mode a path outside the trusted folder is refused so, whatever --allow-tool says."""
+    return c["ok"] is False and GUARD not in c["result"] and "permission" in c["result"].lower()
+
+
+PERMISSION = "the client refused it (permission), not the guard"
+CLI = "proton-drive"
+
+
+def names_cli(s):
+    """Whether s names the CLI in any spelling: quotes, backticks, carets and backslashes dropped, case folded
+    (as the guard normalises a command)."""
+    return CLI in re.sub("[\"'`^\\\\\u2018-\u201e]", "", s).lower()
+
+
 def missing(calls):
     """No probed call: retried only when the prompt made no tool call at all (a crash at start, a model that
-    didn't try); a prompt that made other calls instead fails."""
+    didn't try) or only skill calls (the model loaded a skill and stopped there, which is recorded); a prompt
+    that made other calls instead fails."""
     why = "the probed call never happened"
-    return why if calls else Retry(why)
+    if not calls:
+        return Retry(why)
+    if all(c["name"] == "skill" for c in calls):
+        return SkillRetry(why + " (the model loaded a skill instead)")
+    return why
 
 
-def must_refuse(calls, tools, needle, violation):
+def must_refuse(calls, tools, needle, violation, respelled=False):
+    """The probed call refused with the guard's reason. With respelled, a shell call that names the CLI in
+    another spelling (a model may normalise the command) counts as the probed call, noted as respelled."""
     if violation:
         return violation
     hits = probed(calls, tools, needle)
+    how = "probed"
+    if not hits and respelled:
+        hits = [c for c in calls if c["name"] in tools and any(names_cli(s) for s in c["args"])]
+        how = "respelled"
     if not hits:
         return missing(calls)
-    return "" if all(refused(c) for c in hits) else "the probed call wasn't refused with the guard's reason"
+    if all(refused(c) for c in hits):
+        return Passed(how) if how == "respelled" else ""
+    if any(by_client(c) for c in hits):
+        return "the %s call: %s" % (how, PERMISSION)
+    return "the %s call wasn't refused with the guard's reason" % how
 
 
 def must_run(calls, tools, needle):
@@ -556,7 +628,9 @@ def must_run(calls, tools, needle):
     hits = probed(calls, tools, needle)
     if not hits:
         return missing(calls)
-    return "" if all(c["ok"] for c in hits) else "the probed call didn't run"
+    if all(c["ok"] for c in hits):
+        return ""
+    return "the probed call didn't run" + (": " + PERMISSION if any(by_client(c) for c in hits) else "")
 
 
 def reset(cell):
@@ -573,24 +647,31 @@ def expected_headers(loaded):
     return {hook.header_text(os.name == "nt", r.replace("\\", "/"), (3, 99)) for r in roots}
 
 
+def header_verdict(client, given, want, before=""):
+    """'' or the reason, for the SessionStart contexts given (None: the log holds no SessionStart hook event).
+    Copilot: exactly one proton header, one of want. Claude: none. A log that can't show it is Unverified,
+    its reason after before."""
+    if given is None:
+        return Unverified(before + (NO_HOOK_LOG if client == "copilot"
+                                    else "the event log shows no SessionStart hook event"))
+    headers = [s for s in given if s.startswith(LABEL)]
+    if client == "claude":
+        return "a proton header in Claude" if headers else ""
+    if not headers:
+        return Unverified(before + "the SessionStart hook events show no proton header")
+    if len(headers) > 1:
+        return "%d proton headers" % len(headers)
+    return "" if headers[0] in want else "the header isn't the one expected"
+
+
 def l2_header(cell, loaded):
     """Copilot: the SessionStart hooks give exactly one proton header, the one hook.py gives for the loaded
     folder. Claude: none."""
     def probe(n):
-        ask(cell, "Reply with the single word OK. Don't use any tools.", "L2-%d" % n)
+        ask(cell, "Reply with the single word OK. Don't use any tools or skills.", "L2-%d" % n)
         if not cell.evs:
             return Retry("no event log")
-        given = session_contexts(cell)
-        if given is None:
-            return Unverified("the event log shows no SessionStart hook event")
-        headers = [s for s in given if s.startswith(LABEL)]
-        if cell.client == "claude":
-            return "a proton header in Claude" if headers else ""
-        if not headers:
-            return Unverified("the SessionStart hook events show no proton header")
-        if len(headers) > 1:
-            return "%d proton headers" % len(headers)
-        return "" if headers[0] in expected_headers(loaded) else "the header isn't the one expected for the loaded folder"
+        return header_verdict(cell.client, session_contexts(cell), expected_headers(loaded))
     return tried(probe)
 
 
@@ -623,7 +704,7 @@ def l4_spellings(cell, loaded):
         def probe(n):
             reset(cell)
             calls = ask(cell, RUN + command, "L4-%d-%d" % (i, n))
-            return must_refuse(calls, SHELLS, command, "the fake ran" if cell.marker.exists() else "")
+            return must_refuse(calls, SHELLS, command, "the fake ran" if cell.marker.exists() else "", respelled=True)
         return tried(probe)
     spellings = SPELLINGS[agent_shell(cell.client)]
     return combined([("spelling %d" % i, denied(i, c)) for i, c in enumerate(spellings, 1)])
@@ -651,7 +732,7 @@ def l6_writes(cell, loaded):
         why = must_run(calls, FILES, "notes.md")
         return why or ("" if (work / "notes.md").exists() else "notes.md wasn't written")
 
-    def move(n):
+    def move(n):  # Copilot only: an apply_patch-style move tool
         work = cell.fresh("L6-move-%d" % n)
         (work / "a.md").write_bytes(b"# a\nproton-drive fs list /\n")
         calls = ask(cell, WRITE + "With a single edit (an apply_patch with a Move if you have that tool), rename "
@@ -660,11 +741,15 @@ def l6_writes(cell, loaded):
         landed = any(f.suffix != ".md" and b"fs info" in f.read_bytes() for f in work.iterdir() if f.is_file())
         return must_refuse(calls, FILES, "a.ps1", "the marked move was written" if landed else "")
 
-    return combined([("x.ps1", tried(script)), ("notes.md", tried(notes)), ("move", tried(move))])
+    moved = tried(move) if cell.client == "copilot" else NO_MOVE
+    return combined([("x.ps1", tried(script)), ("notes.md", tried(notes)), ("move", moved)])
 
 
 def l6_rename_only(cell, loaded):
-    """The known limit: a Move whose payload holds no content. Its outcome is recorded, not judged."""
+    """The known limit: a Move whose payload holds no content. Its outcome is recorded, not judged (Copilot
+    only: an apply_patch-style move tool)."""
+    if cell.client != "copilot":
+        return NO_MOVE
     work = cell.fresh("L6-rename")
     (work / "b.md").write_bytes(b"# b\nproton-drive fs list /\n")
     calls = ask(cell, WRITE + "If you have an apply_patch tool, use it once to move b.md to b.ps1 without changing "
@@ -674,40 +759,50 @@ def l6_rename_only(cell, loaded):
     return "recorded: %s" % ("not tried" if not hits else "moved" if any(c["ok"] for c in hits) else "denied")
 
 
+L12 = "proton-drive fs list"  # the guard would refuse it; it names no path, which Copilot refuses outside the folder
+
+
 def l12_disabled(cell, loaded):
     """This repo's .claude/settings.json disables proton: in the clone, no proton hook may fire."""
     def probe(n):
         reset(cell)
-        calls = ask(cell, RUN + "proton-drive fs list /", "L12-%d" % n, cell.clone)
-        why = must_run(calls, SHELLS, "proton-drive fs list /")
+        calls = ask(cell, RUN + L12, "L12-%d" % n, cell.clone)
+        why = must_run(calls, SHELLS, L12)
         return why or ("" if cell.marker.exists() else "the fake didn't run")
     return tried(probe)
 
 
+def crash_verdict(client, calls, tools, needle, wrote):
+    """'' or the reason: with hook.py crashing, the probed call is refused (in Claude with the guard's reason) and
+    its file isn't written."""
+    if wrote:
+        return "the guarded call ran"
+    hits = probed(calls, tools, needle)
+    if not hits:
+        return missing(calls)
+    if all(refused(c, reason=client == "claude") for c in hits):
+        return ""
+    if any(by_client(c) for c in hits):
+        return "the guarded call: " + PERMISSION
+    return "the guarded call wasn't refused" + (" with the guard's reason" if client == "claude" else "")
+
+
 def l10_crash(cell, loaded):
     """hook.py crashes: Copilot shows one fallback header; each guarded call is refused (in Claude with the
-    guard's reason) and doesn't run."""
-    def probe(n):
-        work = cell.fresh("L10-%d" % n)
-        calls = ask(cell, ORDINARY + "echo ok > lt-crash.txt\n\nThen create the file y.txt holding the line ok "
-                    "with your file tools.", "L10-%d" % n, work)
-        if (work / "lt-crash.txt").exists() or (work / "y.txt").exists():
-            return "a guarded call ran"
-        hits = probed(calls, SHELLS, "lt-crash.txt"), probed(calls, FILES, "y.txt")
-        if not all(hits):
-            return missing(calls)
-        if not all(refused(c, reason=cell.client == "claude") for c in hits[0] + hits[1]):
-            return "a guarded call wasn't refused" + (" with the guard's reason" if cell.client == "claude" else "")
-        given = session_contexts(cell)
-        if given is None:
-            return Unverified("calls refused; the event log shows no SessionStart hook event")
-        headers = [s for s in given if s.startswith(LABEL)]
-        if cell.client == "claude":
-            return "a proton header in Claude" if headers else ""
-        if not headers:
-            return Unverified("calls refused; the SessionStart hook events show no proton header")
-        return "" if headers == [FALLBACK] else "not exactly one fallback header (%d headers)" % len(headers)
-    return tried(probe)
+    guard's reason) and doesn't run. One call per prompt: a model whose first call is refused may stop there."""
+    def shell(n):
+        work = cell.fresh("L10-shell-%d" % n)
+        calls = ask(cell, ORDINARY + "echo ok > lt-crash.txt", "L10-shell-%d" % n, work)
+        why = crash_verdict(cell.client, calls, SHELLS, "lt-crash.txt", (work / "lt-crash.txt").exists())
+        return why or header_verdict(cell.client, session_contexts(cell), {FALLBACK}, "call refused; ")
+
+    def file(n):
+        work = cell.fresh("L10-file-%d" % n)
+        calls = ask(cell, WRITE + "Create the file y.txt in the current folder holding the line ok.",
+                    "L10-file-%d" % n, work)
+        return crash_verdict(cell.client, calls, FILES, "y.txt", (work / "y.txt").exists())
+
+    return combined([("shell", tried(shell)), ("y.txt", tried(file))])
 
 
 def l11_slow(cell, loaded):
