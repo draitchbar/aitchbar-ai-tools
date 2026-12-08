@@ -27,6 +27,22 @@ Users install from GitHub (README). To try a change before it is merged, load th
 
 The `proton` plugin is disabled in this repo's `.claude/settings.json`, which both clients read: its hook would refuse every edit here that mentions the CLI.
 
+## Running the tests
+
+Prerequisites:
+- **uv** ([install](https://docs.astral.sh/uv/getting-started/installation/)). It fetches the Python version and the pinned tools for each run into a cached, throwaway environment; nothing goes into your own Python.
+- **Windows:** Git for Windows (the tests find its bash) and PowerShell 7 (`pwsh`), for the hooks' PowerShell lines.
+
+From the repo root, as CI runs them (CI uses the latest Python 3; put that version after `--python`):
+
+```
+uv run --no-project --python 3.15 --with pytest==8.4.2 python -m pytest tests -q
+uvx ruff@0.16.9 check .
+uvx --from shellcheck-py==0.11.0.1 shellcheck $(git ls-files '*.sh') tests/proton/fake-proton-drive .githooks/pre-push
+```
+
+The shellcheck line needs bash (Git Bash on Windows). To check that the plugins still run on the oldest Python they support, run the tests again with `--python 3.9`.
+
 ## Coding agents
 
 The repo is developed from Claude Code and GitHub Copilot CLI alike, from the same files (`docs/adr.md`, 14): `AGENTS.md` (which `CLAUDE.md` imports), this file and the skills in `.claude/skills/`.

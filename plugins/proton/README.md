@@ -33,7 +33,7 @@ This is a guardrail, not a security boundary: it matches text, so a deliberately
 
 - **Python 3.9 or later** (standard library only), for the reader and the hook. Claude Code finds it as `python`, `python3` or `py -3` (Windows: from python.org, with the `python3` App execution alias turned off). Copilot CLI on Windows needs `py -3` (the python.org launcher). Without it the hook refuses every shell and file-edit call ([Recovery](#recovery)).
 - **bash**: Linux's own; on Windows, Git Bash for Claude Code. Copilot CLI on Windows runs the hook in PowerShell 7 instead; Windows PowerShell 5.1 isn't supported.
-- To run the tests (§5): **pytest** on that Python: `python -m pip install pytest==8.4.2`.
+- To run the tests (§5): **uv** ([CONTRIBUTING.md](../../CONTRIBUTING.md#running-the-tests)).
 
 ## 1. Install the CLI and sign in (once per machine)
 
@@ -90,7 +90,7 @@ bash "<plugin>/scripts/drive.sh" changed '<YYYY-MM-DD|never>' --root '<root>'...
 
 ## 5. Tests
 
-`python -m pytest tests` from the repo root (Windows: with Git for Windows installed; the tests find its bash) runs the reader against a fake CLI (`tests/proton/fake-proton-drive`, never the real one or your account), the hook against both clients' hook inputs (through its real `bash` and PowerShell lines), and the golden transcript that wiki-tools' `proton-files` contract relies on (`tests/proton/wiki-contract.golden`).
+The tests ([CONTRIBUTING.md, Running the tests](../../CONTRIBUTING.md#running-the-tests)) run the reader against a fake CLI (`tests/proton/fake-proton-drive`, never the real one or your account), the hook against both clients' hook inputs (through its real `bash` and PowerShell lines), and the golden transcript that wiki-tools' `proton-files` contract relies on (`tests/proton/wiki-contract.golden`).
 
 ---
 
