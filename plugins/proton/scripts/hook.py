@@ -73,6 +73,33 @@ def _float(s):
     return f
 
 
+MAX_DEPTH = 100
+
+
+def _too_deep(text):
+    """Nesting deeper than MAX_DEPTH, counted outside strings. Checked before
+    parsing: whether json raises RecursionError depends on the Python version
+    and the stack size."""
+    depth, in_str, esc = 0, False, False
+    for c in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c in "[{":
+            depth += 1
+            if depth > MAX_DEPTH:
+                return True
+        elif c in "]}":
+            depth -= 1
+    return False
+
+
 def parse(data):
     if b"\0" in data:
         bad("a NUL byte")
@@ -80,6 +107,8 @@ def parse(data):
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         bad("not UTF-8")
+    if _too_deep(text):
+        bad("nested too deep")
     try:
         obj = json.loads(text, object_pairs_hook=_pairs, parse_constant=_constant, parse_float=_float)
     except (ValueError, RecursionError):

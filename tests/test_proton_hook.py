@@ -395,6 +395,16 @@ def test_malformed_raw(bad, control):
     assert guard(control) == "pass"
 
 
+def test_depth_limit():
+    """The nesting limit is the hook's own, not the Python's recursion limit;
+    brackets inside strings don't count."""
+    def nested(n):
+        return _raw('{"tool_name":"Bash","tool_input":{"command":"ls"},"x":' + "[" * (n - 1) + "]" * (n - 1) + "}")
+    assert guard(nested(100)) == "pass"
+    assert guard(nested(101)) == "deny"
+    assert guard(_raw('{"tool_name":"Bash","tool_input":{"command":"echo \\"' + "[" * 500 + '"}}')) == "pass"
+
+
 # The plan's field table, per tool: (spellings, kind, required). Each base is
 # a well-formed call with every field present; each case breaks one thing.
 SHELL = [(("command",), "str", 1), (("description",), "str", 0), (("timeout",), "int", 0),
