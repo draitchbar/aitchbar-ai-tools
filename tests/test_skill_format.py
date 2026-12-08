@@ -1,8 +1,9 @@
 """The format of every plugin skill, plugins/*/skills/*/SKILL.md
-(docs/plans/copilot-dual-client.md, 3.9): a frontmatter that Claude Code and
-Copilot CLI's strict YAML both read the same way, and a body that relies on
-neither `${CLAUDE_PLUGIN_ROOT}` nor `` !`cmd` `` outside Claude's call-form
-line. The reader is strict and our own: the splitter in test_agent_skills.py
+(docs/plans/copilot-dual-client.md, 3.9 and A1.4): a frontmatter that Claude
+Code and Copilot CLI's strict YAML both read the same way, and a body that has
+neither `${CLAUDE_PLUGIN_ROOT}` nor `` !`cmd` `` anywhere: a skill finds its
+call from the session header. The variable stays only in `allowed-tools`
+items. The reader is strict and our own: the splitter in test_agent_skills.py
 overwrites duplicate keys and skips malformed lines.
 
 Skills not yet converted are in PENDING and must still fail; each plugin's
@@ -23,7 +24,6 @@ KEY_LINE = re.compile(r"([a-z-]+):(?: (.+))?")
 ITEM_LINE = re.compile(r"  - (.+)")
 BASH_ITEM = re.compile(r"Bash\([^()]*\)")
 DESCRIPTION = re.compile(r'"((?:[^"\\]|\\["\\])*)"')
-CALL_LINE = re.compile(r'bash "\$\{CLAUDE_PLUGIN_ROOT\}/scripts/[A-Za-z0-9._-]+\.sh"')
 BOOLEANS = {"disable-model-invocation", "user-invocable"}
 SLUG = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*")
 YAML_WORDS = {"true", "false", "null", "yes", "no", "on", "off", "y", "n"}
@@ -93,10 +93,7 @@ def lint(text, folder):
     body = lines[end + 1:]
     if any("!`" in line for line in body):
         errors.append("body has !` (Copilot runs no `!` commands)")
-    roots = [line for line in body if ROOT in line]
-    errors += ["body line has %s but is not the call-form line: %r" % (ROOT, r) for r in roots if not CALL_LINE.fullmatch(r)]
-    if sum(bool(CALL_LINE.fullmatch(r)) for r in roots) > 1:
-        errors.append("body has more than one call-form line")
+    errors += ["body line has %s: %r" % (ROOT, line) for line in body if ROOT in line]
     return errors
 
 
@@ -132,9 +129,7 @@ user-invocable: true
 
 # Demo
 
-```
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/demo.sh"
-```
+Run the reader from the session header's call line {demo}.
 
 Add the command after it: `status`, `list <folder>`.
 """
@@ -157,7 +152,6 @@ def test_crlf_file_fails(tmp_path):
 
 
 ITEM = '  - Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/demo.sh" *)'
-CALL = 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/demo.sh"\n'
 
 
 @pytest.mark.parametrize("old, new, error", [
@@ -197,9 +191,8 @@ CALL = 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/demo.sh"\n'
     (ITEM, "  - Bash(ok\tbad)", "not YAML-safe"),
     (ITEM, "  - Bash(ok\uffffbad)", "not YAML-safe"),
     ("# Demo", "Today: !`date`", "body has !`"),
-    ('demo.sh"\n```', 'demo.sh" status\n```', "not the call-form line"),
-    ("Add the command", "See `%s/docs/setup.md`. Add the command" % ROOT, "not the call-form line"),
-    (CALL, CALL + CALL, "more than one call-form line"),
+    ("{demo}", 'bash "%s/scripts/demo.sh"' % ROOT, "body line has " + ROOT),
+    ("Add the command", "See `%s/docs/setup.md`. Add the command" % ROOT, "body line has " + ROOT),
 ])
 def test_rule_break_fails(old, new, error):
     assert old in VALID
