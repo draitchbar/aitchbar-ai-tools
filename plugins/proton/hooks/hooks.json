@@ -2,13 +2,29 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Write|Edit|MultiEdit",
+        "matcher": "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|write_bash|write_powershell",
         "hooks": [
           {
             "type": "command",
             "shell": "bash",
             "onFailure": "block",
-            "command": "if [ -n \"$BASH_VERSION\" ]; then . \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh\"; else exec bash \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh\"; fi"
+            "timeout": 30,
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh\" guard || exit 2",
+            "powershell": "$ErrorActionPreference = 'Stop'; trap { [Console]::Error.WriteLine('proton guard: the proton hook could not run or its answer could not be validated (it needs py -3 with Python 3.9 or later), so the call is refused (fail closed). See the proton README, Prerequisites and Recovery.'); exit 2 }; $g = '\\A\\{\"hookSpecificOutput\": \\{\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"proton guard: ([ !#-\\[\\]-~]|\\\\[\"\\\\/bfnrt]|\\\\u[0-9A-Fa-f]{4})*\"\\}\\}\\z'; $s = [System.Diagnostics.ProcessStartInfo]::new((Get-Command py -CommandType Application -TotalCount 1).Source); foreach ($a in '-3', '-I', '-S', '-X', 'utf8', \"$env:CLAUDE_PLUGIN_ROOT/scripts/hook.py\", 'guard') { $s.ArgumentList.Add($a) }; $s.UseShellExecute = $false; $s.RedirectStandardOutput = $true; $s.StandardOutputEncoding = [System.Text.Encoding]::GetEncoding(28591); $p = [System.Diagnostics.Process]::Start($s); $o = $p.StandardOutput.ReadToEnd(); $p.WaitForExit(); $l = $o -creplace '\\r?\\n\\z', ''; if ($p.ExitCode -ne 0) { throw 'hook.py failed' }; if ($o.Length -eq 0) { exit 0 }; if ($l.Length -lt $o.Length -and $l -cmatch $g) { [Console]::Out.Write($o); exit 0 }; throw 'unexpected output'"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "timeout": 10,
+            "command": "[ \"$COPILOT_CLI\" = 1 ] && [ -n \"$COPILOT_PLUGIN_ROOT\" ] && [ -n \"$COPILOT_HOOK_DIR\" ] || exit 0; bash \"$COPILOT_PLUGIN_ROOT/scripts/guard.sh\" session-start || printf '%s\\n' '{\"additionalContext\": \"Proton Drive reader (proton plugin), Copilot CLI: no command offered: the proton hook cannot run here (it needs Python 3.9 or later); the proton guard refuses every shell and file-edit call. See the proton README, Prerequisites and Recovery.\"}'",
+            "powershell": "if ($env:COPILOT_CLI -ne '1' -or -not $env:COPILOT_PLUGIN_ROOT -or -not $env:COPILOT_HOOK_DIR) { exit 0 }; $fb = '{\"additionalContext\": \"Proton Drive reader (proton plugin), Copilot CLI: no command offered: the proton hook cannot run here (it needs Python 3.9 or later); the proton guard refuses every shell and file-edit call. See the proton README, Prerequisites and Recovery.\"}'; trap { $fb; exit 0 }; $ErrorActionPreference = 'Stop'; $g = '\\A\\{\"additionalContext\": \"Proton Drive reader \\(proton plugin\\), Copilot CLI:([ !#-\\[\\]-~]|\\\\[\"\\\\/bfnrt]|\\\\u[0-9A-Fa-f]{4})*\"\\}\\z'; $s = [System.Diagnostics.ProcessStartInfo]::new((Get-Command py -CommandType Application -TotalCount 1).Source); foreach ($a in '-3', '-I', '-S', '-X', 'utf8', \"$env:COPILOT_PLUGIN_ROOT/scripts/hook.py\", 'session-start') { $s.ArgumentList.Add($a) }; $s.UseShellExecute = $false; $s.RedirectStandardOutput = $true; $s.RedirectStandardError = $true; $s.StandardOutputEncoding = [System.Text.Encoding]::GetEncoding(28591); $p = [System.Diagnostics.Process]::Start($s); $null = $p.StandardError.ReadToEndAsync(); $o = $p.StandardOutput.ReadToEnd(); $p.WaitForExit(); $l = $o -creplace '\\r?\\n\\z', ''; if ($p.ExitCode -eq 0 -and $l.Length -lt $o.Length -and $l -cmatch $g) { [Console]::Out.Write($o) } else { $fb }; exit 0"
           }
         ]
       }

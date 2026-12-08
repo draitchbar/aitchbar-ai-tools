@@ -1,0 +1,1 @@
+{"timestamp": 1765000000000, "cwd": "/home/user/project", "toolName": "apply_patch", "toolArgs": "*** Begin Patch\n*** Update File: /home/user/project/run.sh\n@@\n-echo hello\n+echo bye\n*** End Patch\n"}

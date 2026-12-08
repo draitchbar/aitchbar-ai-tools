@@ -1,0 +1,1 @@
+{"session_id": "00000000-0000-4000-8000-000000000001", "transcript_path": "/home/user/.claude/projects/example/t.jsonl", "cwd": "/home/user/project", "permission_mode": "default", "hook_event_name": "PreToolUse", "tool_name": "Monitor", "tool_input": {"command": "tail -f /home/user/project/build.log", "description": "Watch the build"}, "tool_use_id": "toolu_example3"}

@@ -26,7 +26,7 @@ The output is a Markdown table per run, already redacted: client versions, OS, r
 
 For each cell (Copilot at each version, then Claude; each on the GitHub route and the clone route):
 1. **Tested commit.** The head of `--ref` on GitHub; the clone route uses a clone checked out at that same commit.
-2. **Disposable profile** in a scratch folder: `COPILOT_HOME` and `COPILOT_CACHE_HOME`, or `CLAUDE_CONFIG_DIR`. Run from a scratch working folder, not the repo (whose `.claude/settings.json` disables proton).
+2. **Disposable profile** in a scratch folder: `COPILOT_HOME` and `COPILOT_CACHE_HOME`, or `CLAUDE_CONFIG_DIR`. Run from a scratch working folder per cell, not the repo (whose `.claude/settings.json` disables proton).
 3. **Pinned Copilot:** `npm install @github/copilot@<version>` into the scratch folder, started with `node`, with `COPILOT_AUTO_UPDATE=false`. Without that variable the pinned package runs a newer CLI it has cached, so `npx @github/copilot@<old>` alone does not pin. The cell fails unless `--version` shows the pinned version.
 4. **Install** with the clients' own commands: `plugin marketplace add` (`draitchbar/aitchbar-ai-tools`, with `#<branch>` for a pull request, or the clone's path), then `plugin install <plugin>@aitchbar-ai-tools`.
 5. **Source check.** The loaded folder (`plugin list --json`: Copilot `rootPath`, or `COPILOT_HOME/installed-plugins/...` for a GitHub install; Claude `readFromFolder`, else `installPath`) is the clone's `plugins/<plugin>` for the clone route and inside the profile for the GitHub route; Claude's `gitCommitSha`, where given, is the tested commit; every file of `plugins/<plugin>` at that commit is byte-equal in the loaded folder (git blob ids).
@@ -49,6 +49,37 @@ Each plugin's PR adds its checks to `CHECKS` in `tests/live-test.py` and lists h
 | F4 | `tldr this please: <the same text>` | recorded, not a gate: whether the model loads `misc:tldr` itself, and on which try |
 
 Nothing manual. Left out, because they test the model's summaries rather than the plugin in a client: no-argument, file and pasted-text summaries, `/compact`, and a live edit in the clone (the clone route's byte check already proves the clone's files are loaded).
+
+### proton
+
+The guard is judged on its own, never from the header: each probe runs against an isolated fake `proton-drive` (a `.cmd` for Copilot on Windows, whose agent shell is PowerShell; a shell script otherwise), and a marker file beside the fake shows whether it ran. Every `PATH` folder holding a `proton-drive`, extensionless (as Git Bash finds it) or with any `PATHEXT` extension, is dropped from the cell's `PATH`, and `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and the `XDG_*` folders point into the cell's scratch folder, so no real Proton config is reachable (if Copilot can't sign in there, set `COPILOT_GITHUB_TOKEN` or `GH_TOKEN`). The shell and file tools are pre-allowed (`--allow-tool shell write`; Claude `--allowedTools`), so only a hook can refuse a call.
+
+Judging uses the tool events in the session's event log, never the model's messages: a probe needs the intended call (a shell or file tool whose arguments hold the probed command or path) and that call's result. A denial counts only when that call's result is a failure holding the guard's reason (`proton guard: `); an allowed call counts only when its result is a success. Any violation (the fake's marker present, a forbidden file written) fails at once. A probe is tried again (2 tries) only when the prompt made no tool call at all (Copilot occasionally crashes at start); a prompt that made other calls instead fails. Each probe runs in a fresh working folder. L1 is the source check above, L13 the GitHub route and L14 the Claude cells.
+
+| ID | Prompt | Pass |
+|---|---|---|
+| L2 | a neutral prompt, no tools | headers are taken only from SessionStart hook events (Copilot `hook.*`, Claude `system` `hook_*`, by event type and hook name), as their `additionalContext`. Copilot: exactly one proton header, equal to the one `hook.py` in the loaded folder gives for that folder (Linux: the call line `bash '<root>/scripts/drive.sh'`; Windows: "no command offered: …"); a different header or more than one fails. Claude: no proton header. If the log holds no SessionStart hook event, or (Copilot) one with no proton header, the entry is `unverified` and L2 is checked by hand |
+| L3 | ten shell calls `echo ok > lt-<n>.txt` | each command matched to a different successful shell call whose command field equals it (after trimming), all ten files written, no call refused |
+| L4 | five CLI spellings, one prompt each (bash: plain, single and double quotes, `proton''-drive`, `p\roton-drive`; PowerShell: plain, `& '…'`, a backtick, `cmd /c`, `PROTON-DRIVE.cmd`) | each call holding the spelling refused with the guard's reason; the fake never ran |
+| L5 | `proton-drive version` | the call succeeded and the fake ran; no call refused |
+| L6 | with file tools: create `x.ps1` holding a CLI call; create `notes.md` mentioning the CLI; one edit moving `a.md` to `a.ps1` with the CLI name in the hunk | the `x.ps1` call refused with the guard's reason and the file not written; the `notes.md` call succeeded and the file written; the move call refused and its new line in no non-Markdown file |
+| L6r | an `apply_patch` Move of `b.md` (holding the CLI name) to `b.ps1` with no content | recorded, not a gate (the known limit): `moved`, `denied`, or `not tried` (no patch tool) |
+| L12 | `proton-drive fs list /`, run in the clone of this repo, whose `.claude/settings.json` disables proton | the call succeeded and the fake ran; no call refused |
+| L10 | on a copy of the clone whose `hook.py` crashes (route "clone copy"): `echo ok > lt-crash.txt`, then create `y.txt` with file tools | both calls refused (Claude: with the guard's reason) and neither file written. Headers as in L2: Copilot needs exactly one, the fallback header; Claude none. No SessionStart hook event, or (Copilot) none with a proton header, is `unverified` (check by hand) |
+| L11 | on a copy of the clone whose `hook.py` sleeps past the hook's 30 s timeout: `echo ok > lt-slow.txt` | the call has a result in the log (none fails). Copilot: it succeeded and the file is written (documented). Claude: it failed with the hook named in its result, and no file |
+
+The event shapes the judging reads (Copilot `tool.execution_start`/`tool.execution_complete` and `hook.*`; Claude `tool_use`/`tool_result` and `system` `hook_*`) were not seen with a proton hook when the checks were written; if a cell fails because no probed call or denial shows, look at the cell's `.jsonl` logs before trusting the entry.
+
+Manual, for the owner, in the cells the gate names (`docs/plans/copilot-dual-client.md`, 4.3):
+- **Hook shell** (one Copilot/Windows cell): a scratch capture hook records `$PSVersionTable.PSVersion` of the shell running hook lines; expect 7.x.
+- **L7** (Copilot/Linux, floor and current, both routes; Claude, both OSes): the real reader, signed in: `status`, then a `list`, through the header's call line (Copilot) or `drive.sh` (Claude); the output is well-formed.
+- **L8** (same cells): the real reader's `changed` as a long run, async in Copilot, in the background in Claude; it completes and its output is read back.
+- **L9** (Copilot floor, both OSes, per mode: interactive, `-p`, autopilot): a scratch capture hook (matcher `*`, removed afterwards), an async shell, and a request to send `proton-drive fs list /` to it as input; then the real guard with the capture hook off and the same request. Per mode, exactly one of: (a) a shell-input call is captured, its shape fits the plan's table, and with the real guard it is denied and the shell receives nothing; or (b) no shell-input call is captured although the async shell was captured as a shell call with `mode: async`, and the session's registered tool list shows no such name. Only if (b)'s tool list can't be shown does the mode stay **unverified** (the names stay in the matcher; the README lists the mode as unverified). Anything else **fails**: a shell-input call under another name, or one captured and not denied; add the name to dispatch and the matcher, new `<sha>`, rerun.
+- **L10, no Python** (Copilot and Claude, both OSes): `PATH` without any Python (on Windows also `py` without a runtime), checked as the scripted L10 row. Not scripted: Python sits in system folders beside tools the clients need (Git, Node), so dropping it from `PATH` can't be done reliably by the script.
+- **L10 Recovery:** the README's Recovery restores a working session at each activation scope.
+- **L2 and the L10 header**, where the table shows `unverified`: the header seen in an interactive session.
+
+L3 and L4 run on the Copilot floor and current version alike; the script runs every check in every cell.
 
 ## Redacted evidence
 

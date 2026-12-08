@@ -1,0 +1,1 @@
+{"timestamp": 1765000000000, "cwd": "/home/user/project", "toolName": "str_replace_editor", "toolArgs": {"command": "str_replace", "path": "/home/user/project/run.sh", "old_str": "echo hello", "new_str": "echo bye"}}
