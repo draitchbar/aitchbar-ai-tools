@@ -10,6 +10,9 @@ desktop.ini
 # Local Claude Code state
 .claude/settings.local.json
 
+# Agents' scratch files (.claude/skills/agent-pr-flow.md, "Scratch files")
+.scratch/
+
 # Never commit OneNote exports or tokens
 onenote-export/
 token.json

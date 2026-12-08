@@ -80,6 +80,7 @@ One branch and one pull request per issue. Branch `<agent>/issue-<n>-<slug>`, wi
 
 Whoever fixes an issue gets the brief in `agent-pr-flow.md`, "The brief", written out, and with it:
 - The issue number, its text, your triage notes, and the decision on any open choice.
+- Its scratch folder, `.scratch/issue-<n>/` in the main checkout, as an absolute path.
 - The smallest change that fixes the issue. Nothing else in the pull request.
 - A live check where only a real account shows the fix works (`agent-pr-flow.md`, "Live tests").
 - `git push -u origin <branch>` (the brief's push rules).
@@ -98,4 +99,4 @@ When every pull request is ready, or blocked and reported, stop following and te
 - per pull request, what to look at before merging: open choices you decided, steps beyond the issue's text, behaviour that changes, an interface change and its migration path, wording you are unsure of;
 - what wasn't checked (a tool missing locally, a live check that needs the user).
 
-Then remove the local worktrees and branches of this run (`git worktree remove`, `git branch -D`) whose commits are pushed; one with unpushed commits, ask. Merging is the user's. Don't merge, approve, or delete the pull requests' branches on GitHub.
+Then remove the local worktrees and branches of this run (`git worktree remove`, `git branch -D`) whose commits are pushed; one with unpushed commits, ask. Delete the run's folders in `.scratch/` (`agent-pr-flow.md`, "Scratch files", one per issue: `.scratch/issue-<n>/`), unless a blocked pull request may still be resumed. Merging is the user's. Don't merge, approve, or delete the pull requests' branches on GitHub.
