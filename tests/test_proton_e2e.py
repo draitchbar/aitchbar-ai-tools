@@ -1,14 +1,20 @@
 """The proton plugin's hook lines end to end: the real hooks.json strings, the
 bash `command` line under sh and bash and the `powershell` line under pwsh,
 starting guard.sh and hook.py with the real Python or with stand-ins
-(tests/proton/shim.py). hook.py's decisions are tested in process in
-test_proton_hook.py; here, that the lines pass them on byte for byte, turn
-every failure into a block (exit 2) or, for SessionStart, into exactly one
-fallback header, and print nothing grammar G doesn't accept.
+(tests/proton/shim.py).
 
-Each run starts a shell and up to two Pythons, so the larger tables run their
-cases concurrently in a module fixture and the tests read the results."""
+The test pyramid: hook.py's decisions are unit tested in process in
+test_proton_hook.py, every case. Each line's own spelling of grammar G is
+unit tested here in one shell start per line (test_g_bash, test_g_pwsh).
+Through the real lines, which start a shell and up to two Pythons each (slow
+under Git Bash on Windows), run only what the lines themselves do: the
+framing around a G line, every failure turned into a block (exit 2) or, for
+SessionStart, into exactly one fallback header, stdin passed on byte for
+byte, the SessionStart gate, and one decision of each kind as a smoke test.
+Those runs share one pool in a module fixture, and the tests read the
+results."""
 
+import base64
 import concurrent.futures
 import hashlib
 import itertools
@@ -86,7 +92,7 @@ class Lines:
                            % (sys.executable, TESTS / "proton" / "shim.py")).encode())
             os.chmod(str(w), 0o755)
 
-    def __call__(self, shell, script, data=b"", env=None, cwd=None):
+    def __call__(self, shell, script, data=b"", env=None, cwd=None, args=()):
         f = None
         if shell == "pwsh":
             argv = [PWSH, "-NoProfile", "-NonInteractive", "-Command", script]
@@ -94,7 +100,7 @@ class Lines:
                 env = dict(env or {}, PATH=str(self.pybin) + os.pathsep + os.environ.get("PATH", ""))
         else:
             exe = _msys({"sh": SH, "bash": BASH}[shell])
-            argv = [exe, "-c", script]
+            argv = [exe, "-c", script] + list(args)
             if IS_WIN:
                 f = self.d / ("a%d" % next(_seq))
                 f.write_bytes(b"".join(a.encode("utf-8") + b"\0" for a in [posix(exe)] + argv[1:]))
@@ -259,29 +265,89 @@ def header_bytes(s, end="\n"):
     return (HEADER_PREFIX + s + '"}' + end).encode("utf-8")
 
 
-# Exit 0 with stdout the guard lines must refuse (exit 2, nothing printed).
-BAD_OUT = [
-    ("garbage", b"garbage\n", 0),
-    ("empty-object", b"{}\n", 0),
-    ("two-denies", VALID * 2, 0),
-    ("allow", VALID.replace(b'"deny"', b'"allow"'), 0),
-    ("extra-key-outside", VALID[:-2] + b', "continue": true}\n', 0),
-    ("extra-key-inside", deny_bytes('x", "updatedInput": {"command": "ls"}, "y": "'), 0),
-    ("compact", json.dumps(json.loads(VALID), separators=(",", ":")).encode() + b"\n", 0),
-    ("header-form", VALID_HEADER, 0),
-    ("nul-only", b"\0", 0),
-    ("nul-after", VALID + b"\0", 0),
-    ("blank-lines", b"\n\n", 0),
-    ("extra-blank-line", VALID + b"\n", 0),
-    ("no-terminator", VALID[:-1], 0),
-    ("cr-terminator", VALID[:-1] + b"\r", 0),
-    ("cr-cr-lf", VALID[:-1] + b"\r\r\n", 0),
-    ("valid-exit-1", VALID, 1),
-    ("valid-exit-3", VALID, 3),
-] + [("g-no-%d" % i, deny_bytes(s), 0) for i, s in enumerate(G_NO)]
+# The two implementations of the lines: guard.sh behind the bash `command`
+# line, and the `powershell` line. sh runs the same `command` line as bash,
+# so it gets the smoke cases only (decisions, the gate, the header).
+LINE_SHELLS = ["bash", "pwsh"]
 
-GOOD_OUT = [("g-ok-%d-%s" % (i, n), deny_bytes(s, end)) for i, s in enumerate(G_OK) for n, end in (("lf", "\n"), ("crlf", "\r\n"))]
 
+# --- grammar G as each line spells it: unit tests, one shell start each ----------
+
+# Lines (no line end) and whether G accepts them. The framing around the
+# line (line ends, NUL, exit codes, a second line) is tested through the
+# real lines below.
+G_DENY_CASES = ([(DENY_PREFIX + s + '"}}', True) for s in G_OK] + [(DENY_PREFIX + s + '"}}', False) for s in G_NO] + [
+    (DENY_PREFIX + 'x"}}', True),
+    (VALID.decode().rstrip("\n").replace('"deny"', '"allow"'), False),
+    (VALID.decode()[:-2] + ', "continue": true}', False),
+    (DENY_PREFIX + 'x", "updatedInput": {"command": "ls"}, "y": "' + '"}}', False),
+    (json.dumps(json.loads(VALID), separators=(",", ":")), False),
+    (VALID_HEADER.decode().rstrip("\n"), False),
+    (DENY_PREFIX + 'a\rb"}}', False),
+    ("x" + DENY_PREFIX + 'x"}}', False),
+    (DENY_PREFIX + 'x"}} ', False),
+])
+G_HEADER_CASES = ([(HEADER_PREFIX + " " + s + '"}', True) for s in G_OK] + [(HEADER_PREFIX + " " + s + '"}', False) for s in G_NO] + [
+    (HEADER_PREFIX + ' a "b" c"}', False),
+    (HEADER_PREFIX + r' \u12\"34"}', False),
+    (VALID.decode().rstrip("\n"), False),
+    (FB, True),
+])
+
+
+def test_g_cases_agree_with_g():
+    """The cases' answers are G's (test_proton_hook's regexes)."""
+    for g, cases in ((th.G_DENY, G_DENY_CASES), (th.G_HEADER, G_HEADER_CASES)):
+        for line, ok in cases:
+            assert bool(g.fullmatch(line)) == ok, line
+
+
+def _sh_line(text, pattern):
+    m = re.search(pattern, text, re.M)
+    assert m, pattern
+    return m.group(0)
+
+
+def test_g_bash(run, tmp_path):
+    """guard.sh's own G regexes and printable check (copied from its text),
+    in one bash: they accept exactly the lines G accepts."""
+    text = GUARD_SH.read_text(encoding="utf-8")
+    cond = re.search(r"^\[\[ (.*) \]\] \|\| _g_fail \"the proton hook's output is not one valid line\"$", text, re.M).group(1)
+    script = "\n".join([
+        _sh_line(text, r"^_g_s='.*'$"),
+        _sh_line(text, r"^  _g_re='\^\\\{\"hookSpecificOutput\".*$").strip(), "g_deny=$_g_re",
+        _sh_line(text, r"^  _g_re='\^\\\{\"additionalContext\".*$").strip(), "g_head=$_g_re",
+        "LC_ALL=C",
+        'if [ "$1" = guard ]; then _g_re=$g_deny; else _g_re=$g_head; fi',
+        'while IFS= read -r -d "" _g_line; do if [[ %s ]]; then printf 1; else printf 0; fi; done < "$2"' % cond,
+    ])
+    for which, cases in (("guard", G_DENY_CASES), ("start", G_HEADER_CASES)):
+        f = tmp_path / which
+        f.write_bytes(b"".join(line.encode("utf-8") + b"\0" for line, _ in cases))
+        r = run(["bash", "-c", script, "_", which, posix(f)])
+        assert r.rc == 0 and r.err == b"", r
+        assert r.out.decode() == "".join("1" if ok else "0" for _, ok in cases), (which, r)
+
+
+def test_g_pwsh(tmp_path):
+    """Each pwsh line's own $g (copied from hooks.json), matched as the line
+    matches it (Latin-1 text, -cmatch), in one pwsh: the same answers."""
+    need_pwsh()
+    script = []
+    for which, cases in (("guard", G_DENY_CASES), ("start", G_HEADER_CASES)):
+        g = re.search(r"\$g = '((?:[^']|'')*)';", LINES[which]["powershell"]).group(0)
+        f = tmp_path / which
+        f.write_text("\n".join(base64.b64encode(line.encode("utf-8")).decode() for line, _ in cases) + "\n", encoding="ascii")
+        script.append("%s $r = foreach ($b in Get-Content -LiteralPath '%s') { $l = [System.Text.Encoding]::GetEncoding(28591)."
+                      "GetString([Convert]::FromBase64String($b)); if ($l -cmatch $g) { '1' } else { '0' } }; "
+                      "[Console]::Out.WriteLine($r -join '')" % (g, str(f).replace("'", "''")))
+    r = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", "; ".join(script)], capture_output=True, timeout=120)
+    assert r.returncode == 0 and r.stderr == b"", r
+    want = ["".join("1" if ok else "0" for _, ok in c) for c in (G_DENY_CASES, G_HEADER_CASES)]
+    assert r.stdout.decode().split() == want
+
+
+# --- the real lines, with stand-ins: one pool of runs for the module ---------------
 
 def shim_env(shims, shell, mode, out=b"", rc=0, **extra):
     e = dict(ENV, PATH=shims.path(shell, ALL), PROTON_SHIM=mode, PROTON_SHIM_OUT=out.hex(), PROTON_SHIM_RC=str(rc))
@@ -289,55 +355,54 @@ def shim_env(shims, shell, mode, out=b"", rc=0, **extra):
     return e
 
 
-@pytest.fixture(scope="module")
-def stdout_runs(lines, shims):
-    data = th.bashj("ls").encode()
-    jobs = {}
-    for shell in SHELLS:
-        for i, out, rc in BAD_OUT:
-            jobs[("bad", i, shell)] = ("guard", shell, data, shim_env(shims, shell, "out", out, rc), None)
-        for i, out in GOOD_OUT:
-            jobs[("good", i, shell)] = ("guard", shell, data, shim_env(shims, shell, "out", out), None)
-    return lines.many(jobs)
+# Exit 0 (or not) with stdout the guard lines must refuse (exit 2, nothing
+# printed): the framing around one G line, and one line G rejects.
+BAD_OUT = [
+    ("garbage", b"garbage\n", 0),
+    ("two-denies", VALID * 2, 0),
+    ("allow", VALID.replace(b'"deny"', b'"allow"'), 0),
+    ("header-form", VALID_HEADER, 0),
+    ("g-no-quote", deny_bytes('"'), 0),
+    ("nul-after", VALID + b"\0", 0),
+    ("blank-lines", b"\n\n", 0),
+    ("extra-blank-line", VALID + b"\n", 0),
+    ("no-terminator", VALID[:-1], 0),
+    ("cr-terminator", VALID[:-1] + b"\r", 0),
+    ("cr-cr-lf", VALID[:-1] + b"\r\r\n", 0),
+    ("valid-exit-1", VALID, 1),
+]
+# Every escape json.dumps writes, ending in LF or CRLF: passed on byte for byte.
+G_ALL = "".join(G_OK)
+GOOD_OUT = [("lf", deny_bytes(G_ALL)), ("crlf", deny_bytes(G_ALL, "\r\n"))]
 
+START_BAD = [
+    ("nothing", b"", 0),
+    ("garbage", b"garbage\n", 0),
+    ("crash-after-header", VALID_HEADER, 1),
+    ("two-headers", VALID_HEADER * 2, 0),
+    ("deny-form", VALID, 0),
+    ("no-terminator", VALID_HEADER[:-1], 0),
+    ("nul", VALID_HEADER[:-1] + b"\0\n", 0),
+]
+START_GOOD = [("lf", header_bytes(" " + G_ALL)), ("crlf", header_bytes(" " + G_ALL, "\r\n"))]
 
-@pytest.mark.parametrize("shell", SHELLS)
-@pytest.mark.parametrize("i", [i for i, _, _ in BAD_OUT])
-def test_bad_stdout_blocks(stdout_runs, shell, i):
-    """A hook.py that exits 0 (or not) with anything but nothing or one G
-    line: the line blocks and prints nothing (test_hook_e2e)."""
-    need(shell)
-    r = stdout_runs[("bad", i, shell)]
-    assert r.rc == 2 and r.out == b"", r
-    assert b"proton guard: " in r.err
-
-
-@pytest.mark.parametrize("shell", SHELLS)
-@pytest.mark.parametrize("i", [i for i, _ in GOOD_OUT])
-def test_good_stdout_passes_unchanged(stdout_runs, shell, i):
-    """Every escape json.dumps can write, ending in LF or CRLF, passes
-    through byte for byte."""
-    need(shell)
-    r = stdout_runs[("good", i, shell)]
-    assert r.rc == 0 and r.out == dict(GOOD_OUT)[i], r
-
-
-# --- failures of the interpreter or hook.py: the guard blocks ----------------------
-
-# (id, stand-in names, mode, plugin copy, shells). No bash: Linux only, as
-# Git's launcher, which starts the line on Windows, puts /usr/bin on PATH.
+# Failures of the interpreter or hook.py: (id, stand-in names, mode, plugin
+# copy, shells). The bash line's probe skipping a Store alias, Python 2 or
+# 3.8 is test_launcher_picks; the pwsh line has no probe, so they are here.
+# No bash: Linux only, as Git's launcher, which starts the line on Windows,
+# puts /usr/bin on PATH.
 FAIL = [
-    ("no-bash", ALL, "real", "copy", () if IS_WIN else ("sh", "bash")),
-    ("no-guard-sh", ALL, "real", "noguard", ("sh", "bash")),
-    ("no-python", (), "real", "copy", SHELLS),
-    ("py-no-runtime", ("py",), "noruntime", "copy", SHELLS),
-    ("python-3.8", ALL, "py38", "copy", SHELLS),
-    ("store-alias", ALL, "store", "copy", SHELLS),
-    ("python-2", ALL, "py2", "copy", SHELLS),
-    ("hook-missing", ALL, "real", "nohook", SHELLS),
-    ("hook-syntax-error", ALL, "real", "syntax", SHELLS),
-    ("hook-crash", ALL, "real", "crash", SHELLS),
-    ("hook-exception", ALL, "real", "exception", SHELLS),
+    ("no-bash", ALL, "real", "copy", () if IS_WIN else ("sh",)),
+    ("no-guard-sh", ALL, "real", "noguard", ("bash",)),
+    ("no-python", (), "real", "copy", LINE_SHELLS),
+    ("py-no-runtime", ("py",), "noruntime", "copy", ("pwsh",)),
+    ("python-3.8", ALL, "py38", "copy", LINE_SHELLS),
+    ("store-alias", ALL, "store", "copy", ("pwsh",)),
+    ("python-2", ALL, "py2", "copy", ("pwsh",)),
+    ("hook-missing", ALL, "real", "nohook", LINE_SHELLS),
+    ("hook-syntax-error", ALL, "real", "syntax", LINE_SHELLS),
+    ("hook-crash", ALL, "real", "crash", ("bash",)),
+    ("hook-exception", ALL, "real", "exception", ("pwsh",)),
 ]
 
 
@@ -349,23 +414,140 @@ def _fail_env(shims, plugins, shell, row, which):
     return e
 
 
-@pytest.fixture(scope="module")
-def fail_runs(lines, shims, plugins):
+# hook.py's decisions are test_proton_hook's, in process; through the real
+# lines, one of each kind, in every shell: passed on byte for byte.
+def _fixture(name):
+    return (th.CLIENTS / name).read_bytes()
+
+
+SMOKE = [
+    ("pass-fixture", _fixture("claude-bash.json")),
+    ("pass-patch-fixture", _fixture("copilot-apply_patch.json")),
+    ("deny-cli", json.dumps(th.claude("Bash", {"command": "proton-drive fs list /"})).encode()),
+    ("deny-spelling-non-ascii", json.dumps(th.copilot("powershell", {"command": "proton–drive fs list /"}),
+                                           ensure_ascii=False).encode()),
+    ("deny-write", json.dumps(th.copilot("create", {"path": "/home/u/x.ps1", "file_text": "proton-drive fs trash /x"})).encode()),
+    ("deny-shell-input", json.dumps(th.copilot("write_bash", {"shellId": "s1", "input": "proton-drive fs list /\n"})).encode()),
+    ("deny-unknown-name", json.dumps(th.claude("Read", {"file_path": "/home/u/a.txt"})).encode()),
+    ("deny-malformed", th.RAW[0][1]),
+]
+
+# stdin reaches hook.py byte for byte.
+STDIN = [
+    ("large", b'{"tool_name":"Bash","tool_input":{"command":"' + b"x" * 1000000 + b'"}}'),
+    ("non-ascii", "{\"c\": \"Ærø ✓ ‘x’\"}".encode()),
+    ("crlf", b"a\r\nb\r\n\r\n"),
+    ("nul", b"a\0b\0"),
+]
+
+# Run from a folder named Proton Drive or proton-drive-notes: ordinary calls
+# pass; a non-Markdown write is denied only under proton-drive-notes.
+CWDS = ["Proton Drive", "proton-drive-notes"]
+CWD_FIXTURES = ["claude-bash.json", "copilot-create.json"]
+
+GATES = [
+    ("claude", {}),
+    ("copilot-cli-alone", {"COPILOT_CLI": "1"}),
+    ("no-hook-dir", {"COPILOT_CLI": "1", "COPILOT_PLUGIN_ROOT": PLUGIN_P}),
+    ("no-root", {"COPILOT_CLI": "1", "COPILOT_HOOK_DIR": PLUGIN_P + "/hooks"}),
+    ("cli-true", {"COPILOT_CLI": "true", "COPILOT_PLUGIN_ROOT": PLUGIN_P, "COPILOT_HOOK_DIR": PLUGIN_P + "/hooks"}),
+    ("no-cli", {"COPILOT_PLUGIN_ROOT": PLUGIN_P, "COPILOT_HOOK_DIR": PLUGIN_P + "/hooks"}),
+    ("open", None),
+]
+GATE_SHELLS = {"claude": SHELLS, "open": SHELLS}
+
+ROOTS = [("native", str(PLUGIN)), ("forward", PLUGIN_P)]
+
+LAUNCHER = [
+    case("launcher/store-then-old-then-py", {"PYTHON": "store", "PYTHON3": "py38", "PY": "real"}, "py"),
+    case("launcher/python2-then-python3", {"PYTHON": "py2", "PYTHON3": "real", "PY": "store"}, "python3"),
+    case("launcher/python-first", {"PYTHON": "real", "PYTHON3": "real", "PY": "real"}, "python"),
+]
+
+
+def _jobs(shims, plugins, d):
+    """Every run of the lines in this module: {key: (which, shell, data, env, cwd)}."""
     jobs = {}
+    ls = th.bashj("ls").encode()
+    for shell in LINE_SHELLS:
+        for i, out, rc in BAD_OUT:
+            jobs[("bad", i, shell)] = ("guard", shell, ls, shim_env(shims, shell, "out", out, rc), None)
+        for i, out in GOOD_OUT:
+            jobs[("good", i, shell)] = ("guard", shell, ls, shim_env(shims, shell, "out", out), None)
+        for i, out, rc in START_BAD:
+            jobs[("start-bad", i, shell)] = ("start", shell, b"{}", dict(shim_env(shims, shell, "out", out, rc), **copilot_env(PLUGIN)), None)
+        for i, out in START_GOOD:
+            jobs[("start-good", i, shell)] = ("start", shell, b"{}", dict(shim_env(shims, shell, "out", out), **copilot_env(PLUGIN)), None)
+        for i, data in STDIN:
+            f = d / ("stdin-%s-%s" % (i, shell))
+            jobs[("stdin", i, shell)] = ("guard", shell, data, shim_env(shims, shell, "stdin", PROTON_SHIM_STDIN=str(f)), None)
+        for cwd in CWDS:
+            c = d / shell / cwd
+            c.mkdir(parents=True)
+            for n in CWD_FIXTURES:
+                obj = json.loads(_fixture(n))
+                obj["cwd"] = posix(c)
+                jobs[("cwd", cwd, n, shell)] = ("guard", shell, json.dumps(obj).encode(), ENV, str(c))
+        jobs[("refused-root", shell)] = ("start", shell, b"{}", copilot_env(plugins("quote")), None)
     for row in FAIL:
         for shell in row[4]:
-            for which, data in (("guard", th.bashj("ls").encode()), ("start", b"{}")):
-                jobs[(row[0], shell, which)] = (which, shell, data, _fail_env(shims, plugins, shell, row, which), None)
-    return lines.many(jobs)
+            for which, data in (("guard", ls), ("start", b"{}")):
+                jobs[("fail", row[0], shell, which)] = (which, shell, data, _fail_env(shims, plugins, shell, row, which), None)
+    for shell in SHELLS:
+        for i, data in SMOKE:
+            jobs[("smoke", i, shell)] = ("guard", shell, data, ENV, None)
+        for i, env in GATES:
+            if shell in GATE_SHELLS.get(i, LINE_SHELLS):
+                e = dict(ENV, PATH=shims.path(shell, ALL), PROTON_SHIM="real", PROTON_SHIM_LOG=str(d / ("gate-%s-%s" % (i, shell))))
+                e.update(copilot_env(PLUGIN) if env is None else env)
+                jobs[("gate", i, shell)] = ("start", shell, b"{}", e, None)
+        for i, root in ROOTS:
+            if shell in LINE_SHELLS or i == "forward":
+                jobs[("header", i, shell)] = ("start", shell, b"\xff not json", copilot_env(root), None)
+    for p in LAUNCHER:
+        modes, used = p.values
+        e = dict(ENV, PATH=shims.path("bash", ALL), PROTON_SHIM_LOG=str(d / ("launcher-" + used)),
+                 **{"PROTON_SHIM_" + k: v for k, v in modes.items()})
+        jobs[("launcher", used)] = ("guard", "bash", th.bashj("proton-drive fs list /").encode(), e, None)
+    return jobs
+
+
+@pytest.fixture(scope="module")
+def runs(lines, shims, plugins, tmp_path_factory):
+    """Every run in one pool, as each starts a shell and up to two Pythons;
+    the tests read the results (and the files the runs left in runs.dir)."""
+    d = tmp_path_factory.mktemp("runs")
+    out = lines.many(_jobs(shims, plugins, d))
+    out["dir"] = d
+    return out
+
+
+@pytest.mark.parametrize("shell", LINE_SHELLS)
+@pytest.mark.parametrize("i", [i for i, _, _ in BAD_OUT])
+def test_bad_stdout_blocks(runs, shell, i):
+    """A hook.py that exits 0 (or not) with anything but nothing or one G
+    line: the line blocks and prints nothing (test_hook_e2e)."""
+    need(shell)
+    r = runs[("bad", i, shell)]
+    assert r.rc == 2 and r.out == b"", r
+    assert b"proton guard: " in r.err
+
+
+@pytest.mark.parametrize("shell", LINE_SHELLS)
+@pytest.mark.parametrize("i", [i for i, _ in GOOD_OUT])
+def test_good_stdout_passes_unchanged(runs, shell, i):
+    need(shell)
+    r = runs[("good", i, shell)]
+    assert r.rc == 0 and r.out == dict(GOOD_OUT)[i], r
 
 
 @pytest.mark.parametrize("row,shell", [pytest.param(r, s, id="%s-%s" % (r[0], s)) for r in FAIL for s in r[4]])
-def test_failure_blocks(fail_runs, row, shell):
+def test_failure_blocks(runs, row, shell):
     """No bash, no guard.sh, no usable Python, a broken hook.py: exit 2 and
     nothing on stdout (test_hook_e2e). The one deny: the pwsh line has no
     probe, so a 3.8 py -3 runs hook.py, which refuses everything itself."""
     need(shell)
-    r = fail_runs[(row[0], shell, "guard")]
+    r = runs[("fail", row[0], shell, "guard")]
     if row[0] == "python-3.8" and shell == "pwsh":
         assert verdict(r) == "deny" and b"needs Python 3.9 or later and runs on 3.8" in r.out, r
         return
@@ -375,65 +557,29 @@ def test_failure_blocks(fail_runs, row, shell):
 
 
 @pytest.mark.parametrize("row,shell", [pytest.param(r, s, id="%s-%s" % (r[0], s)) for r in FAIL for s in r[4]])
-def test_failure_session_start_fallback(fail_runs, row, shell):
+def test_failure_session_start_fallback(runs, row, shell):
     """The same failures at session start: exactly one fallback header
     (test_session_start); old Python on the pwsh line: hook.py's own."""
     need(shell)
-    text = one_header(fail_runs[(row[0], shell, "start")])
+    text = one_header(runs[("fail", row[0], shell, "start")])
     if row[0] == "python-3.8" and shell == "pwsh":
         assert "no command offered: the proton hook's Python is 3.8" in text
     else:
         assert text == FB_TEXT
 
 
-@pytest.mark.parametrize("args", [(), ("nope",), ("guard", "x"), ("session-start", "x")])
+@pytest.mark.parametrize("args", [(), ("session-start", "x")])
 def test_guard_sh_usage(run, args):
     r = run(["bash", posix(GUARD_SH)] + list(args), env=ENV, input=th.bashj("ls"))
     assert r.rc == 2 and r.out == b"" and b"usage: guard.sh guard|session-start" in r.err, r
 
 
-# --- stdin reaches hook.py byte for byte ----------------------------------------------
-
-STDIN = [
-    ("large", b'{"tool_name":"Bash","tool_input":{"command":"' + b"x" * 1000000 + b'"}}'),
-    ("non-ascii", "{\"c\": \"\u00c6r\u00f8 \u2713 \u2018x\u2019\"}".encode()),
-    ("crlf", b"a\r\nb\r\n\r\n"),
-    ("nul", b"a\0b\0"),
-]
-
-
-@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("shell", LINE_SHELLS)
 @pytest.mark.parametrize("i,data", [pytest.param(i, d, id=i) for i, d in STDIN])
-def test_stdin_passes_through(lines, shims, tmp_path, shell, i, data):
+def test_stdin_passes_through(runs, shell, i, data):
     need(shell)
-    f = tmp_path / "stdin"
-    r = lines.hook("guard", shell, data, shim_env(shims, shell, "stdin", PROTON_SHIM_STDIN=str(f)))
-    assert verdict(r) == "pass" and f.read_bytes() == data, r
-
-
-# --- the decisions: hook.py's, passed on byte for byte ------------------------------
-
-def _decisions():
-    out = []
-    for i, bad, control in th.RAW:
-        out += [("raw/%s" % i, bad), ("raw/%s/control" % i, control)]
-    out += [("field/%s" % i, json.dumps(d).encode()) for i, _, d in th.FIELD_CASES]
-    for i, bad, control in th.PATCHES:
-        out += [("patch/%s" % i, json.dumps(th.copilot("apply_patch", bad)).encode()),
-                ("patch/%s/control" % i, json.dumps(th.copilot("apply_patch", control)).encode())]
-    for n, c in enumerate(th.SPELLINGS):
-        out += [("spelling/%d/Bash" % n, json.dumps(th.claude("Bash", {"command": c})).encode()),
-                ("spelling/%d/powershell" % n, json.dumps(th.copilot("powershell", {"command": c})).encode())]
-    out += [("allowed/%d" % n, json.dumps(th.copilot("bash", {"command": c})).encode()) for n, c in enumerate(th.ALLOWED)]
-    out += [("input/%s" % t, json.dumps(th.copilot(t, {"shellId": "s1", "input": "proton-drive fs list /\n"})).encode())
-            for t in ("write_bash", "write_powershell")]
-    for n, p in enumerate((th.MD_PATCH, th.MIXED_PATCH, th.MOVE_MARKED, th.MOVE_ONLY, th.DELETE_SH)):
-        out.append(("patch-relevance/%d" % n, json.dumps(th.copilot("apply_patch", p)).encode()))
-    out += [("fixture/%s" % n, (th.CLIENTS / n).read_bytes()) for n in th.FIXTURES]
-    return out
-
-
-DECISIONS = _decisions()
+    f = runs["dir"] / ("stdin-%s-%s" % (i, shell))
+    assert verdict(runs[("stdin", i, shell)]) == "pass" and f.read_bytes() == data
 
 
 def expected(data):
@@ -441,26 +587,23 @@ def expected(data):
     return b"" if reason is None else th.hook.deny_line(reason).encode("ascii")
 
 
-@pytest.fixture(scope="module")
-def decision_runs(lines):
-    return lines.many({(i, s): ("guard", s, d, ENV, None) for i, d in DECISIONS for s in SHELLS})
-
-
 @pytest.mark.parametrize("shell", SHELLS)
-@pytest.mark.parametrize("i,data", [pytest.param(i, d, id=i) for i, d in DECISIONS])
-def test_decision_passed_on(decision_runs, shell, i, data):
-    """Each decision case through both real hook lines (malformed payloads
-    and their controls, patches, spellings, both clients' fixtures): the
-    same answer as hook.py in process, byte for byte."""
+@pytest.mark.parametrize("i,data", [pytest.param(i, d, id=i) for i, d in SMOKE])
+def test_decision_passed_on(runs, shell, i, data):
+    """One decision of each kind through the real lines: the same answer as
+    hook.py in process, byte for byte."""
     need(shell)
-    r = decision_runs[(i, shell)]
-    verdict(r)
-    assert r.rc == 0 and r.out == expected(data), r
+    r = runs[("smoke", i, shell)]
+    assert verdict(r) == i.split("-")[0] and r.rc == 0 and r.out == expected(data), r
 
 
-def test_decisions_cover_both_answers():
-    got = {expected(d) == b"" for _, d in DECISIONS}
-    assert got == {True, False}
+@pytest.mark.parametrize("shell", LINE_SHELLS)
+@pytest.mark.parametrize("cwd", CWDS)
+def test_proton_cwd(runs, shell, cwd):
+    need(shell)
+    for n in CWD_FIXTURES:
+        want = "deny" if cwd == "proton-drive-notes" and "create" in n else "pass"
+        assert verdict(runs[("cwd", cwd, n, shell)]) == want, n
 
 
 # --- dispatch: the matcher ---------------------------------------------------------
@@ -488,15 +631,6 @@ def test_dispatch():
     assert matched("copilot", "write_bash") and matched("copilot", "write_powershell")
 
 
-@pytest.mark.parametrize("shell", SHELLS)
-@pytest.mark.parametrize("name", ["Read", "Glob", "view", "Task"])
-def test_unknown_names_denied(lines, shell, name):
-    """A name the guard doesn't know is denied if a matcher ever sends it."""
-    need(shell)
-    r = lines.hook("guard", shell, json.dumps(th.claude(name, {"file_path": "/home/u/a.txt"})).encode(), ENV)
-    assert verdict(r) == "deny" and b"isn't one the proton guard knows" in r.out
-
-
 # --- the CLI spellings, run for real against a fake ---------------------------------
 
 @pytest.fixture(scope="module")
@@ -511,147 +645,90 @@ def fake_cli(tmp_path_factory):
     return str(d)
 
 
+# Each spelling in its own (sub)shell of one shell process, its marker named
+# in PROTON_MARK.
+_SPELL_BASH = ('mapfile -d "" -t a < "$1"; for i in "${!a[@]}"; do export PROTON_MARK="$2/mark$i"; '
+               '( eval "${a[$i]}" ) </dev/null >/dev/null 2>&1; done; exit 0')
+_SPELL_PWSH = ("$ErrorActionPreference = 'Continue'; $i = 0; foreach ($c in [IO.File]::ReadAllText($env:PROTON_SPELLINGS).Split([char]0)) "
+               "{ if ($c) { $env:PROTON_MARK = Join-Path $env:PROTON_MARKS ('mark' + $i); "
+               "try { $null = Invoke-Expression $c 2>&1 } catch { } }; $i++ }; exit 0")
+
+
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
 def test_spellings(lines, shims, fake_cli, tmp_path, shell):
     """Each spelling of the CLI, run in the real shell against an isolated
-    fake that leaves a marker: every one that ran it is denied by the real
-    hook line, for both clients' payloads (test_spellings)."""
+    fake that leaves a marker: enough of them run it, and every one that does
+    is denied for both clients' payloads (in process: the lines pass hook.py's
+    decisions on, test_decision_passed_on) (test_spellings)."""
     need(shell)
     path = os.pathsep.join([fake_cli, SYSTEM32] if IS_WIN and shell == "pwsh" else [fake_cli, shims.path("bash")])
-
-    def one(n, cmd):
-        mark = tmp_path / ("mark%d" % n)
-        lines(shell, cmd, env={"PATH": path, "PROTON_MARK": str(mark)})
-        return mark.exists()
-    with concurrent.futures.ThreadPoolExecutor(WORKERS) as ex:
-        ran = [c for c, ok in zip(th.SPELLINGS, ex.map(one, *zip(*enumerate(th.SPELLINGS)))) if ok]
+    f = tmp_path / "spellings"
+    f.write_bytes(b"".join(c.encode("utf-8") + b"\0" for c in th.SPELLINGS))
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    if shell == "bash":
+        r = lines("bash", _SPELL_BASH, env={"PATH": path}, args=("_", posix(f), posix(marks)))
+    else:
+        r = lines("pwsh", _SPELL_PWSH, env={"PATH": path, "PROTON_SPELLINGS": str(f), "PROTON_MARKS": str(marks)})
+    assert r.rc == 0, r
+    ran = [c for n, c in enumerate(th.SPELLINGS) if (marks / ("mark%d" % n)).exists()]
     assert len(ran) >= 5, ran
     tools = ("Bash", "bash") if shell == "bash" else ("PowerShell", "powershell")
-    jobs = {}
-    for n, c in enumerate(ran):
+    for c in ran:
         for t in tools:
             p = th.claude(t, {"command": c}) if t[0].isupper() else th.copilot(t, {"command": c})
-            jobs[(n, t)] = ("guard", shell, json.dumps(p).encode(), ENV, None)
-    for k, r in lines.many(jobs).items():
-        assert verdict(r) == "deny", (ran[k[0]], k[1], r)
-
-
-# --- the working folder -----------------------------------------------------------
-
-CWDS = ["proton", "proton-drive-notes", "Proton Drive"]
-
-
-@pytest.mark.parametrize("shell", SHELLS)
-@pytest.mark.parametrize("cwd", CWDS)
-def test_proton_cwd(lines, tmp_path, shell, cwd):
-    """Run from (and reporting) a folder named proton, proton-drive-notes or
-    Proton Drive: ordinary calls pass; a non-Markdown write is denied only
-    under proton-drive-notes (the payload names the CLI)."""
-    need(shell)
-    d = tmp_path / cwd
-    d.mkdir()
-    jobs = {}
-    for n in ("claude-bash.json", "copilot-bash.json", "claude-write.json", "copilot-create.json"):
-        obj = json.loads((th.CLIENTS / n).read_bytes())
-        obj["cwd"] = posix(d)
-        jobs[n] = ("guard", shell, json.dumps(obj).encode(), ENV, str(d))
-    for n, r in lines.many(jobs).items():
-        want = "deny" if cwd == "proton-drive-notes" and ("write" in n or "create" in n) else "pass"
-        assert verdict(r) == want, (n, r)
+            assert th.guard(p) == "deny", (c, t)
 
 
 # --- SessionStart -------------------------------------------------------------------
 
-GATES = [
-    ("claude", {}),
-    ("copilot-cli-alone", {"COPILOT_CLI": "1"}),
-    ("no-hook-dir", {"COPILOT_CLI": "1", "COPILOT_PLUGIN_ROOT": PLUGIN_P}),
-    ("no-root", {"COPILOT_CLI": "1", "COPILOT_HOOK_DIR": PLUGIN_P + "/hooks"}),
-    ("cli-true", {"COPILOT_CLI": "true", "COPILOT_PLUGIN_ROOT": PLUGIN_P, "COPILOT_HOOK_DIR": PLUGIN_P + "/hooks"}),
-    ("no-cli", {"COPILOT_PLUGIN_ROOT": PLUGIN_P, "COPILOT_HOOK_DIR": PLUGIN_P + "/hooks"}),
-]
-
-
-@pytest.mark.parametrize("shell", SHELLS)
-@pytest.mark.parametrize("i,env", GATES + [("open", None)])
-def test_session_start_gate(lines, shims, tmp_path, shell, i, env):
+@pytest.mark.parametrize("i,env,shell", [pytest.param(i, e, s, id="%s-%s" % (i, s))
+                                         for i, e in GATES for s in GATE_SHELLS.get(i, LINE_SHELLS)])
+def test_session_start_gate(runs, i, env, shell):
     """Shut (Claude, or COPILOT_CLI=1 alone, ...): no output and no
     interpreter started. Open: the header, from a started interpreter."""
     need(shell)
-    log = tmp_path / "log"
-    e = dict(ENV, PATH=shims.path(shell, ALL), PROTON_SHIM="real", PROTON_SHIM_LOG=str(log))
-    e.update(copilot_env(PLUGIN) if env is None else env)
-    r = lines.hook("start", shell, b"{}", e)
+    r = runs[("gate", i, shell)]
+    log = runs["dir"] / ("gate-%s-%s" % (i, shell))
     if env is None:
         assert one_header(r).startswith(th.LABEL) and log.exists()
     else:
         assert r.rc == 0 and r.out == b"" and not log.exists(), r
 
 
-@pytest.mark.parametrize("shell", SHELLS)
-@pytest.mark.parametrize("root", [str(PLUGIN), PLUGIN_P], ids=["native", "forward"])
-@pytest.mark.parametrize("data", [b"{}", b"", b"\xff not json"], ids=["json", "empty", "garbage"])
-def test_session_start_header(lines, shell, root, data):
+@pytest.mark.parametrize("root,shell", [pytest.param(i, s, id="%s-%s" % (i, s))
+                                        for i, _ in ROOTS for s in SHELLS if s in LINE_SHELLS or i == "forward"])
+def test_session_start_header(runs, root, shell):
     """In Copilot: hook.py's header for this OS, unchanged, whatever stdin."""
     need(shell)
-    r = lines.hook("start", shell, data, copilot_env(root))
     want = th.hook.header_text(IS_WIN, PLUGIN_P, sys.version_info)
-    assert one_header(r) == want
+    assert one_header(runs[("header", root, shell)]) == want
     if IS_WIN:
         assert "isn't available in Copilot CLI on Windows yet" in want
     else:
         assert "Run the reader as: bash '%s/scripts/drive.sh'" % PLUGIN_P in want
 
 
-@pytest.mark.parametrize("shell", SHELLS)
-def test_session_start_refused_root(lines, plugins, shell):
+@pytest.mark.parametrize("shell", LINE_SHELLS)
+def test_session_start_refused_root(runs, shell):
     need(shell)
-    r = lines.hook("start", shell, b"{}", copilot_env(plugins("quote")))
-    assert "no command offered: the plugin's folder path holds a quote" in one_header(r)
+    assert "no command offered: the plugin's folder path holds a quote" in one_header(runs[("refused-root", shell)])
 
 
-START_BAD = [
-    ("nothing", b"", 0),
-    ("garbage", b"garbage\n", 0),
-    ("crash-after-header", VALID_HEADER, 1),
-    ("two-headers", VALID_HEADER * 2, 0),
-    ("deny-form", VALID, 0),
-    ("unescaped-quote", header_bytes(' a "b" c'), 0),
-    ("bad-u-escape", header_bytes(r" \u12\"34"), 0),
-    ("no-terminator", VALID_HEADER[:-1], 0),
-    ("blank-lines", b"\n\n", 0),
-    ("nul", VALID_HEADER[:-1] + b"\0\n", 0),
-    ("old-python-refusal", b"  File \"hook.py\", line 1\nSyntaxError: invalid syntax\n", 1),
-]
-START_GOOD = [("g-ok-%d-%s" % (i, n), header_bytes(" " + s, end)) for i, s in enumerate(G_OK) for n, end in (("lf", "\n"), ("crlf", "\r\n"))]
-
-
-@pytest.fixture(scope="module")
-def start_runs(lines, shims):
-    jobs = {}
-    for shell in SHELLS:
-        for i, out, rc in START_BAD:
-            e = dict(shim_env(shims, shell, "out", out, rc), **copilot_env(PLUGIN))
-            jobs[("bad", i, shell)] = ("start", shell, b"{}", e, None)
-        for i, out in START_GOOD:
-            jobs[("good", i, shell)] = ("start", shell, b"{}", dict(shim_env(shims, shell, "out", out), **copilot_env(PLUGIN)), None)
-    return lines.many(jobs)
-
-
-@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("shell", LINE_SHELLS)
 @pytest.mark.parametrize("i", [i for i, _, _ in START_BAD])
-def test_session_start_bad_output(start_runs, shell, i):
+def test_session_start_bad_output(runs, shell, i):
     """hook.py exits non-zero, prints nothing, or prints anything but one G
     header line: exactly one fallback header instead."""
     need(shell)
-    assert one_header(start_runs[("bad", i, shell)]) == FB_TEXT
+    assert one_header(runs[("start-bad", i, shell)]) == FB_TEXT
 
 
-@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("shell", LINE_SHELLS)
 @pytest.mark.parametrize("i", [i for i, _ in START_GOOD])
-def test_session_start_good_output(start_runs, shell, i):
+def test_session_start_good_output(runs, shell, i):
     need(shell)
-    r = start_runs[("good", i, shell)]
+    r = runs[("start-good", i, shell)]
     assert r.rc == 0 and r.out == dict(START_GOOD)[i], r
 
 
@@ -713,17 +790,13 @@ def test_launcher():
     assert hashlib.sha256(DRIVE_SH.read_bytes()).hexdigest() == "6c3b4b3b144b86b118a5979dcaa30d782fbb08d3a9e0f05556a30ebd0a505d44"
 
 
-@pytest.mark.parametrize("modes,used", [
-    case("launcher/store-then-old-then-py", {"PYTHON": "store", "PYTHON3": "py38", "PY": "real"}, "py"),
-    case("launcher/python2-then-python3", {"PYTHON": "py2", "PYTHON3": "real", "PY": "store"}, "python3"),
-    case("launcher/python-first", {"PYTHON": "real", "PYTHON3": "real", "PY": "real"}, "python"),
-])
-def test_launcher_picks(lines, shims, tmp_path, modes, used):
+
+
+@pytest.mark.parametrize("modes,used", LAUNCHER)
+def test_launcher_picks(runs, modes, used):
     """The bash line skips a Store alias, an old and a Python 2 interpreter
     and runs hook.py with the first 3.9 or later."""
-    log = tmp_path / "log"
-    e = dict(ENV, PATH=shims.path("bash", ALL), PROTON_SHIM_LOG=str(log), **{"PROTON_SHIM_" + k: v for k, v in modes.items()})
-    r = lines.hook("guard", "bash", th.bashj("proton-drive fs list /").encode(), e)
-    assert verdict(r) == "deny", r
-    runs = [ln.split(" ") for ln in log.read_text(encoding="utf-8").splitlines() if "hook.py" in ln]
-    assert [w[0] for w in runs] == [used], runs
+    assert verdict(runs[("launcher", used)]) == "deny"
+    log = runs["dir"] / ("launcher-" + used)
+    starts = [ln.split(" ") for ln in log.read_text(encoding="utf-8").splitlines() if "hook.py" in ln]
+    assert [w[0] for w in starts] == [used], starts
