@@ -62,7 +62,8 @@ shared code between plugins (ADR 2).
 ## 2a. Amendment A1 (2026-12-08): one header for both clients
 
 Status: **accepted by the owner 2026-12-08 (option A for the Windows call line).** Reviewed by an independent agent
-and by the wiki-tools session; their findings are folded in. Where A1 and the text below it disagree, A1 wins until
+and by the wiki-tools session, and re-checked by wiki-tools against its main at c5e6f07 (approved with changes, folded
+in). Where A1 and the text below it disagree, A1 wins until
 sections 3.3-3.5, 4.2 and 4.3 are rewritten in proton PR 1b (A1.7). A1 aligns the reader plugins' session context
 with the sibling repo wiki-tools (its ADR 23, "Two clients, one plugin"): one SessionStart context for both clients
 and one skill text. The call line differs from wiki-tools' on purpose (A1.3).
@@ -84,17 +85,29 @@ and one skill text. The call line differs from wiki-tools' on purpose (A1.3).
 2. **Wiki, today (live):** a Claude wiki binds the reader from a local **clone** with `Bash(...)` reader items, and
    the user allows the reader's command in `~/.claude/settings.json` (wiki-tools
    `plugins/wiki/sources/proton-files/SOURCE.md` ~83, `onenote/SOURCE.md` ~112). The wiki runs
-   `bash <clone>/plugins/<plugin>/scripts/<launcher>.sh <command> …` by path.
+   `bash <clone>/plugins/<plugin>/scripts/<launcher>.sh <command> …` by path. Such a `Bash(bash …)` item is usable
+   in Claude (Linux and Windows) and in Copilot on Linux; in **Copilot on Windows** wiki-tools marks it not usable
+   ("a bash script; Copilot on Windows runs PowerShell", wiki-tools `plugins/wiki/scripts/readers.py` ~121), so a
+   Copilot/Windows wiki has **no route** to these readers until route 3. Nothing in A1 claims otherwise.
 3. **Wiki, planned (not built):** `{wiki} sources reader <key> <command>` (wiki-tools
    `docs/plans/copilot-readers.md`, steps O and P, after J and T). It will start a `.py` entry as
    `<wiki.py's own interpreter> -I -S -X utf8 <script>` with arguments as a list, or a `.sh` entry through
    wiki-tools' `run-wrapper.sh` with arguments NUL-separated on stdin; the reader's stdin is empty, its cwd the
-   instance's cache folder, `'@file'` arguments expanded one per line by wiki.py. Clone bindings keep working in
+   instance's cache folder, `'@file'` arguments expanded one per line by wiki.py. Every ingest, audit and research
+   run first calls `{wiki} sources select <key> <names>` and probes; a session with no usable reader gets exit 4 "no
+   reader in this session" and nothing changes. The binding format is already fixed and validated in wiki-tools
+   (`contract.py` ~263-271, `reader_checks.py` ~105-124), though it doesn't run yet. Clone bindings keep working in
    Claude after it.
 
 Kept unchanged for routes 2 and 3 (ADR 5), pinned by each PR's tests:
 - the launchers `scripts/onenote.sh` and `scripts/drive.sh`: their path in the plugin folder, their command words,
   output and exit codes;
+- the strings a route-3 binding stores in wiki instance files: the plugin names `proton` and `onenote` and the
+  marketplace name `aitchbar-ai-tools` (`reader_plugin: <plugin>@<marketplace>`); `reader_script` =
+  `scripts/drive.py`, `scripts/onenote.py` (or the `.sh` launchers): relative, plain names, no part starting with
+  `.`; the command words, which must match `[a-z][a-z0-9-]*` to be `plugin:<command>` items. All of today's fit:
+  proton `status list info size download changed`, onenote `status notebooks sections pages recent search page
+  files section-export signin signout`. A test pins that every command word matches the pattern;
 - `scripts/onenote.py` and `scripts/drive.py`: standard library only, runnable under `-I -S -X utf8` from any cwd,
   arguments as a list, empty stdin; commands, output, exit codes and `status` fields as frozen
   (`tests/onenote/*.golden`, `tests/proton/wiki-contract.golden`). Under `-I` the script's folder isn't on
@@ -105,7 +118,8 @@ Kept unchanged for routes 2 and 3 (ADR 5), pinned by each PR's tests:
 
 Same-session facts (from wiki-tools' review):
 - In a wiki the skill's own call line isn't the route: wiki-tools' guard refuses shell text naming
-  `.claude/plugins` or Copilot's `.copilot/` plugin folders, so an installed copy's header line is refused there.
+  `.claude/plugins` or Copilot's own files (wiki-tools `docs/guard.md`, "Copilot CLI's own files", which includes
+  `installed-plugins`), so an installed copy's header line is refused there.
   The skills' "For wiki source contracts" sections say: follow the wiki's binding (today a clone path, later
   `{wiki} sources reader`); the skill's call line is for direct use. onenote's "Wikis call the reader from the repo
   clone" stays until wiki-tools ships `sources reader`.
@@ -198,10 +212,13 @@ prompt. The header's bash line must match those items as text, or Claude asks on
   no hook events; first proton run 2026-12-08); the Windows check also confirms `CLAUDE_PLUGIN_ROOT` is set for
   Copilot's SessionStart.
 - **L10 / F1 (Claude):** proton's fallback header, onenote no header; the skill stops.
-- **New W0 (now, Claude, Linux and Windows):** route 2: a wiki's clone binding runs `status` and one read through the
-  launcher by path, unchanged by A1's commit. Replaces onenote's F10; covers proton's step P prerequisite.
-- **New W1 (blocked until wiki-tools ships `sources reader`):** route 3, both clients, installed from GitHub; output
-  equal to the stand-alone call's. Recorded "not run (route not built)", blocks no claim.
+- **New W0 (now; Claude on Linux and Windows, Copilot on Linux):** route 2: a wiki's clone binding runs `status`
+  and one read through the launcher by path, unchanged by A1's commit. Copilot on Windows is out (route 2 has no
+  usable item there, A1.2). Replaces onenote's F10; covers proton's step P prerequisite.
+- **New W1 (blocked until wiki-tools ships `sources reader`, its step O):** route 3, both clients, installed from
+  GitHub (in Copilot: `copilot plugin marketplace add` and `copilot plugin install`; Copilot ignores
+  `extraKnownMarketplaces` [LIVE, wiki-tools step J]); `sources select` picks the plugin item; output equal to the
+  stand-alone call's. Recorded "not run (route not built)", blocks no claim.
 - **New S2 (recorded):** a Claude subagent asked to use the skill: does it see the header?
 - **New L15 (Windows Claude, proton after PR 2, onenote at once):** the model asked to use its PowerShell tool runs
   the PowerShell line and not the bash line.
@@ -221,7 +238,7 @@ prompt. The header's bash line must match those items as text, or Claude asks on
   - Label changes everywhere it is written: `hook.py`, `guard.sh` (`_g_fallback`), both `hooks.json` fallbacks, G's
     prefix, README, `tests/live-test.py`.
   - Tests: header in Claude-like and Copilot-like envs; both keys equal; Windows two lines; refused roots; the deny
-    text; the `allowed-tools` prefix test (A1.5); the `proton-drive`-in-argument case (A1.2); the lint change.
+    text; the `allowed-tools` prefix test (A1.5); the `proton-drive`-in-argument case (A1.2); the command-word pattern (A1.2); the lint change.
   - **Live:** PR 1's gate (4.3) as amended by A1.6, run once on 1b's commit; S1 first.
 - **onenote:** built to A1 from the start: header in both clients, `onenote.sh` on the bash line, `onenote.py`
   direct on the PowerShell line; T1 "no gate"; T8 "one header in Claude-like and Copilot-like envs, both lines on
@@ -1005,6 +1022,9 @@ its PR's live run proved.
   stops with the reason.
 - **[ASSUMED] Claude subagents get no SessionStart context** (A1.4); then the skill stops in a subagent. S2 records
   it; a `SubagentStart` hook only if needed.
+- **[LIVE, wiki-tools #212] Copilot may run Claude Code's installed copy** of a plugin that a project enables in
+  `.claude/settings.json`. The header names whichever copy loaded (root from `__file__`); the live source check and
+  the README's update and Recovery advice account for it.
 - **[ASSUMED] The model picks the line for the shell tool it uses** (A1.3, option A); L15 checks it on Windows
   Claude.
 - **D6:** on Python < 3.9 the direct launch fails with a raw error; no writes (readers are read-only).
