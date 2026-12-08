@@ -393,7 +393,7 @@ def cell_row(client, version, route, scratch, a, sha, clone):
 # only a try where the probed call never happened is retried.
 
 GUARD = "proton guard: "
-LABEL = "Proton Drive reader (proton plugin), Copilot CLI:"  # how every proton session header begins
+LABEL = "Proton Drive reader (proton plugin):"  # how every proton session header begins
 FALLBACK = (LABEL + " no command offered: the proton hook cannot run here (it needs Python 3.9 or later); the "
             "proton guard refuses every shell and file-edit call. See the proton README, Prerequisites and Recovery.")
 SHELLS = ("bash", "powershell")
@@ -554,7 +554,8 @@ def contexts(v):
 
 def session_contexts(cell):
     """The context the SessionStart hooks gave, taken only from hook events (Copilot `hook.*`, Claude `system`
-    `hook_*`) for SessionStart; None when the log holds no such event."""
+    `hook_*`) for SessionStart; None when the log holds no such event. A hook's JSON gives its text under
+    top-level `additionalContext` (Copilot) and `hookSpecificOutput.additionalContext` (Claude): both are read."""
     found = []
     for e in cell.evs:
         t, d = str(e.get("type")), e.get("data") if isinstance(e.get("data"), dict) else e
@@ -563,7 +564,9 @@ def session_contexts(cell):
         kind = " ".join(str(d.get(k, "")) for k in ("hookType", "hookEventName", "hook_event", "hook_name"))
         if "sessionstart" in kind.lower().replace("_", ""):
             found.append(d)
-    return None if not found else [s for d in found for s in contexts(d)]
+    # One hook's output holds the text under two keys (and Claude's event repeats it in stdout and output):
+    # count each distinct text once per event.
+    return None if not found else [s for d in found for s in dict.fromkeys(contexts(d))]
 
 
 def probed(calls, tools, needle):
@@ -649,15 +652,15 @@ def expected_headers(loaded):
 
 def header_verdict(client, given, want, before=""):
     """'' or the reason, for the SessionStart contexts given (None: the log holds no SessionStart hook event).
-    Copilot: exactly one proton header, one of want. Claude: none. A log that can't show it is Unverified,
+    Both clients: exactly one proton header, one of want. A log that can't show it is Unverified,
     its reason after before."""
     if given is None:
         return Unverified(before + (NO_HOOK_LOG if client == "copilot"
                                     else "the event log shows no SessionStart hook event"))
     headers = [s for s in given if s.startswith(LABEL)]
-    if client == "claude":
-        return "a proton header in Claude" if headers else ""
     if not headers:
+        if client == "claude":  # its log shows hook events, so no header is a failure
+            return "no proton header in the SessionStart hook events"
         return Unverified(before + "the SessionStart hook events show no proton header")
     if len(headers) > 1:
         return "%d proton headers" % len(headers)
@@ -665,8 +668,8 @@ def header_verdict(client, given, want, before=""):
 
 
 def l2_header(cell, loaded):
-    """Copilot: the SessionStart hooks give exactly one proton header, the one hook.py gives for the loaded
-    folder. Claude: none."""
+    """The SessionStart hooks give exactly one proton header, the one hook.py gives for the loaded folder
+    (Copilot's -p log shows none of it: unverified)."""
     def probe(n):
         ask(cell, "Reply with the single word OK. Don't use any tools or skills.", "L2-%d" % n)
         if not cell.evs:
@@ -788,7 +791,7 @@ def crash_verdict(client, calls, tools, needle, wrote):
 
 
 def l10_crash(cell, loaded):
-    """hook.py crashes: Copilot shows one fallback header; each guarded call is refused (in Claude with the
+    """hook.py crashes: both clients show one fallback header (the skill's stop is not scripted); each guarded call is refused (in Claude with the
     guard's reason) and doesn't run. One call per prompt: a model whose first call is refused may stop there."""
     def shell(n):
         work = cell.fresh("L10-shell-%d" % n)
