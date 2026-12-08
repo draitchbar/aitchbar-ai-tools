@@ -1,6 +1,6 @@
 # proton — read-only Proton Drive for Claude Code
 
-Gives Claude Code read-only access to your Proton Drive through Proton's official `proton-drive` CLI. The skill is `proton:drive`. The agent uses it when you mention Proton Drive, and wiki-tools' `proton-files` source type uses it as its "Proton Drive reader". GitHub Copilot CLI support is being tested and not claimed yet ([Copilot CLI](#copilot-cli)).
+Gives Claude Code read-only access to your Proton Drive through Proton's official `proton-drive` CLI. The skill is `proton:drive`. The agent uses it when you mention Proton Drive, and wiki-tools' `proton-files` source type uses it as its "Proton Drive reader". Both clients get a session header that tells the skill how to call the reader ([Session header](#session-header)). GitHub Copilot CLI support is being tested and not claimed yet.
 
 What it can do: list folders, show a file's info or a folder's size, find files changed since a date (one walk over the folders you name), and download single files into your cache folder.
 
@@ -25,7 +25,7 @@ This is a guardrail, not a security boundary: it matches text, so a deliberately
 |---|---|
 | Claude Code, Linux | Tests pass against the fake CLI; the earlier Bash reader passed a real session 2026-11-07, the Python reader not yet |
 | Claude Code, Windows (Git Bash) | Tests pass against the fake CLI; no real session yet |
-| Copilot CLI, Linux and Windows | Not claimed yet: tests pass against fakes; the live run is pending. On Windows the reader isn't offered yet, only the hook runs ([Copilot CLI on Windows](#copilot-cli-on-windows)) |
+| Copilot CLI, Linux and Windows | Not claimed yet: tests pass against fakes; the live run is pending. On Windows the reader isn't offered from PowerShell yet, only the hook runs ([Session header](#session-header)) |
 
 ---
 
@@ -65,13 +65,13 @@ Inside a wiki, Claude Code can't use this copy: wikis guard every command that n
 
 ## 3. Permissions
 
-While the skill is in use, its reader commands are pre-approved by the skill itself (`allowed-tools`). To pre-approve them outside the skill too (wiki source contracts call the reader directly), add one rule to `permissions.allow` in your user settings, with the **absolute path of the plugin folder**, the path the skill runs `drive.sh` from (a leading `*` would also approve a lookalike `drive.sh` written anywhere). Check the rule again after the plugin updates:
+While the skill is in use, its reader commands are pre-approved by the skill itself (`allowed-tools`). To pre-approve them outside the skill too (wiki source contracts call the reader directly), add one rule to `permissions.allow` in your user settings, with the **absolute path of the plugin folder**, the path in the session header's bash line (a leading `*` would also approve a lookalike `drive.sh` written anywhere). Check the rule again after the plugin updates:
 
 ```json
-"Bash(bash \"/home/<you>/<plugin folder>/scripts/drive.sh\" *)"
+"Bash(bash '<plugin folder>/scripts/drive.sh' *)"
 ```
 
-On Windows, write the path as Claude Code substitutes `${CLAUDE_PLUGIN_ROOT}` there (`C:/Users/<you>/src/…`, forward slashes). This form is not yet confirmed in a real session; check it once.
+The rule must match the header's bash line character for character, single quotes included. On Windows the path is the header's `C:/…` form (forward slashes). This form is not yet confirmed in a real session; check it once.
 
 Copilot CLI asks before each shell call; answering "yes" approves that one call. Its session-wide approval and `--allow-tool` approve by tool or command prefix, not by plugin path, so approving `bash` broadly approves every bash command, not just the reader: don't.
 
@@ -82,11 +82,13 @@ Never allow `proton-drive` itself.
 Ask the agent e.g. *"what changed in my Proton folder Projects since Monday?"*. Run `status` first if something fails. The commands are in `skills/drive/SKILL.md`; in short:
 
 ```
-bash "<plugin>/scripts/drive.sh" status
-bash "<plugin>/scripts/drive.sh" list|info|size '<remote path>' --root '<root>'...
-bash "<plugin>/scripts/drive.sh" download '<remote file>' [--to '<dir below ~/.cache>'] [--base '<root>']
-bash "<plugin>/scripts/drive.sh" changed '<YYYY-MM-DD|never>' --root '<root>'...
+{drive} status
+{drive} list|info|size '<remote path>' --root '<root>'...
+{drive} download '<remote file>' [--to '<dir below ~/.cache>'] [--base '<root>']
+{drive} changed '<YYYY-MM-DD|never>' --root '<root>'...
 ```
+
+`{drive}` is the call line from the [session header](#session-header).
 
 ## 5. Tests
 
@@ -94,13 +96,37 @@ The tests ([docs/tests.md](../../docs/tests.md)) run the reader against a fake C
 
 ---
 
-## Copilot CLI
+## Session header
 
-Not claimed yet: the tests pass, the live run is pending. Copilot CLI doesn't fill in the plugin path in the skill, so at session start the plugin adds a short header, starting `Proton Drive reader (proton plugin), Copilot CLI:`. On Linux it says how to run the reader (`bash '<plugin folder>/scripts/drive.sh'`) and how to quote arguments. Otherwise it says "no command offered" and why, and the skill stops. Claude Code gets no header.
+At the start of every session, in Claude Code and in Copilot CLI alike, the plugin adds one short header to the context. It starts `Proton Drive reader (proton plugin):` and says how to run the reader from each shell. The skill writes that call `{drive}` and finds it only in this header: Copilot CLI doesn't fill in the plugin's path in the skill text, so one header serves both clients. Neither client's name appears in it.
 
-### Copilot CLI on Windows
+| Where | Call lines in the header |
+|---|---|
+| Linux | `Run the reader from bash as: bash '<plugin folder>/scripts/drive.sh'`, plus the quoting rule for bash (single quotes; a `'` inside one is written `'\''`) |
+| Windows | the same bash line, for a bash tool (Claude Code's Bash tool, Git Bash), with `<plugin folder>` as a drive-letter path with forward slashes (`C:/Users/<you>/...`); and `PowerShell: no command offered`, because the reader doesn't run from PowerShell yet |
 
-The reader isn't offered in Copilot CLI on Windows yet: the header says "no command offered", and the skill stops. The hook still runs there and needs `py -3` with Python 3.9 or later ([Prerequisites](#prerequisites)); without it every shell and file-edit call is refused ([Recovery](#recovery)). Use Claude Code to read Proton Drive on Windows for now.
+On Windows, Claude Code uses the bash line through its Bash tool. Copilot CLI on Windows has only PowerShell, so it has no reader yet: use Claude Code to read Proton Drive on Windows for now. The hook still runs in Copilot CLI there and needs `py -3` with Python 3.9 or later ([Prerequisites](#prerequisites)); without it every shell and file-edit call is refused ([Recovery](#recovery)).
+
+### When the header says "no command offered"
+
+The skill stops and shows the reason. What to do:
+
+| Reason in the header | What to do |
+|---|---|
+| the proton hook's Python is X.Y and it needs 3.9 or later | install Python 3.9 or later ([Prerequisites](#prerequisites)), restart the client |
+| the proton hook cannot run here (it needs Python 3.9 or later); the proton guard refuses every shell and file-edit call | the fixed text used when the hook can't start: see [Prerequisites](#prerequisites) and [Recovery](#recovery) |
+| the plugin's folder path holds a quote or a control character | install or clone the plugin to a folder whose path has none, restart |
+| the plugin's folder isn't on a drive-letter path (Windows) | install or clone it below a drive letter such as `C:/Users/<you>/...`, restart |
+| `PowerShell: no command offered` | use a bash tool (Claude Code's Bash tool, Git Bash); the reader isn't available from PowerShell yet |
+
+If the hook itself can't run, the header is a fixed text saying so; see [Recovery](#recovery).
+
+### Troubleshooting: no header, no reader
+
+The skill never guesses a path, so with no header it stops:
+- **Hooks disabled** (`disableAllHooks` in Claude Code settings): no SessionStart hook runs, so there is no header. Turn hooks back on and restart.
+- **A Claude Code subagent** probably gets no SessionStart context (still to be checked in a live session), so the skill stops there. Ask in the main session, or give the subagent the reader's command by path.
+- The reader itself is still callable without the skill or the header: by its path, `bash '<plugin folder>/scripts/drive.sh' <command> ...`, as a wiki's clone binding calls it (from a clone).
 
 ## Recovery
 
