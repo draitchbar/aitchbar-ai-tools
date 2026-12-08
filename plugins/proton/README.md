@@ -65,13 +65,13 @@ Inside a wiki, Claude Code can't use this copy: wikis guard every command that n
 
 ## 3. Permissions
 
-While the skill is in use, its reader commands are pre-approved by the skill itself (`allowed-tools`). To pre-approve them outside the skill too (wiki source contracts call the reader directly), add one rule to `permissions.allow` in your user settings, with the **absolute path of the plugin folder**, the path the skill runs `drive.sh` from (a leading `*` would also approve a lookalike `drive.sh` written anywhere). Check the rule again after the plugin updates:
+While the skill is in use, its reader commands are pre-approved by the skill itself (`allowed-tools`). To pre-approve them outside the skill too (wiki source contracts call the reader directly), add one rule to `permissions.allow` in your user settings, with the **absolute path of the plugin folder**, the path in the session header's bash line (a leading `*` would also approve a lookalike `drive.sh` written anywhere). Check the rule again after the plugin updates:
 
 ```json
-"Bash(bash \"/home/<you>/<plugin folder>/scripts/drive.sh\" *)"
+"Bash(bash '<plugin folder>/scripts/drive.sh' *)"
 ```
 
-On Windows, write the path as Claude Code substitutes `${CLAUDE_PLUGIN_ROOT}` there (`C:/Users/<you>/src/…`, forward slashes). This form is not yet confirmed in a real session; check it once.
+The rule must match the header's bash line character for character, single quotes included. On Windows the path is the header's `C:/…` form (forward slashes). This form is not yet confirmed in a real session; check it once.
 
 Copilot CLI asks before each shell call; answering "yes" approves that one call. Its session-wide approval and `--allow-tool` approve by tool or command prefix, not by plugin path, so approving `bash` broadly approves every bash command, not just the reader: don't.
 
@@ -102,7 +102,7 @@ At the start of every session, in Claude Code and in Copilot CLI alike, the plug
 
 | Where | Call lines in the header |
 |---|---|
-| Linux | `Run the reader from bash as: bash '<home>/<plugin folder>/scripts/drive.sh'`, plus the quoting rule for bash (single quotes; a `'` inside one is written `'\''`) |
+| Linux | `Run the reader from bash as: bash '<plugin folder>/scripts/drive.sh'`, plus the quoting rule for bash (single quotes; a `'` inside one is written `'\''`) |
 | Windows | the same bash line, for a bash tool (Claude Code's Bash tool, Git Bash), with `<plugin folder>` as a drive-letter path with forward slashes (`C:/Users/<you>/...`); and `PowerShell: no command offered`, because the reader doesn't run from PowerShell yet |
 
 On Windows, Claude Code uses the bash line through its Bash tool. Copilot CLI on Windows has only PowerShell, so it has no reader yet: use Claude Code to read Proton Drive on Windows for now. The hook still runs in Copilot CLI there and needs `py -3` with Python 3.9 or later ([Prerequisites](#prerequisites)); without it every shell and file-edit call is refused ([Recovery](#recovery)).
@@ -113,7 +113,8 @@ The skill stops and shows the reason. What to do:
 
 | Reason in the header | What to do |
 |---|---|
-| the proton hook's Python is older than 3.9 | install Python 3.9 or later ([Prerequisites](#prerequisites)), restart the client |
+| the proton hook's Python is X.Y and it needs 3.9 or later | install Python 3.9 or later ([Prerequisites](#prerequisites)), restart the client |
+| the proton hook cannot run here (it needs Python 3.9 or later); the proton guard refuses every shell and file-edit call | the fixed text used when the hook can't start: see [Prerequisites](#prerequisites) and [Recovery](#recovery) |
 | the plugin's folder path holds a quote or a control character | install or clone the plugin to a folder whose path has none, restart |
 | the plugin's folder isn't on a drive-letter path (Windows) | install or clone it below a drive letter such as `C:/Users/<you>/...`, restart |
 | `PowerShell: no command offered` | use a bash tool (Claude Code's Bash tool, Git Bash); the reader isn't available from PowerShell yet |
@@ -125,7 +126,7 @@ If the hook itself can't run, the header is a fixed text saying so; see [Recover
 The skill never guesses a path, so with no header it stops:
 - **Hooks disabled** (`disableAllHooks` in Claude Code settings): no SessionStart hook runs, so there is no header. Turn hooks back on and restart.
 - **A Claude Code subagent** probably gets no SessionStart context (still to be checked in a live session), so the skill stops there. Ask in the main session, or give the subagent the reader's command by path.
-- The reader itself is still callable without the skill or the header: by its path, `bash '<plugin folder>/scripts/drive.sh' <command> ...`, as wikis call it.
+- The reader itself is still callable without the skill or the header: by its path, `bash '<plugin folder>/scripts/drive.sh' <command> ...`, as a wiki's clone binding calls it (from a clone).
 
 ## Recovery
 
