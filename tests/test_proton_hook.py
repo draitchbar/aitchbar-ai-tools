@@ -616,12 +616,15 @@ def test_header_windows():
     assert "bash 'c:/x/proton/scripts/drive.sh'" in header(True, "c:/x/proton")
 
 
-def test_header_names_no_client():
-    """The header is the same for both clients: no client is named in its label,
-    and it isn't gated on one."""
-    for windows, root in ((False, LIN_ROOT), (True, WIN_ROOT), (True, "//server/share/proton")):
-        text = header(windows, root)
-        assert text.startswith(LABEL) and "Copilot" not in text
+def test_label_names_no_client():
+    """The header is the same for both clients: its label names neither, and
+    no header text names Copilot (the Windows bash line rightly names Claude
+    Code's Bash tool)."""
+    assert LABEL == hook.LABEL and "Claude" not in LABEL and "Copilot" not in LABEL
+    for windows, root in ((False, LIN_ROOT), (True, WIN_ROOT), (True, "//server/share/proton"), (False, "/home/it's/proton")):
+        for version in ((3, 12, 0), (3, 8, 18)):
+            text = header(windows, root, version)
+            assert text.startswith(LABEL) and "Copilot" not in text
 
 
 def test_header_non_ascii_root():

@@ -472,6 +472,9 @@ CWD_FIXTURES = ["claude-bash.json", "copilot-create.json"]
 # No client gate: the same header in a Claude-like environment (only
 # CLAUDE_PLUGIN_ROOT) and a Copilot-like one.
 CLIENT_ENVS = [("claude", ENV), ("copilot", copilot_env(PLUGIN_P))]
+# A Copilot that sets only its own variables: the lines read CLAUDE_PLUGIN_ROOT
+# alone, so this gets the fallback, never an error.
+COPILOT_ONLY = dict(copilot_env(PLUGIN_P), CLAUDE_PLUGIN_ROOT=None)
 
 ROOTS = [("native", str(PLUGIN)), ("forward", PLUGIN_P)]
 
@@ -516,6 +519,7 @@ def _jobs(shims, plugins, d):
         for i, env in CLIENT_ENVS:
             e = dict(env, PATH=shims.path(shell, ALL), PROTON_SHIM="real", PROTON_SHIM_LOG=str(d / ("client-%s-%s" % (i, shell))))
             jobs[("client", i, shell)] = ("start", shell, b"{}", e, None)
+        jobs[("copilot-only", shell)] = ("start", shell, b"{}", dict(COPILOT_ONLY, PATH=shims.path(shell, ALL), PROTON_SHIM="real"), None)
         for i, root in ROOTS:
             if shell in LINE_SHELLS or i == "forward":
                 jobs[("header", i, shell)] = ("start", shell, b"\xff not json", copilot_env(root), None)
@@ -706,6 +710,16 @@ def test_session_start_both_clients(runs, i, shell):
     r = runs[("client", i, shell)]
     assert one_header(r) == th.hook.header_text(IS_WIN, PLUGIN_P, sys.version_info)
     assert (runs["dir"] / ("client-%s-%s" % (i, shell))).exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_session_start_copilot_without_claude_root(runs, shell):
+    """Only the COPILOT_* variables, CLAUDE_PLUGIN_ROOT unset (what the gate
+    used to shield): exactly one header, the both-keys fallback, exit 0."""
+    need(shell)
+    r = runs[("copilot-only", shell)]
+    assert one_header(r) == FB_TEXT
+    assert r.out.replace(b"\r\n", b"\n") == (FB + "\n").encode(), r
 
 
 @pytest.mark.parametrize("root,shell", [pytest.param(i, s, id="%s-%s" % (i, s))
