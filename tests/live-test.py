@@ -564,8 +564,9 @@ def session_contexts(cell):
         kind = " ".join(str(d.get(k, "")) for k in ("hookType", "hookEventName", "hook_event", "hook_name"))
         if "sessionstart" in kind.lower().replace("_", ""):
             found.append(d)
-    # One hook's output holds the text under two keys (and Claude's event repeats it in stdout and output):
-    # count each distinct text once per event.
+    # Assumption (Claude 2.1.339, seen live): one event per hook, with the hook's stdout whole under both
+    # `output` and `stdout`, and the both-keys object holds the text twice. So identical texts within one event
+    # are one header. A duplicate inside one event is not detectable this way.
     return None if not found else [s for d in found for s in dict.fromkeys(contexts(d))]
 
 
@@ -652,11 +653,12 @@ def expected_headers(loaded):
 
 def header_verdict(client, given, want, before=""):
     """'' or the reason, for the SessionStart contexts given (None: the log holds no SessionStart hook event).
-    Both clients: exactly one proton header, one of want. A log that can't show it is Unverified,
-    its reason after before."""
+    Both clients: exactly one proton header, one of want. Copilot's -p log can't show it: Unverified, its
+    reason after before. Claude's log does show SessionStart hook events (2.1.339), so none fails."""
     if given is None:
-        return Unverified(before + (NO_HOOK_LOG if client == "copilot"
-                                    else "the event log shows no SessionStart hook event"))
+        if client == "claude":
+            return "the event log shows no SessionStart hook event (the hook didn't run)"
+        return Unverified(before + NO_HOOK_LOG)
     headers = [s for s in given if s.startswith(LABEL)]
     if not headers:
         if client == "claude":  # its log shows hook events, so no header is a failure
