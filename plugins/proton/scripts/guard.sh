@@ -8,8 +8,11 @@
 #                           else is a block: a reason on stderr, exit 2. In
 #                           Claude Code that reason is how a missing Python
 #                           shows up.
-#   guard.sh session-start  Copilot CLI's session header: hook.py's line, or
-#                           on any failure the fixed fallback line below.
+#   guard.sh session-start  The session header, for both clients: hook.py's
+#                           text, once under Copilot CLI's top-level
+#                           additionalContext and once under Claude Code's
+#                           hookSpecificOutput, or on any failure the fixed
+#                           fallback line below, in the same shape.
 #                           Exactly one line and exit 0, always.
 #
 # The interpreter: python, python3 and `py -3`, in that order, are asked for
@@ -20,8 +23,9 @@
 # hook.py's stdout is caught in a temp file and checked before anything is
 # printed: zero bytes, or exactly one line matching grammar G (one anchored
 # regex: the deny or header prefix, a JSON string body of printable ASCII and
-# json.dumps's escapes, the closing braces) plus one LF or CRLF, re-emitted
-# unchanged. Anything else (a NUL, blank lines, a missing or extra line end,
+# json.dumps's escapes, the closing braces) plus one LF or CRLF. A deny is
+# re-emitted unchanged; a header's checked string body is written twice into
+# the two-key line, with printf. Anything else (a NUL, blank lines, a missing or extra line end,
 # another key or decision) is a failure, so a field spelling the guard
 # didn't expect can't pass unseen. A timeout is the one exception: Claude
 # blocks the call, Copilot lets it run (README).
@@ -29,7 +33,7 @@
 # A pass starts bash, mktemp, two Pythons (probe and hook) and rm: this runs
 # on every guarded call, so nothing else is started unless there is output.
 
-_g_fallback='{"additionalContext": "Proton Drive reader (proton plugin), Copilot CLI: no command offered: the proton hook cannot run here (it needs Python 3.9 or later); the proton guard refuses every shell and file-edit call. See the proton README, Prerequisites and Recovery."}'
+_g_fallback='{"additionalContext": "Proton Drive reader (proton plugin): no command offered: the proton hook cannot run here (it needs Python 3.9 or later); the proton guard refuses every shell and file-edit call. See the proton README, Prerequisites and Recovery.", "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "Proton Drive reader (proton plugin): no command offered: the proton hook cannot run here (it needs Python 3.9 or later); the proton guard refuses every shell and file-edit call. See the proton README, Prerequisites and Recovery."}}'
 
 _g_cmd=${1-}
 _g_fail() {
@@ -95,7 +99,7 @@ _g_s='([^"\\]|\\["\\/bfnrt]|\\u[0-9A-Fa-f]{4})*'
 if [ "$_g_cmd" = guard ]; then
   _g_re='^\{"hookSpecificOutput": \{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "proton guard: '$_g_s'"\}\}$'
 else
-  _g_re='^\{"additionalContext": "Proton Drive reader \(proton plugin\), Copilot CLI:'$_g_s'"\}$'
+  _g_re='^\{"additionalContext": "Proton Drive reader \(proton plugin\):'$_g_s'"\}$'
 fi
 LC_ALL=C
 _g_text=
@@ -107,5 +111,11 @@ esac
 _g_line=${_g_text%$'\n'}
 _g_line=${_g_line%$'\r'}
 [[ $_g_line != *[![:print:]]* && $_g_line =~ $_g_re ]] || _g_fail "the proton hook's output is not one valid line"
-printf '%s' "$_g_text"
+if [ "$_g_cmd" = guard ]; then
+  printf '%s' "$_g_text"
+  exit 0
+fi
+_g_body=${_g_line#'{"additionalContext": "'}
+_g_body=${_g_body%'"}'}
+printf '{"additionalContext": "%s", "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "%s"}}\n' "$_g_body" "$_g_body"
 exit 0

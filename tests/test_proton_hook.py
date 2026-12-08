@@ -1,4 +1,4 @@
-"""hook.py, the proton plugin's guard and Copilot session header, in process
+"""hook.py, the proton plugin's guard and session header, in process
 (its functions, imported by path), plus a few runs of `python hook.py` for
 the real stdout framing. The hook lines that start it (hooks.json, guard.sh,
 the pwsh line) and the matcher are tested with them, not here.
@@ -21,14 +21,13 @@ _spec = importlib.util.spec_from_file_location("proton_hook", HOOK)
 hook = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(hook)
 
-ENV = {"CLAUDE_PLUGIN_ROOT": PLUGIN_P}
 CLIENTS = TESTS / "proton" / "clients"
 
 # --- grammar G ----------------------------------------------------------------
 
 DENY_PREFIX = ('{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", '
                '"permissionDecisionReason": "proton guard: ')
-HEADER_PREFIX = '{"additionalContext": "Proton Drive reader (proton plugin), Copilot CLI:'
+HEADER_PREFIX = '{"additionalContext": "Proton Drive reader (proton plugin):'
 _S = r'([ !#-\[\]-~]|\\["\\/bfnrt]|\\u[0-9A-Fa-f]{4})*'
 G_DENY = re.compile("^" + re.escape(DENY_PREFIX) + _S + re.escape('"}}') + "$")
 G_HEADER = re.compile("^" + re.escape(HEADER_PREFIX) + _S + re.escape('"}') + "$")
@@ -56,13 +55,13 @@ def test_g_regex_corpus():
 
 # --- running the guard ----------------------------------------------------------
 
-def guard(data, env=ENV, **kw):
+def guard(data, **kw):
     """"pass" or "deny"; every deny's line must match G."""
     if isinstance(data, (dict, list)):
         data = json.dumps(data)
     if isinstance(data, str):
         data = data.encode("utf-8")
-    reason = hook.decide(data, env, **kw)
+    reason = hook.decide(data, **kw)
     if reason is None:
         return "pass"
     got = g_line(hook.deny_line(reason), G_DENY)
@@ -70,8 +69,8 @@ def guard(data, env=ENV, **kw):
     return "deny"
 
 
-def reason(data, env=ENV):
-    r = hook.decide(json.dumps(data).encode() if isinstance(data, dict) else data.encode(), env)
+def reason(data):
+    r = hook.decide(json.dumps(data).encode() if isinstance(data, dict) else data.encode())
     assert r is not None
     return r
 
@@ -159,6 +158,33 @@ def test_guard_kept(want, data):
         assert guard(to_copilot(data)) == want
 
 
+LAUNCHER_CALL = "bash '/x/scripts/drive.sh' list %s --root '/'"
+
+
+@pytest.mark.parametrize("want,arg", [
+    case("hook/launcher-arg-proton-drive", "deny", "'/my-files/proton-drive-notes'"),
+    case("hook/launcher-arg-plain", "pass", "'/my-files/notes'"),
+])
+def test_launcher_call_argument(want, arg):
+    """A wiki calls the launcher by path (plan A1.2): the guard refuses the
+    call when an argument holds proton-drive (rule 6), and passes it
+    otherwise."""
+    cmd = LAUNCHER_CALL % arg
+    assert guard(claude("Bash", {"command": cmd})) == want
+    assert guard(copilot("bash", {"command": cmd})) == want
+
+
+def test_drive_ops_are_command_words():
+    """Every drive.py command word fits `[a-z][a-z0-9-]*`, so a wiki can name
+    it as a `plugin:<command>` item (plan A1.2)."""
+    spec = importlib.util.spec_from_file_location("proton_drive_ops", PLUGIN_P + "/scripts/drive.py")
+    drive = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(drive)
+    assert drive.OPS
+    for op in drive.OPS:
+        assert re.fullmatch("[a-z][a-z0-9-]*", op), op
+
+
 def test_read_not_dispatched():
     """The former guard/pass-read: Read isn't in the PreToolUse matcher, so it
     is never sent and runs, as before (the matcher is tested with hooks.json).
@@ -168,39 +194,39 @@ def test_read_not_dispatched():
 
 # --- the messages ------------------------------------------------------------
 
-LIN = "/home/u/src/aitchbar-ai-tools/plugins/proton"
-WIN = "C:\\src\\aitchbar-ai-tools\\plugins\\proton"
-WIN_P = "C:/src/aitchbar-ai-tools/plugins/proton"
+# The denies point to the skill's {drive} from the session header and name no
+# path (plan A1.4): a path would send the model to WSL's bash from PowerShell,
+# or to a wiki guard's refusal in a wiki.
+VIA = "the proton:drive skill's {drive} call from the session header"
 CLI_MSG = ("proton guard: the proton-drive CLI can write to Proton Drive, so the agent may not run it. Read through the "
-           "proton plugin's reader instead: bash \"%s/scripts/drive.sh\" (skill proton:drive). Only 'proton-drive "
-           "version' and help for a group or a read command may run directly.")
+           "proton plugin's reader instead: %s. Only 'proton-drive version' and help for a group or a read command may "
+           "run directly." % VIA)
 WRITE_MSG = ("proton guard: this would write a file (not Markdown) that mentions proton-drive. A script calling the CLI "
-             "is a way around the read-only reader; read through the reader instead: bash \"%s/scripts/drive.sh\" "
-             "(skill proton:drive).")
+             "is a way around the read-only reader; read through the reader instead: %s." % VIA)
+INPUT_MSG = ("proton guard: this would send input that mentions proton-drive to a running shell. The proton-drive CLI "
+             "can write to Proton Drive, so the agent may not run it; read through the proton plugin's reader instead: "
+             "%s." % VIA)
 GM_CLI = bashj("proton-drive fs list /")
 GM_WRITE = writej("Write", "/home/u/x.sh", "proton-drive fs trash /x")
+GM_INPUT = json.dumps(copilot("write_bash", {"shellId": "s1", "input": "proton-drive fs list /\n"}))
 
 
-@pytest.mark.parametrize("env,data,want", [
-    case("hook/msg-cli-linux", {"CLAUDE_PLUGIN_ROOT": LIN}, GM_CLI, CLI_MSG % LIN),
-    case("hook/msg-cli-windows", {"CLAUDE_PLUGIN_ROOT": WIN}, GM_CLI, CLI_MSG % WIN_P),
-    case("hook/msg-cli-copilot", {"COPILOT_PLUGIN_ROOT": WIN}, GM_CLI, CLI_MSG % WIN_P),
-    case("hook/msg-cli-claude-first", {"CLAUDE_PLUGIN_ROOT": LIN, "COPILOT_PLUGIN_ROOT": WIN}, GM_CLI, CLI_MSG % LIN),
-    case("hook/msg-cli-unset", {}, GM_CLI, CLI_MSG % PLUGIN_P),
-    case("hook/msg-write-linux", {"CLAUDE_PLUGIN_ROOT": LIN}, GM_WRITE, WRITE_MSG % LIN),
-    case("hook/msg-write-windows", {"CLAUDE_PLUGIN_ROOT": WIN}, GM_WRITE, WRITE_MSG % WIN_P),
-    case("hook/msg-write-unset", {}, GM_WRITE, WRITE_MSG % PLUGIN_P),
+@pytest.mark.parametrize("data,want", [
+    case("hook/msg-cli", GM_CLI, CLI_MSG),
+    case("hook/msg-write", GM_WRITE, WRITE_MSG),
+    case("hook/msg-input", GM_INPUT, INPUT_MSG),
 ])
-def test_guard_message(env, data, want):
-    assert hook.decide(data.encode(), env) == want
-    assert "Claude" not in want
+def test_guard_message(data, want):
+    assert hook.decide(data.encode()) == want
+    assert "Claude" not in want and "/" not in want and "drive.sh" not in want and "{drive}" in want
 
 
-def test_shell_input_message():
-    r = reason(copilot("write_bash", {"shellId": "s1", "input": "proton-drive fs list /\n"}))
-    assert r.startswith("proton guard: this would send input that mentions proton-drive to a running shell.")
-    assert "bash \"%s/scripts/drive.sh\" (skill proton:drive)" % PLUGIN_P in reason(
-        copilot("write_bash", {"shellId": "s1", "input": "proton-drive"}), env={})
+def test_guard_message_ignores_env(monkeypatch):
+    """No root from the environment reaches a deny (the former per-root cases)."""
+    for k, v in (("CLAUDE_PLUGIN_ROOT", "/home/u/src/aitchbar-ai-tools/plugins/proton"),
+                 ("COPILOT_PLUGIN_ROOT", "C:\\src\\aitchbar-ai-tools\\plugins\\proton")):
+        monkeypatch.setenv(k, v)
+    assert hook.decide(GM_CLI.encode()) == CLI_MSG
 
 
 # --- both clients' fixtures -----------------------------------------------------
@@ -334,11 +360,11 @@ def test_old_python():
     """Run by an interpreter older than 3.9 (the pwsh line's py -3 has no
     probe), the guard refuses everything and points to the README."""
     data = json.dumps(claude("Bash", {"command": "ls"})).encode()
-    r = hook.decide(data, ENV, version=(3, 8, 10))
+    r = hook.decide(data, version=(3, 8, 10))
     assert r == ("proton guard: the proton hook needs Python 3.9 or later and runs on 3.8, so it refuses every shell and "
                  "file-edit call. See the proton README, Prerequisites and Recovery.")
     g_line(hook.deny_line(r), G_DENY)
-    assert hook.decide(data, ENV, version=(3, 9, 0)) is None
+    assert hook.decide(data, version=(3, 9, 0)) is None
 
 
 # --- malformed payloads: no CLI mention, each paired with a passing control ----
@@ -554,8 +580,8 @@ def test_malformed_patch(tool, bad, control):
 
 LIN_ROOT = "/home/user/.copilot/installed-plugins/aitchbar-ai-tools/proton"
 WIN_ROOT = "C:/Users/USERNA~1/.copilot/installed-plugins/aitchbar-ai-tools/proton"
-LABEL = "Proton Drive reader (proton plugin), Copilot CLI:"
-TAIL = ". Don't run the reader in this session; see the proton README \"Copilot CLI\"."
+LABEL = "Proton Drive reader (proton plugin):"
+TAIL = ". Don't run the reader in this session; see the proton README \"Session header\"."
 
 
 def none_offered(reason):
@@ -572,14 +598,30 @@ def header(windows, root, version=(3, 12, 0)):
 def test_header_linux():
     assert header(False, LIN_ROOT) == (
         LABEL + "\n"
-        "Run the reader as: bash '" + LIN_ROOT + "/scripts/drive.sh'\n"
+        "Run the reader from bash as: bash '" + LIN_ROOT + "/scripts/drive.sh'\n"
         "The skill writes this call as {drive}.\n"
         "Quoting: bash; put every argument in single quotes, and write a ' inside one as '\\''.")
 
 
 def test_header_windows():
-    assert header(True, WIN_ROOT) == none_offered("the Proton Drive reader isn't available in Copilot CLI on Windows yet")
-    assert header(True, "c:/x/proton") == header(True, WIN_ROOT)
+    """The bash line for a bash tool, and PowerShell's "no command offered"
+    until the reader runs from PowerShell (proton PR 2)."""
+    assert header(True, WIN_ROOT) == (
+        LABEL + "\n"
+        "Run the reader from bash as: bash '" + WIN_ROOT + "/scripts/drive.sh'\n"
+        "That line is for a bash tool (Claude Code's Bash tool, Git Bash); never run it from PowerShell.\n"
+        "The skill writes this call as {drive}.\n"
+        "Quoting: bash; put every argument in single quotes, and write a ' inside one as '\\''.\n"
+        "PowerShell: no command offered (the reader isn't available from PowerShell yet; use the bash line in Claude Code).")
+    assert "bash 'c:/x/proton/scripts/drive.sh'" in header(True, "c:/x/proton")
+
+
+def test_header_names_no_client():
+    """The header is the same for both clients: no client is named in its label,
+    and it isn't gated on one."""
+    for windows, root in ((False, LIN_ROOT), (True, WIN_ROOT), (True, "//server/share/proton")):
+        text = header(windows, root)
+        assert text.startswith(LABEL) and "Copilot" not in text
 
 
 def test_header_non_ascii_root():
@@ -623,7 +665,7 @@ def test_script_guard_pass():
 def test_script_guard_deny():
     r = hookpy("guard", data=b'{"tool_name":"Bash","tool_input":{"command":"proton-drive fs list /"}}')
     assert r.returncode == 0
-    assert r.stdout == hook.deny_line(CLI_MSG % PLUGIN_P).encode()
+    assert r.stdout == hook.deny_line(CLI_MSG).encode()
     g_line(r.stdout.decode("ascii"), G_DENY)
 
 

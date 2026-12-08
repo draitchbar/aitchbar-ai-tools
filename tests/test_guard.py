@@ -9,7 +9,7 @@ escapes included (raw strings), so the hook sees the same bytes."""
 import json
 
 import pytest
-from conftest import GUARD, PLUGIN_P, case
+from conftest import GUARD, case
 from test_proton_e2e import HOOKS
 
 
@@ -31,9 +31,9 @@ def test_hooks_json_command():
     assert HOOKCMD
 
 
-# The refusal names the reader at CLAUDE_PLUGIN_ROOT (backslashes turned into
-# forward slashes, as Windows passes it), or, when it is unset, at the plugin
-# hook.py runs from. guard.sh runs from the real plugin either way.
+# The refusal points to the skill's {drive} from the session header and names
+# no path, whatever CLAUDE_PLUGIN_ROOT holds, or when it is unset. guard.sh
+# runs from the real plugin either way.
 
 def _gmsg(run, root, data):
     """The deny reason guard.sh prints. Git Bash would turn a Linux root
@@ -48,18 +48,18 @@ GM_CLI = bashj("proton-drive fs list /")
 GM_WRITE = writej("Write", "/home/u/x.sh", "proton-drive fs trash /x")
 LIN = "/home/u/src/aitchbar-ai-tools/plugins/proton"
 WIN = "C:\\src\\aitchbar-ai-tools\\plugins\\proton"
-WIN_P = "C:/src/aitchbar-ai-tools/plugins/proton"
 CLI_MSG = ("proton guard: the proton-drive CLI can write to Proton Drive, so the agent may not run it. Read through the proton "
-           "plugin's reader instead: bash \"%s/scripts/drive.sh\" (skill proton:drive). Only 'proton-drive version' and help "
-           "for a group or a read command may run directly.")
+           "plugin's reader instead: the proton:drive skill's {drive} call from the session header. Only 'proton-drive "
+           "version' and help for a group or a read command may run directly.")
 WRITE_MSG = ("proton guard: this would write a file (not Markdown) that mentions proton-drive. A script calling the CLI is a way "
-             "around the read-only reader; read through the reader instead: bash \"%s/scripts/drive.sh\" (skill proton:drive).")
+             "around the read-only reader; read through the reader instead: the proton:drive skill's {drive} call from the "
+             "session header.")
 
 
 @pytest.mark.parametrize("root,data,want", [
-    case("guard/msg-cli-linux", LIN, GM_CLI, CLI_MSG % LIN),
-    case("guard/msg-cli-windows", WIN, GM_CLI, CLI_MSG % WIN_P),
-    case("guard/msg-write-unset", None, GM_WRITE, WRITE_MSG % PLUGIN_P),
+    case("guard/msg-cli-linux", LIN, GM_CLI, CLI_MSG),
+    case("guard/msg-cli-windows", WIN, GM_CLI, CLI_MSG),
+    case("guard/msg-write-unset", None, GM_WRITE, WRITE_MSG),
 ])
 def test_guard_message(run, root, data, want):
     assert _gmsg(run, root, data) == want

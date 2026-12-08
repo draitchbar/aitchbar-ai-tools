@@ -10,7 +10,8 @@ Through the real lines, which start a shell and up to two Pythons each (slow
 under Git Bash on Windows), run only what the lines themselves do: the
 framing around a G line, every failure turned into a block (exit 2) or, for
 SessionStart, into exactly one fallback header, stdin passed on byte for
-byte, the SessionStart gate, and one decision of each kind as a smoke test.
+byte, the one header in a Claude-like and a Copilot-like environment (no
+client gate), and one decision of each kind as a smoke test.
 Those runs share one pool in a module fixture, and the tests read the
 results."""
 
@@ -41,12 +42,17 @@ LINES = {"guard": GUARD_HOOK, "start": START_HOOK}
 GUARD_SH = PLUGIN / "scripts" / "guard.sh"
 DRIVE_SH = PLUGIN / "scripts" / "drive.sh"
 
-FB_TEXT = ("Proton Drive reader (proton plugin), Copilot CLI: no command offered: the proton hook cannot run here (it needs "
+FB_TEXT = ("Proton Drive reader (proton plugin): no command offered: the proton hook cannot run here (it needs "
            "Python 3.9 or later); the proton guard refuses every shell and file-edit call. See the proton README, "
            "Prerequisites and Recovery.")
-FB = json.dumps({"additionalContext": FB_TEXT})
+# The SessionStart line's output: one object, the same text under Copilot's
+# top-level key and Claude's hookSpecificOutput (plan A1.3).
+BOTH = '{"additionalContext": "%s", "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "%s"}}'
+BOTH_RE = re.compile(re.escape(BOTH).replace("%s", "(.*)"))
+FB = json.dumps({"additionalContext": FB_TEXT, "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": FB_TEXT}})
 ENV = {"CLAUDE_PLUGIN_ROOT": PLUGIN_P}
-# A developer's Copilot session must not open the SessionStart gate.
+# A developer's Copilot session must not leak into the runs: the Claude-like
+# runs have only CLAUDE_PLUGIN_ROOT.
 NO_COPILOT = {"COPILOT_CLI": None, "COPILOT_PLUGIN_ROOT": None, "COPILOT_HOOK_DIR": None}
 SHELLS = ["sh", "bash", "pwsh"]
 WORKERS = min(32, max(4, (os.cpu_count() or 2) * 2))
@@ -55,7 +61,10 @@ SYSTEM32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
 
 
 def copilot_env(root):
-    return {"COPILOT_CLI": "1", "COPILOT_PLUGIN_ROOT": str(root), "COPILOT_HOOK_DIR": str(Path(root) / "hooks")}
+    """A Copilot-like environment: Copilot sets CLAUDE_PLUGIN_ROOT too, which
+    the lines read."""
+    return {"CLAUDE_PLUGIN_ROOT": str(root), "COPILOT_CLI": "1", "COPILOT_PLUGIN_ROOT": str(root),
+            "COPILOT_HOOK_DIR": str(Path(root) / "hooks")}
 
 
 # --- running the lines ------------------------------------------------------------
@@ -146,13 +155,27 @@ def verdict(r, g=th.G_DENY):
     return "deny"
 
 
+def both_body(out):
+    """out is exactly one both-keys line (LF, or CRLF from pwsh's fallback)
+    whose two string bodies are equal and form a G header line; the body."""
+    out = out.decode("ascii")
+    assert out.endswith("\n") and "\n" not in out[:-1], out
+    m = BOTH_RE.fullmatch(out[:-2] if out.endswith("\r\n") else out[:-1])
+    assert m and m.group(1) == m.group(2), out
+    assert th.G_HEADER.fullmatch('{"additionalContext": "%s"}' % m.group(1)), out
+    return m.group(1)
+
+
 def one_header(r):
-    """SessionStart: exit 0 and exactly one line (LF, or CRLF from pwsh)
-    matching G's header form; its text."""
+    """SessionStart: exit 0 and exactly one both-keys line, both values equal
+    and each a G header; its text."""
     assert r.rc == 0, r
-    out = r.out.decode("ascii")
-    assert out.endswith("\n") and "\n" not in out[:-1], r
-    return th.g_line(out[:-2] + "\n" if out.endswith("\r\n") else out, th.G_HEADER)["additionalContext"]
+    body = both_body(r.out)
+    got = json.loads(r.out)
+    assert got == {"additionalContext": got["additionalContext"],
+                   "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": got["additionalContext"]}}, r
+    assert got["additionalContext"] == json.loads('"%s"' % body)
+    return got["additionalContext"]
 
 
 # --- stand-ins: shims, PATHs, plugin copies --------------------------------------
@@ -267,7 +290,7 @@ def header_bytes(s, end="\n"):
 
 # The two implementations of the lines: guard.sh behind the bash `command`
 # line, and the `powershell` line. sh runs the same `command` line as bash,
-# so it gets the smoke cases only (decisions, the gate, the header).
+# so it gets the smoke cases only (decisions, both environments, the header).
 LINE_SHELLS = ["bash", "pwsh"]
 
 
@@ -291,7 +314,8 @@ G_HEADER_CASES = ([(HEADER_PREFIX + " " + s + '"}', True) for s in G_OK] + [(HEA
     (HEADER_PREFIX + ' a "b" c"}', False),
     (HEADER_PREFIX + r' \u12\"34"}', False),
     (VALID.decode().rstrip("\n"), False),
-    (FB, True),
+    (json.dumps({"additionalContext": FB_TEXT}), True),
+    (FB, False),
 ])
 
 
@@ -445,16 +469,9 @@ STDIN = [
 CWDS = ["Proton Drive", "proton-drive-notes"]
 CWD_FIXTURES = ["claude-bash.json", "copilot-create.json"]
 
-GATES = [
-    ("claude", {}),
-    ("copilot-cli-alone", {"COPILOT_CLI": "1"}),
-    ("no-hook-dir", {"COPILOT_CLI": "1", "COPILOT_PLUGIN_ROOT": PLUGIN_P}),
-    ("no-root", {"COPILOT_CLI": "1", "COPILOT_HOOK_DIR": PLUGIN_P + "/hooks"}),
-    ("cli-true", {"COPILOT_CLI": "true", "COPILOT_PLUGIN_ROOT": PLUGIN_P, "COPILOT_HOOK_DIR": PLUGIN_P + "/hooks"}),
-    ("no-cli", {"COPILOT_PLUGIN_ROOT": PLUGIN_P, "COPILOT_HOOK_DIR": PLUGIN_P + "/hooks"}),
-    ("open", None),
-]
-GATE_SHELLS = {"claude": SHELLS, "open": SHELLS}
+# No client gate: the same header in a Claude-like environment (only
+# CLAUDE_PLUGIN_ROOT) and a Copilot-like one.
+CLIENT_ENVS = [("claude", ENV), ("copilot", copilot_env(PLUGIN_P))]
 
 ROOTS = [("native", str(PLUGIN)), ("forward", PLUGIN_P)]
 
@@ -496,11 +513,9 @@ def _jobs(shims, plugins, d):
     for shell in SHELLS:
         for i, data in SMOKE:
             jobs[("smoke", i, shell)] = ("guard", shell, data, ENV, None)
-        for i, env in GATES:
-            if shell in GATE_SHELLS.get(i, LINE_SHELLS):
-                e = dict(ENV, PATH=shims.path(shell, ALL), PROTON_SHIM="real", PROTON_SHIM_LOG=str(d / ("gate-%s-%s" % (i, shell))))
-                e.update(copilot_env(PLUGIN) if env is None else env)
-                jobs[("gate", i, shell)] = ("start", shell, b"{}", e, None)
+        for i, env in CLIENT_ENVS:
+            e = dict(env, PATH=shims.path(shell, ALL), PROTON_SHIM="real", PROTON_SHIM_LOG=str(d / ("client-%s-%s" % (i, shell))))
+            jobs[("client", i, shell)] = ("start", shell, b"{}", e, None)
         for i, root in ROOTS:
             if shell in LINE_SHELLS or i == "forward":
                 jobs[("header", i, shell)] = ("start", shell, b"\xff not json", copilot_env(root), None)
@@ -583,7 +598,7 @@ def test_stdin_passes_through(runs, shell, i, data):
 
 
 def expected(data):
-    reason = th.hook.decide(data, ENV)
+    reason = th.hook.decide(data)
     return b"" if reason is None else th.hook.deny_line(reason).encode("ascii")
 
 
@@ -682,31 +697,26 @@ def test_spellings(lines, shims, fake_cli, tmp_path, shell):
 
 # --- SessionStart -------------------------------------------------------------------
 
-@pytest.mark.parametrize("i,env,shell", [pytest.param(i, e, s, id="%s-%s" % (i, s))
-                                         for i, e in GATES for s in GATE_SHELLS.get(i, LINE_SHELLS)])
-def test_session_start_gate(runs, i, env, shell):
-    """Shut (Claude, or COPILOT_CLI=1 alone, ...): no output and no
-    interpreter started. Open: the header, from a started interpreter."""
+@pytest.mark.parametrize("i,shell", [pytest.param(i, s, id="%s-%s" % (i, s)) for i, _ in CLIENT_ENVS for s in SHELLS])
+def test_session_start_both_clients(runs, i, shell):
+    """No client gate: in a Claude-like and a Copilot-like environment, one
+    both-keys header, hook.py's text for this root, from a started
+    interpreter."""
     need(shell)
-    r = runs[("gate", i, shell)]
-    log = runs["dir"] / ("gate-%s-%s" % (i, shell))
-    if env is None:
-        assert one_header(r).startswith(th.LABEL) and log.exists()
-    else:
-        assert r.rc == 0 and r.out == b"" and not log.exists(), r
+    r = runs[("client", i, shell)]
+    assert one_header(r) == th.hook.header_text(IS_WIN, PLUGIN_P, sys.version_info)
+    assert (runs["dir"] / ("client-%s-%s" % (i, shell))).exists()
 
 
 @pytest.mark.parametrize("root,shell", [pytest.param(i, s, id="%s-%s" % (i, s))
                                         for i, _ in ROOTS for s in SHELLS if s in LINE_SHELLS or i == "forward"])
 def test_session_start_header(runs, root, shell):
-    """In Copilot: hook.py's header for this OS, unchanged, whatever stdin."""
+    """hook.py's header for this OS, unchanged, whatever stdin."""
     need(shell)
     want = th.hook.header_text(IS_WIN, PLUGIN_P, sys.version_info)
     assert one_header(runs[("header", root, shell)]) == want
-    if IS_WIN:
-        assert "isn't available in Copilot CLI on Windows yet" in want
-    else:
-        assert "Run the reader as: bash '%s/scripts/drive.sh'" % PLUGIN_P in want
+    assert "Run the reader from bash as: bash '%s/scripts/drive.sh'" % PLUGIN_P in want
+    assert ("PowerShell: no command offered" in want) == IS_WIN
 
 
 @pytest.mark.parametrize("shell", LINE_SHELLS)
@@ -729,13 +739,12 @@ def test_session_start_bad_output(runs, shell, i):
 def test_session_start_good_output(runs, shell, i):
     need(shell)
     r = runs[("start-good", i, shell)]
-    assert r.rc == 0 and r.out == dict(START_GOOD)[i], r
+    body = th.LABEL + " " + G_ALL
+    assert r.rc == 0 and r.out == (BOTH % (body, body) + "\n").encode(), r
 
 
 # --- hooks.json and the launcher ------------------------------------------------------
 
-GATE_SH = '[ "$COPILOT_CLI" = 1 ] && [ -n "$COPILOT_PLUGIN_ROOT" ] && [ -n "$COPILOT_HOOK_DIR" ] || exit 0; '
-GATE_PS = "if ($env:COPILOT_CLI -ne '1' -or -not $env:COPILOT_PLUGIN_ROOT -or -not $env:COPILOT_HOOK_DIR) { exit 0 }; "
 PY_ARGS = "'-3', '-I', '-S', '-X', 'utf8', \"$env:%s/scripts/hook.py\", '%s'"
 
 
@@ -757,9 +766,11 @@ def test_hooks_json():
     s = START_HOOK
     assert start[0]["matcher"] == "startup|resume|clear|compact"
     assert (s["type"], s["shell"], s["timeout"]) == ("command", "bash", 10) and "onFailure" not in s
-    assert s["command"] == GATE_SH + "bash \"$COPILOT_PLUGIN_ROOT/scripts/guard.sh\" session-start || printf '%s\\n' '" + FB + "'"
-    assert s["powershell"].startswith(GATE_PS + "$fb = '" + FB + "'; trap { $fb; exit 0 }; ")
-    assert PY_ARGS % ("COPILOT_PLUGIN_ROOT", "session-start") in s["powershell"]
+    # No client gate; the root from CLAUDE_PLUGIN_ROOT, which both clients set.
+    assert s["command"] == "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh\" session-start || printf '%s\\n' '" + FB + "'"
+    assert s["powershell"].startswith("$fb = '" + FB + "'; trap { $fb; exit 0 }; ")
+    assert PY_ARGS % ("CLAUDE_PLUGIN_ROOT", "session-start") in s["powershell"]
+    assert "COPILOT" not in s["command"] + s["powershell"]
     assert "exit 2" not in s["command"] + s["powershell"]
     assert b'"allow"' not in HOOKS_RAW
 
