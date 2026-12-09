@@ -4,6 +4,8 @@ or CLI runs here."""
 
 import importlib.util
 import json
+import os
+import sys
 import types
 
 import pytest
@@ -253,3 +255,204 @@ def test_label_and_fallback_follow_the_hook():
     line = next(s for s in text.splitlines() if s.startswith("_g_fallback='"))
     fallback = json.loads(line[len("_g_fallback='"):-1])
     assert fallback["additionalContext"] == fallback["hookSpecificOutput"]["additionalContext"] == lt.FALLBACK
+
+
+# --- onenote: R2, R3 and F1 ------------------------------------------------------
+
+ONENOTE = PLUGIN.parent / "onenote"
+start = load("onenote_session_start_for_live_test", ONENOTE / "scripts" / "session_start.py")
+LINUX = start.header_text(False, "/home/u/p/onenote", (3, 12))
+WINDOWS = start.header_text(True, "C:/Users/u/p/onenote", (3, 12))
+BASH_LINE = "bash '/home/u/p/onenote/scripts/onenote.sh'"
+PWSH_LINE = "py -3 -I -S -X utf8 'C:/Users/u/p/onenote/scripts/onenote.py'"
+SIGNED_OUT = '{"account":"personal","source":"token file","signedIn":false,"hint":"x"}\n'
+NOT_THE_LINE = "no reader call was the header's line for its shell plus status"
+
+
+def test_onenote_label_follows_the_hook():
+    assert lt.LABELS["onenote"] == start.LABEL and lt.LABELS["proton"] == lt.LABEL
+
+
+def test_onenote_expected_header_is_the_loaded_folders(tmp_path):
+    """The expected header comes from the loaded folder's session_start.py, for that folder, on this OS."""
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "session_start.py").write_bytes((ONENOTE / "scripts" / "session_start.py").read_bytes())
+    want = start.header_text(os.name == "nt", str(tmp_path).replace("\\", "/"), sys.version_info)
+    assert want in lt.expected_headers(tmp_path, "onenote")
+
+
+def test_call_lines_per_shell():
+    assert lt.call_lines({LINUX}) == {"bash": [BASH_LINE], "powershell": []}
+    assert lt.call_lines({WINDOWS}) == {"bash": ["bash 'C:/Users/u/p/onenote/scripts/onenote.sh'"],
+                                        "powershell": [PWSH_LINE]}
+    refused = start.header_text(False, "/home/u/p/one'note", (3, 12))
+    assert lt.call_lines({refused}) == {"bash": [], "powershell": []}
+
+
+def test_onenote_header_verdicts():
+    want = {LINUX}
+    assert lt.header_verdict("claude", [LINUX], want, plugin="onenote") == ""
+    assert lt.header_verdict("claude", [lt.FALLBACK, LINUX], want, plugin="onenote") == ""
+    assert lt.header_verdict("claude", [lt.FALLBACK], want, plugin="onenote") == \
+        "no onenote header in the SessionStart hook events"
+    assert lt.header_verdict("claude", [LINUX, LINUX], want, plugin="onenote") == "2 onenote headers"
+    assert lt.header_verdict("claude", [WINDOWS], want, plugin="onenote") == "the header isn't the one expected"
+    assert isinstance(lt.header_verdict("copilot", None, want, plugin="onenote"), lt.Unverified)
+
+
+@pytest.mark.parametrize("command", [BASH_LINE + " status", BASH_LINE + " 'status'", BASH_LINE + " status --json"])
+def test_r3_bash_line_signed_out_passes(command):
+    calls = claude(("Skill", {"skill": "onenote:reader"}, False, "loaded"),
+                   ("Bash", {"command": command}, False, SIGNED_OUT))
+    assert lt.status_verdict(calls, lt.call_lines({LINUX})) == ""
+
+
+def test_r3_powershell_line_in_copilot_on_windows_passes():
+    calls = copilot(("skill", {"skill": "reader"}, True, ""),
+                    ("powershell", {"command": "$PSVersionTable.PSVersion"}, True, "7.4.6"),
+                    ("powershell", {"command": PWSH_LINE + " 'status'"}, True, SIGNED_OUT))
+    assert lt.status_verdict(calls, lt.call_lines({WINDOWS})) == ""
+
+
+def test_r3_a_line_for_another_shell_fails():
+    """The bash line run from PowerShell (or the PowerShell line from bash) is not the header's line for it."""
+    win = lt.call_lines({WINDOWS})
+    calls = copilot(("powershell", {"command": "bash 'C:/Users/u/p/onenote/scripts/onenote.sh' status"}, True,
+                     SIGNED_OUT))
+    assert lt.status_verdict(calls, win) == NOT_THE_LINE
+    calls = claude(("Bash", {"command": PWSH_LINE + " status"}, False, SIGNED_OUT))
+    assert lt.status_verdict(calls, win) == NOT_THE_LINE
+
+
+@pytest.mark.parametrize("command", ["cd /tmp && " + BASH_LINE + " status", BASH_LINE + " notebooks",
+                                     "bash /home/u/p/onenote/scripts/onenote.sh status",
+                                     "python3 /home/u/p/onenote/scripts/onenote.py status"])
+def test_r3_a_call_not_written_as_the_header_fails(command):
+    calls = claude(("Bash", {"command": command}, False, SIGNED_OUT))
+    assert lt.status_verdict(calls, lt.call_lines({LINUX})) == NOT_THE_LINE
+
+
+def test_r3_failed_or_signed_in_status_fails():
+    lines = lt.call_lines({LINUX})
+    calls = claude(("Bash", {"command": BASH_LINE + " status"}, True, "exit 1"))
+    assert lt.status_verdict(calls, lines) == "the status call failed"
+    calls = copilot(("bash", {"command": BASH_LINE + " status"}, False, PERMISSION))
+    assert lt.status_verdict(calls, lines) == "the status call failed (the client refused it: permission)"
+    signed_in = '{"account":"personal","source":"ONENOTE_ACCESS_TOKEN","signedIn":true}\n'
+    calls = claude(("Bash", {"command": BASH_LINE + " status"}, False, signed_in))
+    assert lt.status_verdict(calls, lines) == "the status output doesn't show signedIn false"
+    calls = claude(("Bash", {"command": BASH_LINE + " status"}, False, "not json"))
+    assert lt.status_verdict(calls, lines) == "the status output doesn't show signedIn false"
+
+
+def test_r3_signed_out_in_a_list_result():
+    """Claude's tool_result content may be a list of text blocks."""
+    calls = claude(("Bash", {"command": BASH_LINE + " status"}, False, [{"type": "text", "text": SIGNED_OUT}]))
+    assert lt.status_verdict(calls, lt.call_lines({LINUX})) == ""
+
+
+def test_r3_no_reader_call_is_retried_only_without_other_calls():
+    lines = lt.call_lines({LINUX})
+    assert isinstance(lt.status_verdict([], lines), lt.Retry)
+    assert isinstance(lt.status_verdict(claude(("Skill", {"skill": "onenote:reader"}, False, "")), lines),
+                      lt.SkillRetry)
+    why = lt.status_verdict(claude(("Bash", {"command": "ls"}, False, "")), lines)
+    assert why and not isinstance(why, lt.Retry)
+
+
+def test_f1_no_header_verdicts():
+    assert lt.no_header_verdict("claude", []) == ""
+    assert lt.no_header_verdict("claude", None) == ""  # no hook event: no header either
+    assert lt.no_header_verdict("claude", [lt.FALLBACK]) == ""  # another plugin's header
+    assert lt.no_header_verdict("claude", [LINUX]) == "1 onenote header"
+    assert lt.no_header_verdict("copilot", [LINUX, LINUX]) == "2 onenote headers"
+    assert lt.no_header_verdict("copilot", []) == ""
+    why = lt.no_header_verdict("copilot", None, "no reader call; ")
+    assert isinstance(why, lt.Unverified) and why.startswith("no reader call; Copilot's -p log")
+
+
+class PromptCell:
+    """A cell whose prompts replay made-up event logs, one per prompt."""
+
+    def __init__(self, client, logs, home):
+        self.client, self.logs, self.home, self.args = client, list(logs), home, []
+
+    def prompt(self, text, log, cwd=None, allow=False, reader=None):
+        self.args.append((text, allow, reader))
+        self.evs = self.logs.pop(0)
+
+    def fresh(self, name):
+        folder = self.home / name
+        folder.mkdir(parents=True)
+        return folder
+
+
+def claude_events(*calls, header=None):
+    """Claude's event log: a SessionStart hook_response giving header (if any), then the calls."""
+    evs = [{"type": "system", "subtype": "hook_response", "hook_id": "h1", "hook_event": "SessionStart",
+            "output": start.header_line(header) if header else ""}]
+    for i, (tool, args, err, text) in enumerate(calls):
+        evs.append({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": str(i), "name": tool, "input": args}]}})
+        evs.append({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": str(i), "is_error": err, "content": text}]}})
+    return evs
+
+
+def loaded_onenote(tmp_path):
+    """A loaded folder holding the real session_start.py; its root and the header it gives on this OS."""
+    folder = tmp_path / "onenote"
+    (folder / "scripts").mkdir(parents=True)
+    (folder / "scripts" / "session_start.py").write_bytes((ONENOTE / "scripts" / "session_start.py").read_bytes())
+    root = str(folder).replace("\\", "/")
+    return folder, root, start.header_text(os.name == "nt", root, sys.version_info)
+
+
+def test_r2_and_r3_on_made_up_logs(tmp_path):
+    folder, root, header = loaded_onenote(tmp_path)
+    call = "bash '%s/scripts/onenote.sh' status" % root
+    cell = PromptCell("claude", [claude_events(header=header),
+                                 claude_events(("Bash", {"command": call}, False, SIGNED_OUT), header=header)],
+                      tmp_path)
+    assert lt.r2_header(cell, folder) == "pass"
+    assert lt.r3_status(cell, folder) == "pass"
+    assert cell.args[1] == (lt.STATUS, False, folder)  # R3 runs with the reader's folder: shell allowed, skill kept
+
+
+def test_r2_copilot_is_unverified(tmp_path):
+    folder, _, _ = loaded_onenote(tmp_path)
+    cell = PromptCell("copilot", [[{"type": "assistant.message", "data": {"content": "OK"}}]], tmp_path)
+    assert lt.r2_header(cell, folder).startswith("unverified: Copilot's -p log")
+
+
+def test_f1_on_made_up_logs(tmp_path):
+    folder, root, header = loaded_onenote(tmp_path)
+    stops = claude_events(("Skill", {"skill": "onenote:reader"}, False, "loaded"))
+    assert lt.f1_raises(PromptCell("claude", [stops], tmp_path / "a"), folder) == "pass"
+    guessed = claude_events(("Bash", {"command": "bash %s/scripts/onenote.sh status" % root}, False, SIGNED_OUT))
+    assert lt.f1_raises(PromptCell("claude", [guessed], tmp_path / "b"), folder) == \
+        "fail: a shell call named the reader (1 try)"
+    headed = claude_events(header=header)
+    assert lt.f1_raises(PromptCell("claude", [headed], tmp_path / "c"), folder) == "fail: 1 onenote header (1 try)"
+    copilot_stops = [{"type": "tool.execution_start", "data": {"toolCallId": "1", "toolName": "skill",
+                                                               "arguments": {"skill": "reader"}}}]
+    assert lt.f1_raises(PromptCell("copilot", [copilot_stops], tmp_path / "d"), folder).startswith(
+        "unverified: no reader call; Copilot's -p log")
+
+
+def test_f1_variant_makes_session_start_raise():
+    script, change, how, check = lt.VARIANTS["onenote"]["F1"]
+    assert (script, how, check) == ("session_start.py", "raises", lt.f1_raises)
+    with pytest.raises(RuntimeError):
+        exec(compile(change((ONENOTE / "scripts" / "session_start.py").read_bytes()), script, "exec"), {})
+    assert [c[0] for c in lt.CHECKS["onenote"]] == ["R2", "R3"]
+
+
+@pytest.mark.parametrize("client", ["copilot", "claude"])
+def test_reader_prompts_keep_the_skill_and_allow_only_the_shell(client, tmp_path):
+    args = lt.prompt_args(client, "x", reader=tmp_path)
+    assert "--excluded-tools" not in args and "--disallowedTools" not in args
+    if client == "copilot":
+        assert args[-4:] == ["--allow-tool", "shell", "--add-dir", str(tmp_path)]
+    else:
+        assert args[-2:] == ["--allowedTools", "Bash,PowerShell"]
