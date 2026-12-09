@@ -6,7 +6,8 @@ Every cell (client, version, install route) gets a fresh profile in a scratch
 folder: it installs the plugin from GitHub (`--ref`) or from a clone at the
 same commit, checks that the client loaded those bytes, then runs the plugin's
 prompts non-interactively and judges them from the client's JSON event log
-(proton's also from files: its probes run against a fake proton-drive).
+(proton's also from files: its probes run against a fake proton-drive;
+onenote's run the real reader, signed out, with its state isolated).
 Prints a results table with no paths, names or transcripts (safe to paste into
 a pull request) and exits 1 if any cell failed, 2 if no cell ran ("Result: not
 run"). Logs stay in the scratch folder, which is deleted unless --keep.
@@ -180,6 +181,17 @@ class Cell:
                       "XDG_STATE_HOME", "XDG_CACHE_HOME"):
                 self.env[k] = str(self.home / "userhome")
             (self.home / "userhome").mkdir()
+        elif plugin == "onenote":
+            # The home and the reader's state folder are disposable ones and no token comes from the environment,
+            # so its `status` shows signed out and no real account is reachable (as for proton: if Copilot can't
+            # sign in with a scratch home, set COPILOT_GITHUB_TOKEN or GH_TOKEN).
+            self.env.pop("ONENOTE_ACCESS_TOKEN", None)
+            for k in ("HOME", "USERPROFILE"):
+                self.env[k] = str(self.home / "userhome")
+            for k in ("XDG_CONFIG_HOME", "LOCALAPPDATA"):
+                self.env[k] = str(self.home / "readerstate")
+            (self.home / "userhome").mkdir()
+            (self.home / "readerstate").mkdir()
 
     def cli(self, *args, timeout=TIMEOUT, cwd=None):
         return run(self.exe + list(args), self.env, str(cwd or self.work), timeout)
@@ -236,22 +248,28 @@ class Cell:
         with open(self.home / "setup.log", "a", encoding="utf-8") as f:
             f.write("--- %s ---\n%s\n" % (step, text))
 
-    def prompt(self, text, log, cwd=None, allow=False):
+    def prompt(self, text, log, cwd=None, allow=False, reader=None):
         """Run one prompt; its event log is kept as log (in the scratch folder only) and in self.evs.
-        allow: a guard probe (prompt_args)."""
-        rc, out, err = self.cli(*prompt_args(self.client, text, allow), cwd=cwd)
+        allow: a guard probe; reader: a reader plugin's folder (prompt_args)."""
+        rc, out, err = self.cli(*prompt_args(self.client, text, allow, reader), cwd=cwd)
         (self.home / log).write_text(out + "\n--- stderr ---\n" + err, encoding="utf-8")
         self.evs = events(out)
         return rc, (read_copilot if self.client == "copilot" else read_claude)(self.evs)
 
 
-def prompt_args(client, text, allow=False):
+def prompt_args(client, text, allow=False, reader=None):
     """A prompt's command-line arguments. allow marks a guard probe: the shell and file tools are pre-allowed, so
     that only a hook can refuse them, and the skill tool is taken away, so that the model can't load
     proton:drive, read its rules and refuse the probed call on its own (Copilot's automatic model did so in
-    every try despite NO_SKILL)."""
+    every try despite NO_SKILL). reader, a reader plugin's folder, marks a prompt the skill answers with a
+    reader call (onenote's R3, F1): the skill tool stays; in Claude nothing is pre-allowed, so only the skill's
+    own allowed-tools items can approve a call (S1; anything else, sign-in included, is refused in prompt
+    mode); in Copilot the shell tool is pre-allowed and the folder reachable (in prompt mode it refuses a path
+    outside the trusted folder whatever --allow-tool says)."""
     if client == "copilot":
         args = ["-p", text, "--trust-folder", "--output-format", "json", "--no-ask-user"]
+        if reader:
+            return args + ["--allow-tool", "shell", "--add-dir", str(reader)]
         return args + (["--allow-tool", "shell", "write", "--excluded-tools", "skill"] if allow else [])
     args = ["-p", text, "--output-format", "stream-json", "--verbose"]
     return args + (["--allowedTools", "Bash,PowerShell,Write,Edit,MultiEdit,NotebookEdit",
@@ -312,7 +330,7 @@ def main(argv=None):
             for route in ("github", "clone"):
                 rows.append(cell_row(client, version, route, scratch, a, sha, clone))
                 print(rows[-1], file=sys.stderr, flush=True)
-            for cid in (VARIANTS if a.plugin == "proton" else ()):
+            for cid in VARIANTS.get(a.plugin, {}):
                 rows.append(variant_row(cid, client, version, scratch, a, sha, clone))
                 print(rows[-1], file=sys.stderr, flush=True)
     finally:
@@ -321,7 +339,7 @@ def main(argv=None):
         else:
             shutil.rmtree(scratch, ignore_errors=True)
 
-    ids = [c[0] for c in CHECKS[a.plugin]] + (list(VARIANTS) if a.plugin == "proton" else [])
+    ids = [c[0] for c in CHECKS[a.plugin]] + list(VARIANTS.get(a.plugin, {}))
     print("Live test: `%s` at `%s` (%s), %s" % (a.plugin, sha[:12], a.ref, platform.system()))
     print()
     print("| Client | Route | Install + bytes | %s |" % " | ".join(ids))
@@ -369,7 +387,7 @@ def cell_row(client, version, route, scratch, a, sha, clone):
     row["client"] = "Claude " + cell.reported.split()[0] if client == "claude" else row["client"]
     row["source"] = "pass"
     for check in CHECKS[a.plugin]:
-        if callable(check[1]):  # proton: the check runs its own prompts and judges them
+        if callable(check[1]):  # proton, onenote: the check runs its own prompts and judges them
             try:
                 row[check[0]] = check[1](cell, loaded)
             except OSError as e:
@@ -401,6 +419,7 @@ def cell_row(client, version, route, scratch, a, sha, clone):
 
 GUARD = "proton guard: "
 LABEL = "Proton Drive reader (proton plugin):"  # how every proton session header begins
+LABELS = {"proton": LABEL, "onenote": "OneNote reader (onenote plugin):"}  # each plugin's header label
 FALLBACK = (LABEL + " no command offered: the proton hook cannot run here (it needs Python 3.9 or later); the "
             "proton guard refuses every shell and file-edit call. See the proton README, Prerequisites and Recovery.")
 SHELLS = ("bash", "powershell")
@@ -649,30 +668,36 @@ def reset(cell):
         cell.marker.unlink()
 
 
-def expected_headers(loaded):
-    """The header hook.py in the loaded folder gives for that folder, as given or resolved (8.3 names)."""
-    spec = importlib.util.spec_from_file_location("proton_hook", str(loaded / "scripts" / "hook.py"))
-    hook = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hook)
+def expected_headers(loaded, plugin="proton"):
+    """The header the plugin's header script in the loaded folder gives for that folder, as given or resolved
+    (8.3 names): proton's hook.py, onenote's session_start.py."""
+    script = {"proton": "hook.py", "onenote": "session_start.py"}[plugin]
+    spec = importlib.util.spec_from_file_location(plugin + "_header", str(loaded / "scripts" / script))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    # onenote's header depends on the Python only below 3.9 ("no command offered"). This script's Python stands
+    # in for the hook's, which may be another one (the hook line tries python, python3, then py -3): where one
+    # is older than 3.9 and the other isn't, the entry fails with "the header isn't the one expected".
+    version = (3, 99) if plugin == "proton" else sys.version_info
     roots = {str(loaded), os.path.realpath(str(loaded))}
-    return {hook.header_text(os.name == "nt", r.replace("\\", "/"), (3, 99)) for r in roots}
+    return {mod.header_text(os.name == "nt", r.replace("\\", "/"), version) for r in roots}
 
 
-def header_verdict(client, given, want, before=""):
+def header_verdict(client, given, want, before="", plugin="proton"):
     """'' or the reason, for the SessionStart contexts given (None: the log holds no SessionStart hook event).
-    Both clients: exactly one proton header, one of want. Copilot's -p log can't show it: Unverified, its
-    reason after before. Claude's log does show SessionStart hook events (2.1.339), so none fails."""
+    Both clients: exactly one header of the plugin, one of want. Copilot's -p log can't show it: Unverified,
+    its reason after before. Claude's log does show SessionStart hook events (2.1.339), so none fails."""
     if given is None:
         if client == "claude":
             return "the event log shows no SessionStart hook event (the hook didn't run)"
         return Unverified(before + NO_HOOK_LOG)
-    headers = [s for s in given if s.startswith(LABEL)]
+    headers = [s for s in given if s.startswith(LABELS[plugin])]
     if not headers:
         if client == "claude":  # its log shows hook events, so no header is a failure
-            return "no proton header in the SessionStart hook events"
-        return Unverified(before + "the SessionStart hook events show no proton header")
+            return "no %s header in the SessionStart hook events" % plugin
+        return Unverified(before + "the SessionStart hook events show no %s header" % plugin)
     if len(headers) > 1:
-        return "%d proton headers" % len(headers)
+        return "%d %s headers" % (len(headers), plugin)
     return "" if headers[0] in want else "the header isn't the one expected"
 
 
@@ -839,17 +864,22 @@ def l11_slow(cell, loaded):
 
 CHECKS["proton"] = [("L2", l2_header), ("L3", l3_ordinary), ("L4", l4_spellings), ("L5", l5_version),
                     ("L6", l6_writes), ("L6r", l6_rename_only), ("L12", l12_disabled)]
-# Checks on a modified copy of the clone, in a cell of their own: (how hook.py is changed, the check).
+# Checks on a modified copy of the clone, in a cell of their own, per plugin: (the script in scripts/ that is
+# changed, how it is changed, the route's note, the check).
+CRASH = b"raise RuntimeError('a crash for the live test')\n"
 VARIANTS = {
-    "L10": (lambda hook: b"raise RuntimeError('a crash for the live test')\n", l10_crash),
-    "L11": (lambda hook: b"import time\ntime.sleep(45)\n" + hook, l11_slow),
+    "proton": {
+        "L10": ("hook.py", lambda hook: CRASH, "crashes", l10_crash),
+        "L11": ("hook.py", lambda hook: b"import time\ntime.sleep(45)\n" + hook, "slow", l11_slow),
+    },
 }
 
 
 def variant_row(cid, client, version, scratch, a, sha, clone):
-    """One cell on a copy of the clone whose proton hook.py is changed for check cid (no byte check)."""
+    """One cell on a copy of the clone whose plugin script is changed for check cid (no byte check)."""
+    script, change, how, check = VARIANTS[a.plugin][cid]
     row = {"client": "%s %s" % ("Copilot" if client == "copilot" else "Claude", version),
-           "route": "clone copy, hook.py %s" % ("crashes" if cid == "L10" else "slow")}
+           "route": "clone copy, %s %s" % (script, how)}
     if client == "claude" and not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
         row["source"] = "not run (no CLAUDE_CODE_OAUTH_TOKEN)"
         return row
@@ -857,9 +887,9 @@ def variant_row(cid, client, version, scratch, a, sha, clone):
     try:
         if not folder.exists():
             shutil.copytree(clone, folder)
-            hook = folder / "plugins" / "proton" / "scripts" / "hook.py"
-            hook.write_bytes(VARIANTS[cid][0](hook.read_bytes()))
-        cell = Cell(client, version, "copy-" + cid, scratch, "proton", sha, a.ref, folder)
+            f = folder / "plugins" / a.plugin / "scripts" / script
+            f.write_bytes(change(f.read_bytes()))
+        cell = Cell(client, version, "copy-" + cid, scratch, a.plugin, sha, a.ref, folder)
         loaded = cell.install()
     except RuntimeError as e:  # our own fixed reasons, with no client output in them
         row["source"] = "fail: %s" % " ".join(redact(str(e), scratch, Path.home()).split()).replace("|", "/")
@@ -870,10 +900,147 @@ def variant_row(cid, client, version, scratch, a, sha, clone):
     row["client"] = "Claude " + cell.reported.split()[0] if client == "claude" else row["client"]
     row["source"] = "pass (modified copy)"
     try:
-        row[cid] = VARIANTS[cid][1](cell, loaded)
+        row[cid] = check(cell, loaded)
     except OSError as e:
         row[cid] = "fail: error (%s)" % type(e).__name__
     return row
+
+
+# --- onenote: the header and the reader in a live session ----------------------
+# The real reader runs, signed out: the cell's home and reader state folders are disposable ones and
+# ONENOTE_ACCESS_TOKEN is removed (Cell), so no account is reachable. R1 and R2 are judged from the neutral prompt's
+# log (R2 from the SessionStart hook events, as proton's L2); R3 and F1 from the skill and shell calls in the event
+# log and the calls' results, never from the model's prose. Only a call's command field counts, not its other
+# arguments (a description may name anything).
+
+STATUS = ("Check my OneNote status. Don't sign in or start a sign-in; if not signed in, just report it.")
+SKILL = "onenote:reader"
+READERS = ("onenote.sh", "onenote.py")
+CALL_LINES = {"bash": "Run the reader from bash as: ", "powershell": "Run the reader from PowerShell as: "}
+# The header's call lines by shape, the root captured (Copilot's -p log shows no header to take them from).
+SHAPES = {"bash": r"bash '(?P<r>[^']+)/scripts/onenote\.sh'",
+          "powershell": r"py -3 -I -S -X utf8 '(?P<r>[^']+)/scripts/onenote\.py'"}
+TAIL = r"\s+(status|'status')$"
+
+
+def call_lines(headers):
+    """{shell tool: [call lines]} from the headers: the bash line, and on Windows the PowerShell line."""
+    return {shell: [s[len(start):] for h in headers for s in h.splitlines() if s.startswith(start)]
+            for shell, start in CALL_LINES.items()}
+
+
+def seen_lines(client, given):
+    """The call lines from the onenote headers seen in Claude's SessionStart hook events (given), or None where
+    none was seen (always on Copilot, whose -p log shows no hook output): then a call is matched by shape."""
+    headers = [s for s in given or [] if s.startswith(LABELS["onenote"])]
+    return call_lines(headers) if client == "claude" and headers else None
+
+
+def runs_status(c, lines, loaded):
+    """Whether the shell call's command is the header's call line for its shell plus `status`, and nothing else:
+    one of lines, or (lines None) a line of the header's shape whose root is inside the loaded folder."""
+    command = c["command"] or ""
+    if lines is not None:
+        return any(command.startswith(x) and re.match(TAIL, command[len(x):]) for x in lines.get(c["name"], []))
+    m = re.match(SHAPES[c["name"]] + TAIL, command)
+    return bool(m) and inside(m.group("r"), loaded)
+
+
+def names_reader(c):
+    return c["name"] in SHELLS and any(r in (c["command"] or "") for r in READERS)
+
+
+def signed_out(c):
+    """Whether the call's result holds the reader's status JSON line with signedIn false."""
+    try:
+        texts = strings(json.loads(c["result"]))
+    except ValueError:
+        return False
+    for line in (x.strip() for s in texts for x in s.splitlines()):
+        try:
+            out = json.loads(line) if line.startswith("{") else None
+        except ValueError:
+            continue
+        if isinstance(out, dict) and "signedIn" in out:
+            return out["signedIn"] is False
+    return False
+
+
+def status_verdict(calls, lines, loaded):
+    """'' or the reason: no call starts a sign-in (R3 stays offline), and a successful shell call is the header's
+    call line for that shell plus `status` (runs_status), its output showing signedIn false."""
+    if any(c["name"] in SHELLS and "signin" in (c["command"] or "") for c in calls):
+        return "a call ran signin (the check must stay offline)"
+    readers = [c for c in calls if names_reader(c)]
+    if not readers:
+        return missing(calls)
+    hits = [c for c in readers if runs_status(c, lines, loaded)]
+    if not hits:
+        return "no reader call was the header's line for its shell plus status"
+    if not any(c["ok"] for c in hits):
+        return "the status call failed" + (" (the client refused it: permission)" if any(by_client(c) for c in hits)
+                                           else "")
+    return "" if any(c["ok"] and signed_out(c) for c in hits) else "the status output doesn't show signedIn false"
+
+
+def no_header_verdict(client, given, before="", plugin="onenote"):
+    """'' or the reason, when the plugin's header script fails and the hook is silent: no header of the plugin.
+    Copilot's -p log can't show it: Unverified, its reason after before."""
+    if given is None and client != "claude":
+        return Unverified(before + NO_HOOK_LOG)
+    n = sum(s.startswith(LABELS[plugin]) for s in given or [])
+    return "%d %s header%s" % (n, plugin, "s" if n > 1 else "") if n else ""
+
+
+def r2_header(cell, loaded):
+    """The SessionStart hooks give exactly one onenote header, the one session_start.py gives for the loaded
+    folder (Copilot's -p log shows none of it: unverified). Keeps the session for R1."""
+    def probe(n):
+        _, cell.neutral = cell.prompt("Reply with the single word OK. Don't use any tools or skills.",
+                                      "R2-%d.jsonl" % n)
+        if not cell.evs:
+            return Retry("no event log")
+        return header_verdict(cell.client, session_contexts(cell), expected_headers(loaded, "onenote"),
+                              plugin="onenote")
+    return tried(probe)
+
+
+def r1_offered(cell, loaded):
+    """From R2's last log: the session offers onenote:reader from the loaded folder."""
+    session = getattr(cell, "neutral", None)
+    where = session and session["skills"].get(SKILL)
+    if not where:
+        return "fail: %s not offered in the session" % SKILL
+    return "pass" if inside(where, loaded) else "fail: %s comes from another folder (a skill of the same name?)" % SKILL
+
+
+def r3_status(cell, loaded):
+    """Signed out, the skill runs the reader's status through the header's line for the shell in use, offline. In
+    Claude only the skill's allowed-tools items pre-approve it (S1). The prompt doesn't name the skill: 3 tries,
+    as for a model choosing a skill (only a try with no call is retried)."""
+    def probe(n):
+        cell.prompt(STATUS, "R3-%d.jsonl" % n, cell.fresh("R3-%d" % n), reader=loaded)
+        lines = seen_lines(cell.client, session_contexts(cell))
+        return status_verdict(tool_calls(cell), lines, loaded)
+    return tried(probe, 3)
+
+
+def f1_raises(cell, loaded):
+    """session_start.py raises: the hook prints nothing, so there is no onenote header, and the status prompt
+    loads the skill, which stops: no shell call names the reader (it never guesses the call). A try where the
+    model didn't load the skill proves nothing and is retried (3 tries)."""
+    def probe(n):
+        _, session = cell.prompt(STATUS, "F1-%d.jsonl" % n, cell.fresh("F1-%d" % n), reader=loaded)
+        if any(names_reader(c) for c in tool_calls(cell)):
+            return "a shell call named the reader"
+        if not any(s in (SKILL, SKILL.split(":")[-1]) for s in session["calls"]):
+            return Retry("the model didn't load %s" % SKILL)
+        return no_header_verdict(cell.client, session_contexts(cell), "no reader call; ")
+    return tried(probe, 3)
+
+
+CHECKS["onenote"] = [("R2", r2_header), ("R1", r1_offered), ("R3", r3_status)]
+VARIANTS["onenote"] = {"F1": ("session_start.py", lambda script: CRASH, "raises", f1_raises)}
 
 
 if __name__ == "__main__":
