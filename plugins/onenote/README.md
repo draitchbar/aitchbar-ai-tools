@@ -1,7 +1,7 @@
 # onenote — read-only OneNote for Claude Code
 
-Gives Claude Code read-only access to OneNote through Microsoft Graph. The skill is `onenote:reader`. Claude uses it
-when you mention OneNote or your notebooks, and wiki source contracts use it as their OneNote reader.
+Gives Claude Code read-only access to OneNote through Microsoft Graph. The skill is `onenote:reader`. The agent uses it
+when you mention OneNote or your notebooks, and wiki source contracts use it as their OneNote reader. Both clients get a session header that tells the skill how to call the reader ([Session header](#session-header)). GitHub Copilot CLI support is being tested and not claimed yet.
 
 What it can do: list notebooks, sections (including section groups) and pages, find pages by title, read a page or a
 whole section as text, and download a page's attachments and images.
@@ -14,6 +14,7 @@ the reader only sends HTTP GET requests to `graph.microsoft.com`.
 | Linux | Verified live: browser and device-code sign-in, `status`, `sections`, `pages` | Not yet verified live |
 | Windows 10/11 (Git Bash) | Verified live: browser sign-in, DPAPI-encrypted token, token refresh, all read commands incl. `section-export` and `files` | Not yet verified live (waiting for admin consent in the test tenant); the scope check's refusal of a broader token is verified |
 | macOS | Should work (same code path as Linux), not tested | Not tested |
+| Copilot CLI, Linux and Windows | Not claimed yet: tests pass against fakes; the live run is pending | Not claimed yet |
 
 All of it is also covered by automated tests against a fake Graph, on Linux and Windows in CI. Not yet verified
 live: sections with more than 100 pages, and byte-identity of `page.txt` with the earlier reader on real pages (the
@@ -26,11 +27,42 @@ format is pinned by tests).
 **[docs/setup.md](docs/setup.md)** walks through the setup on Windows and Linux, with a personal Microsoft account
 or a work account (through your own read-only app registration), and has the troubleshooting table. In short:
 
-- **Prerequisites:** Python 3.9+ and bash (Git Bash on Windows). PowerShell isn't needed.
-- **Install:** from your clone of this repo, `/plugin marketplace add <clone>`, then `/plugin install onenote@aitchbar-ai-tools` (user scope).
+- **Prerequisites:** Python 3.9+. Claude Code on Windows also needs Git Bash. Copilot CLI on Windows needs PowerShell 7.3+ and `py` (the python.org launcher); Windows PowerShell 5.1 isn't supported.
+- **Install:** from GitHub, in Claude Code `/plugin marketplace add draitchbar/aitchbar-ai-tools` then `/plugin install onenote@aitchbar-ai-tools`; in Copilot CLI `copilot plugin marketplace add draitchbar/aitchbar-ai-tools` then `copilot plugin install onenote@aitchbar-ai-tools`. From a clone: [setup step 1](docs/setup.md#1-install-the-plugin). The root [README](../../README.md#install) has the same commands.
 - **Account:** one per machine. A personal account needs no setup. A work account needs an app registration with only
   `Notes.Read`, and a `config.json` naming it.
-- **Sign in:** ask Claude *"check my OneNote status"*, or run `onenote.sh signin --browser` in a terminal.
+- **Sign in:** ask the agent *"check my OneNote status"*, or sign in yourself in a terminal ([setup step 3](docs/setup.md#3-sign-in)).
+
+## Session header
+
+At the start of every session, in Claude Code and in Copilot CLI alike, the plugin adds one short header to the context. It starts `OneNote reader (onenote plugin):` and says how to run the reader from each shell. The skill writes that call `{onenote}` and finds it only in this header: Copilot CLI doesn't fill in the plugin's path in the skill text, so one header serves both clients. One SessionStart hook (`scripts/session_start.py`) writes it. The hook is fail-open: if it can't run, it prints nothing and the session goes on, but then there is no header and the skill stops.
+
+| Where | Call lines in the header |
+|---|---|
+| Linux | `Run the reader from bash as: bash '<plugin folder>/scripts/onenote.sh'`, the quoting rule for bash (single quotes; a `'` inside one is written `'\''`), and the line to sign in yourself, in bash |
+| Windows | the same bash line, for a bash tool (Claude Code's Bash tool, Git Bash), with `<plugin folder>` as a drive-letter path with forward slashes (`C:/Users/<you>/...`); and `Run the reader from PowerShell as: py -3 -I -S -X utf8 '<plugin folder>/scripts/onenote.py'`, with its own quoting rule (single quotes; a `'` inside one is doubled), for PowerShell 7.3 or later (Copilot CLI's shell, Claude Code's PowerShell tool). Sign-in is the PowerShell line, in PowerShell 7 |
+
+On Windows, Copilot CLI has only PowerShell, so it uses the PowerShell line; Claude Code prefers its Bash tool and the bash line. Never run the bash line from PowerShell or the other way round.
+
+### When the header says "no command offered"
+
+The skill stops and shows the reason. What to do:
+
+| Reason in the header | What to do |
+|---|---|
+| the onenote hook's Python is X.Y and it needs 3.9 or later | install Python 3.9 or later ([prerequisites](docs/setup.md#prerequisites)), restart the client |
+| the plugin's folder path holds a quote or a control character | install or clone the plugin to a folder whose path has none, restart |
+| the plugin's folder isn't on a drive-letter path (Windows) | install or clone it below a drive letter such as `C:/Users/<you>/...`, restart |
+
+### Troubleshooting: no header, no reader
+
+The skill never guesses a path, so with no header it stops:
+- **Hooks disabled** (`disableAllHooks`, a Claude Code setting): no SessionStart hook runs, so there is no header. Turn hooks back on and restart.
+- **A Claude Code subagent** may get no SessionStart context, so the skill stops there. Ask in the main session.
+- **No Python 3.9 or later** that the hook can start (`python`, `python3` or `py -3`; Copilot CLI on Windows: `py -3` only): the hook prints nothing. See the [prerequisites](docs/setup.md#prerequisites).
+- **A plugin path the hook refuses** gives "no command offered" (table above), not silence.
+
+More in the [setup guide's troubleshooting](docs/setup.md#troubleshooting).
 
 ## Where the sign-in is stored, and what protects it
 
@@ -45,13 +77,13 @@ It's never printed, never stored in the plugin folder, and never in any git repo
 roam between Windows machines, so each machine signs in separately. A plaintext token file from the earlier
 PowerShell reader is encrypted the first time it's used.
 
-**The threat model, honestly.** Nothing stored on disk stops a program running as you, Claude included: it can run
+**The threat model, honestly.** Nothing stored on disk stops a program running as you, Claude Code and Copilot CLI included: it can run
 the reader, and on Windows it can ask DPAPI to decrypt the file just as the reader does. Encryption protects backups,
 copies of the folder and stray reads, not a process running as you. The controls that matter are:
 
 - the token can only read notes (`Notes.Read`, checked on every use),
 - the reader only sends GET requests, only to `graph.microsoft.com`,
-- Claude Code asks before any command that isn't allowlisted (sign-in always asks),
+- the client asks before any command that isn't approved (sign-in always asks; Copilot CLI asks for every call, [setup step 5](docs/setup.md#5-permissions-recommended)),
 - you can revoke access at any time (below).
 
 The `deny` rules in [setup step 5](docs/setup.md#5-permissions-recommended), which also pre-approve the read
@@ -90,7 +122,7 @@ JWT), so it is refused: the variable works with **work accounts only**, and the 
 
 ## Sign out / revoke
 
-- On this machine: `bash <clone>/plugins/onenote/scripts/onenote.sh signout`, or ask Claude to sign out of OneNote.
+- On this machine: ask the agent to sign out of OneNote, or in your own terminal run `bash '<plugin folder>/scripts/onenote.sh' signout` (on Windows in PowerShell 7: `py -3 -I -S -X utf8 '<plugin folder>/scripts/onenote.py' signout`).
 - Personal account: remove **"Microsoft Graph Command Line Tools"** at <https://account.live.com/consent/Manage>.
 - Work account: sign out of the app's sessions at <https://mysignins.microsoft.com>, or have an admin remove the
   app's consent (or delete the app registration).
