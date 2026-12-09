@@ -84,25 +84,31 @@ def test_skill_quotes_the_header():
     assert "{onenote}" in ss.header_text(False, "/x/onenote", (3, 12))
     assert 'section "%s"' % ss.README_SECTION in b
     assert ROOT not in b
+    assert "Never guess a path." in b
+    assert "Never run the bash line from PowerShell or the other way round." in b
 
 
 def test_skill_has_the_powershell_check_and_its_stop():
     b = body()
     assert PS_CHECK in b
     assert "7.3 or later" in b and "`Windows` or `Standard`" in b
-    assert "run no reader command" in b and "terminal sign-in line" in b and "setup guide" in b
+    assert "run no reader command" in b and "setup guide" in b
+    assert "followed by `signin --device` (or the command the user asked for, with its arguments)" in b
     assert "check the shell as the skill says" in ss.header_text(True, "C:/x/onenote", (3, 12))
 
 
 def test_skill_maps_launcher_names():
     assert MAPPING in body()
+    assert "give them the sign-in terminal line as in step 4 of the sign-in below, not the line for your shell" in body()
 
 
 def test_skill_sign_in_steps():
     b = body()
     for step in ("{onenote} signin --device --start", "{onenote} signin --device --wait", "run_in_background: true",
                  'mode: "async"', "`shellId`", "Never run `--wait` in the foreground", "Terminal fallback",
-                 "`signin --browser`"):
+                 "`signin --browser`", "start no second `--wait`", "never start `--wait`",
+                 "the line that the header's \"Sign-in in the user's own terminal:\" line names",
+                 "on Windows the PowerShell line in PowerShell 7 (never cmd.exe), even when you use the Bash tool"):
         assert step in b
     assert b.index("--device --start") < b.index("--device --wait") < b.index("Terminal fallback")
 
