@@ -3,8 +3,8 @@ and its hook lines (plugins/onenote/hooks/hooks.json), plus the reader's
 direct launch and the quoting matrix (plan 3.6).
 
 session_start.py is unit tested in process. The real hooks.json strings run
-under sh, bash and pwsh with stand-in interpreters (tests/proton/shim.py, as
-the proton hook lines' tests use them) in a Claude-like and a Copilot-like
+under sh, bash and pwsh with stand-in interpreters (tests/onenote/shim.py)
+in a Claude-like and a Copilot-like
 environment: one both-keys header, or, on any failure, nothing and exit 0
 (the header is fail-open)."""
 
@@ -12,6 +12,7 @@ import argparse
 import ast
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -20,9 +21,10 @@ import subprocess
 import sys
 
 import pytest
-from conftest import IS_WIN, REPO, Result, posix
+from pathlib import Path
+
+from conftest import BASH, IS_WIN, REPO, SH, Result, _env, posix
 from conftest import pwsh as need_pwsh
-from test_proton_e2e import PWSH, Lines, Shims, copilot_env
 
 PLUGIN = REPO / "plugins" / "onenote"
 PLUGIN_P = posix(PLUGIN)
@@ -33,6 +35,8 @@ HOOKS_RAW = HOOKS_FILE.read_bytes()
 HOOKS = json.loads(HOOKS_RAW.decode("utf-8"))
 HOOK = HOOKS["hooks"]["SessionStart"][0]["hooks"][0]
 ECHO = REPO / "tests" / "onenote" / "argv_echo.py"
+SHIM = REPO / "tests" / "onenote" / "shim.py"
+PWSH = shutil.which("pwsh")
 
 _spec = importlib.util.spec_from_file_location("onenote_session_start", str(START))
 ss = importlib.util.module_from_spec(_spec)
@@ -51,6 +55,15 @@ REFUSED = "OneNote reader (onenote plugin): no command offered: %s. Don't run th
 def need(shell):
     if shell == "pwsh":
         need_pwsh()
+
+
+def win_py():
+    """The py launcher on Windows. Missing: a failure in CI (plan 3.6: the
+    PowerShell line's py -3 is tested there, never dropped), else None."""
+    p = shutil.which("py")
+    if not p and "CI" in os.environ:
+        pytest.fail("py not found on PATH in CI on Windows")
+    return p
 
 
 # --- header_text, header_line, main --------------------------------------------------
@@ -187,8 +200,9 @@ def test_hooks_json():
     assert set(HOOK) == {"type", "shell", "timeout", "command", "powershell"}
     assert (HOOK["type"], HOOK["shell"], HOOK["timeout"]) == ("command", "bash", 10)
     c, p = HOOK["command"], HOOK["powershell"]
-    assert "for c in python python3 'py -3'; do $c -I -S -X utf8 \"${CLAUDE_PLUGIN_ROOT}/scripts/session_start.py\" " \
-           "2>/dev/null && break; done; exit 0" in c and c.endswith("; exit 0")
+    assert c == "[ -n \"${CLAUDE_PLUGIN_ROOT}\" ] || exit 0; for c in python python3 'py -3'; do " \
+        "o=$($c -I -S -X utf8 \"${CLAUDE_PLUGIN_ROOT}/scripts/session_start.py\" 2>/dev/null) && " \
+        "{ printf '%s\\n' \"$o\"; break; }; done; exit 0"
     assert "'-3', '-I', '-S', '-X', 'utf8', \"$env:CLAUDE_PLUGIN_ROOT/scripts/session_start.py\"" in p
     assert p.startswith("trap { exit 0 }; ") and p.endswith("; exit 0")
     assert "[Console]::Out.Write($o)" in p and "$p.ExitCode -eq 0" in p
@@ -199,6 +213,98 @@ def test_hooks_json():
 
 
 # --- the real lines, with stand-ins ---------------------------------------------------------
+
+# A developer's Copilot session must not leak into the runs: the Claude-like
+# runs have only CLAUDE_PLUGIN_ROOT.
+NO_COPILOT = {"COPILOT_CLI": None, "COPILOT_PLUGIN_ROOT": None, "COPILOT_HOOK_DIR": None}
+GIT_USR = Path(BASH).parent.parent / "usr" / "bin"
+SYSTEM32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+# On Windows, Git Bash started from a native program parses its own command
+# line (conftest.py); sh or bash and their arguments go through a
+# NUL-separated file instead, read by this driver, started by Git's launcher
+# (BASH) as the clients start hooks.
+_DRIVER = 'mapfile -d "" -t a < "$1"; exec "${a[@]}"\n'
+_seq = itertools.count()
+
+
+def copilot_env(root):
+    """A Copilot-like environment: Copilot sets CLAUDE_PLUGIN_ROOT too."""
+    return {"CLAUDE_PLUGIN_ROOT": str(root), "COPILOT_CLI": "1", "COPILOT_PLUGIN_ROOT": str(root),
+            "COPILOT_HOOK_DIR": str(Path(root) / "hooks")}
+
+
+class Lines:
+    """Runs a hook line in sh, bash or pwsh."""
+
+    def __init__(self, d):
+        self.d = d
+        self.driver = d / "driver.sh"
+        self.driver.write_bytes(_DRIVER.encode())
+
+    def __call__(self, shell, script, data=b"", env=None):
+        f = None
+        if shell == "pwsh":
+            argv = [PWSH, "-NoProfile", "-NonInteractive", "-Command", script]
+        else:
+            exe = {"sh": SH, "bash": BASH}[shell]
+            u = GIT_USR / Path(exe).name
+            if IS_WIN and u.is_file():
+                exe = str(u)
+            argv = [exe, "-c", script]
+            if IS_WIN:
+                f = self.d / ("a%d" % next(_seq))
+                f.write_bytes(b"".join(a.encode("utf-8") + b"\0" for a in [posix(exe)] + argv[1:]))
+                argv = [BASH, posix(self.driver), posix(f)]
+        e = dict(NO_COPILOT)
+        e.update(env or {})
+        try:
+            r = subprocess.run(argv, input=data, capture_output=True, env=_env(e), timeout=120)
+        finally:
+            if f is not None and f.exists():
+                f.unlink()
+        return Result(r.returncode, r.stdout, r.stderr)
+
+
+class Shims:
+    """Folders of stand-in interpreters (tests/onenote/shim.py) and PATHs
+    with no real Python."""
+
+    def __init__(self, d):
+        self.d = d
+        self.dirs = {}
+        if not IS_WIN:
+            self.tools = d / "tools"
+            self.tools.mkdir()
+            for b in ("sh", "mkdir"):
+                os.symlink(shutil.which(b), str(self.tools / b))
+
+    def dir(self, names, shell):
+        """Wrappers under these names: sh scripts, or py.cmd for pwsh on
+        Windows."""
+        win = IS_WIN and shell == "pwsh"
+        key = (tuple(names), win)
+        if key not in self.dirs:
+            d = self.d / ("py%d" % len(self.dirs))
+            d.mkdir()
+            for n in names:
+                if win:
+                    (d / (n + ".cmd")).write_bytes(('@"%s" -I -S "%s" "%%~f0" %%*\r\n' % (sys.executable, SHIM)).encode())
+                else:
+                    (d / n).write_bytes(("#!/bin/sh\nexec '%s' -I -S '%s' \"$0\" \"$@\"\n"
+                                         % (posix(sys.executable), posix(SHIM))).encode())
+                    os.chmod(str(d / n), 0o755)
+            self.dirs[key] = str(d)
+        return self.dirs[key]
+
+    def path(self, shell, names=()):
+        parts = [self.dir(names, shell)] if names else []
+        if IS_WIN:
+            # Never System32 for sh or bash: it holds WSL's bash.exe.
+            parts.append(SYSTEM32 if shell == "pwsh" else str(GIT_USR))
+        else:
+            parts.append(str(self.tools))
+        return os.pathsep.join(parts)
+
 
 @pytest.fixture(scope="module")
 def lines(tmp_path_factory):
@@ -257,8 +363,8 @@ def silent(r):
 def env_for(shims, shell, root, client="claude", names=ALL, shim="real", **modes):
     e = {"CLAUDE_PLUGIN_ROOT": posix(root)} if client == "claude" else copilot_env(posix(root))
     e["PATH"] = shims.path(shell, names)
-    e["PROTON_SHIM"] = shim
-    e.update({"PROTON_SHIM_" + k: v for k, v in modes.items()})
+    e["ONENOTE_SHIM"] = shim
+    e.update({"ONENOTE_SHIM_" + k: v for k, v in modes.items()})
     return e
 
 
@@ -301,7 +407,7 @@ def test_bash_loop_skips_failing(lines, shims, tmp_path, shell, modes, used):
     next, in onenote.sh's order, and stops at the first that exits 0."""
     log = tmp_path / "log"
     e = env_for(shims, shell, PLUGIN, **modes)
-    e["PROTON_SHIM_LOG"] = str(log)
+    e["ONENOTE_SHIM_LOG"] = str(log)
     r = run_hook(lines, shell, e)
     assert header_of(r) == ss.header_text(IS_WIN, PLUGIN_P, sys.version_info)
     starts = [ln.split(" ")[0] for ln in log.read_text(encoding="utf-8").splitlines()]
@@ -310,11 +416,12 @@ def test_bash_loop_skips_failing(lines, shims, tmp_path, shell, modes, used):
 
 
 @pytest.mark.parametrize("shell", SHELLS)
-@pytest.mark.parametrize("case", ["copilot-only", "no-python", "all-fail", "raises", "missing"])
+@pytest.mark.parametrize("case", ["copilot-only", "no-python", "all-fail", "prints-then-fails", "raises", "missing"])
 def test_silent_fail_open(lines, shims, plugins, shell, case):
     """CLAUDE_PLUGIN_ROOT unset (only Copilot's variables), no interpreter,
-    every candidate failing, session_start.py raising or missing: nothing on
-    stdout, exit 0."""
+    every candidate failing, every candidate printing and then failing (the
+    bash loop drops a failed run's output, the pwsh line checks the exit
+    code), session_start.py raising or missing: nothing on stdout, exit 0."""
     need(shell)
     if case == "copilot-only":
         e = dict(env_for(shims, shell, PLUGIN, "copilot"), CLAUDE_PLUGIN_ROOT=None)
@@ -322,6 +429,8 @@ def test_silent_fail_open(lines, shims, plugins, shell, case):
         e = env_for(shims, shell, PLUGIN, names=())
     elif case == "all-fail":
         e = env_for(shims, shell, PLUGIN, shim="store")
+    elif case == "prints-then-fails":
+        e = env_for(shims, shell, PLUGIN, shim="out", OUT=b"partial\n".hex(), RC="1")
     else:
         e = env_for(shims, shell, plugins(case), "copilot")
     silent(run_hook(lines, shell, e))
@@ -340,18 +449,18 @@ def _direct(argv, tmp_path):
     return Result(r.returncode, r.stdout, r.stderr), st
 
 
-def _launchers():
-    out = [("current", [sys.executable])]
-    if IS_WIN and shutil.which("py"):
-        out.append(("py-3", [shutil.which("py"), "-3"]))
-    return out
-
-
-@pytest.mark.parametrize("name,exe", _launchers(), ids=[n for n, _ in _launchers()])
-def test_direct_launch(tmp_path, name, exe):
+@pytest.mark.parametrize("name", ["current"] + (["py-3"] if IS_WIN else []))
+def test_direct_launch(tmp_path, name):
     """onenote.py started as the PowerShell line starts it, from an unrelated
     folder with isolated state: status works offline and creates nothing;
-    an unknown command is rc 1."""
+    an unknown command is rc 1. py -3 on Windows (a failure in CI if
+    missing)."""
+    exe = [sys.executable]
+    if name == "py-3":
+        py = win_py()
+        if not py:
+            pytest.skip("py not on PATH")
+        exe = [py, "-3"]
     script = PLUGIN_P + "/scripts/onenote.py"
     r, st = _direct(exe + ["-I", "-S", "-X", "utf8", script, "status"], tmp_path)
     assert r.rc == 0, r
@@ -448,19 +557,19 @@ def test_quoting_bash(run, echo_plugin, tmp_path):
 
 def test_quoting_pwsh(shims, echo_plugin, tmp_path):
     """The header's PowerShell line and rule, in a UTF-8 .ps1 under pwsh 7:
-    every value arrives byte-equal. py -3 where it exists (Windows), else a
-    stand-in py (Linux) or the current interpreter."""
+    every value arrives byte-equal. py -3 on Windows (a failure in CI if
+    missing, else the current interpreter), a stand-in py elsewhere."""
     need_pwsh()
     script = "'%s/scripts/onenote.py'" % posix(echo_plugin)
     env = dict(os.environ)
-    if IS_WIN and shutil.which("py"):
+    if IS_WIN and win_py():
         call = "py -3 -I -S -X utf8 " + script
     elif IS_WIN:
         call = "& %s -I -S -X utf8 %s" % (ps_q(sys.executable), script)
     else:
         call = "py -3 -I -S -X utf8 " + script
         env["PATH"] = shims.path("pwsh", ("py",))
-        env["PROTON_SHIM"] = "real"
+        env["ONENOTE_SHIM"] = "real"
     f = tmp_path / "call.ps1"
     f.write_bytes((call + " " + " ".join(ps_q(v) for v in VALUES) + "\n").encode("utf-8"))
     r = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-File", str(f)], cwd=str(tmp_path), env=env,
