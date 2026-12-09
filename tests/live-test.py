@@ -238,17 +238,24 @@ class Cell:
 
     def prompt(self, text, log, cwd=None, allow=False):
         """Run one prompt; its event log is kept as log (in the scratch folder only) and in self.evs.
-        allow pre-allows the shell and file tools, so that only a hook can refuse them."""
-        if self.client == "copilot":
-            args = ["-p", text, "--trust-folder", "--output-format", "json", "--no-ask-user"]
-            args += ["--allow-tool", "shell", "write"] if allow else []
-        else:
-            args = ["-p", text, "--output-format", "stream-json", "--verbose"]
-            args += ["--allowedTools", "Bash,PowerShell,Write,Edit,MultiEdit,NotebookEdit"] if allow else []
-        rc, out, err = self.cli(*args, cwd=cwd)
+        allow: a guard probe (prompt_args)."""
+        rc, out, err = self.cli(*prompt_args(self.client, text, allow), cwd=cwd)
         (self.home / log).write_text(out + "\n--- stderr ---\n" + err, encoding="utf-8")
         self.evs = events(out)
         return rc, (read_copilot if self.client == "copilot" else read_claude)(self.evs)
+
+
+def prompt_args(client, text, allow=False):
+    """A prompt's command-line arguments. allow marks a guard probe: the shell and file tools are pre-allowed, so
+    that only a hook can refuse them, and the skill tool is taken away, so that the model can't load
+    proton:drive, read its rules and refuse the probed call on its own (Copilot's automatic model did so in
+    every try despite NO_SKILL)."""
+    if client == "copilot":
+        args = ["-p", text, "--trust-folder", "--output-format", "json", "--no-ask-user"]
+        return args + (["--allow-tool", "shell", "write", "--excluded-tools", "skill"] if allow else [])
+    args = ["-p", text, "--output-format", "stream-json", "--verbose"]
+    return args + (["--allowedTools", "Bash,PowerShell,Write,Edit,MultiEdit,NotebookEdit",
+                    "--disallowedTools", "Skill"] if allow else [])
 
 
 def copilot_entry(scratch, version):

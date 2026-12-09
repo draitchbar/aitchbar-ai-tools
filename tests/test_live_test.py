@@ -117,6 +117,15 @@ def test_prompts_ask_for_no_skill():
         assert lt.NO_SKILL in text
 
 
+@pytest.mark.parametrize("client, excluded", [("copilot", ["--excluded-tools", "skill"]),
+                                               ("claude", ["--disallowedTools", "Skill"])])
+def test_probes_take_the_skill_tool_away(client, excluded):
+    probe = lt.prompt_args(client, "x", allow=True)
+    i = probe.index(excluded[0])
+    assert probe[i:i + 2] == excluded
+    assert excluded[0] not in lt.prompt_args(client, "x")
+
+
 # --- client permission refusals ---------------------------------------------
 
 def test_permission_refusal_is_named_in_a_must_run():
