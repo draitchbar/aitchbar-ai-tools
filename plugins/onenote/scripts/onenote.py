@@ -1,7 +1,9 @@
 """onenote.py: read-only OneNote access through Microsoft Graph.
 
 Run only through onenote.sh (the launcher), which finds Python 3.9 or later
-and turns Git Bash's path conversion off. Commands: USAGE below. Output is
+and turns Git Bash's path conversion off, or directly as
+`<py> -I -S -X utf8 onenote.py` (PowerShell on Windows: `py -3`; no version
+check). Commands: USAGE below. Output is
 compact JSON on stdout (sign-in prints plain text); errors go to stderr as
 "onenote: <message>" with exit code 1.
 
