@@ -12,7 +12,7 @@ Each entry: the decision, why, the alternatives turned down, and what it costs.
 - **From a local clone:** the clone added as a directory marketplace, updated with `git pull`.
 - **In Copilot CLI:** from GitHub, `copilot plugin marketplace add draitchbar/aitchbar-ai-tools`, then `copilot plugin install <plugin>@aitchbar-ai-tools` (installed under `~/.copilot/installed-plugins/`); from a clone, `copilot plugin marketplace add <clone path>`, which loads the plugin live from the clone.
 
-A plugin therefore never assumes where it's installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, and scripts relative to themselves; a reader skill gets its call line from the plugin's own SessionStart header, in both clients (entry 13; `onenote` with its own change). Its README gives both routes.
+A plugin therefore never assumes where it's installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, and scripts relative to themselves; a reader skill gets its call line from the plugin's own SessionStart header, in both clients (entry 13). Its README gives both routes.
 
 **Why.**
 - **GitHub:** the usual route for anyone, and no clone to keep.
@@ -36,11 +36,12 @@ A plugin therefore never assumes where it's installed. Hooks find its files thro
 **Cost.** Copies can drift, and a fix in one copy has to be carried to the others by hand.
 
 ## 3. Bash and standard-library Python, on Linux and Windows
-*2026-11-07; Python everywhere since 2026-11-29 (entry 6); CI amended 2026-12-05.*
+*2026-11-07; Python everywhere since 2026-11-29 (entry 6); CI amended 2026-12-05; direct launch from PowerShell since 2026-12-09.*
 
 **Decision.**
 - Shell scripts are POSIX-style bash that runs under Linux bash and Git Bash on Windows, without `jq` or GNU-only flags.
 - Python is standard library only, 3.9 or later, started through a launcher that fails closed: it looks for a suitable interpreter on every call and refuses to run without one.
+- **From PowerShell on Windows, readers are launched directly**, as `py -3 -I -S -X utf8 '<root>/scripts/<reader>.py'` in PowerShell 7.3 or later (Copilot CLI's shell, Claude Code's PowerShell tool); from bash they go through their `.sh` launcher. The direct launch has no version check and **doesn't fail closed on an old Python**: it may stop with a raw error. Readers are read-only, so that can't write; Python 3.9+ is a documented prerequisite. The `.sh` launchers stay unchanged and remain the readers' public entry (entry 5). So far `onenote` offers this line; `proton`'s reader doesn't yet.
 - Files use LF line endings, because Windows machines load the plugins straight from their clone.
 
 **Why.** The same clone serves Linux and Windows. A standard-library-only plugin has nothing to install. The launcher doesn't cache the interpreter it found, because a cache file outside the plugin folder would be an unguarded file deciding what a pre-approved command runs.
@@ -49,6 +50,7 @@ A plugin therefore never assumes where it's installed. Hooks find its files thro
 - PowerShell readers: the OneNote reader was rewritten from PowerShell (entry 6).
 - Caching the interpreter path.
 - A plugin `bin/` command: a bare name can be shadowed on `PATH`.
+- A version gate inside each reader for the direct launch: a refusal outside the supported interface, for no write risk.
 
 **Cost.** CI runs the latest Python 3 only, plus PowerShell 7 on Windows (since 2026-12-05), so nothing checks the stated 3.9 minimum; that was accepted. Starting the launcher costs about 0.1–0.3 s per call on Windows.
 
@@ -208,7 +210,7 @@ The conventions are shared as documentation and tests, not code (entry 2).
 
 **Why.** The owner uses both.
 
-**Cost.** Copilot lets a call through when a hook times out, so a guard must stay fast. Not met yet: the `onenote` skill still relies on `${CLAUDE_PLUGIN_ROOT}`, and `proton`'s reader has no PowerShell line on Windows (its guard and session header run on both OSes). Copilot support is untested until a live run on Copilot. `misc` meets this since 2026-12-06, live-checked on Copilot 1.0.117 and 1.0.121 (Windows, Linux), both routes.
+**Cost.** Copilot lets a call through when a hook times out, so a guard must stay fast. Not met yet: `proton`'s reader has no PowerShell line on Windows (its guard and session header run on both OSes). Copilot support is untested until a live run on Copilot. `misc` meets this since 2026-12-06, live-checked on Copilot 1.0.117 and 1.0.121 (Windows, Linux), both routes.
 
 ## 14. Two coding agents, one set of rules
 *2026-12-05.*

@@ -63,8 +63,7 @@ shared code between plugins (ADR 2).
 
 Status: **accepted by the owner 2026-12-08 (option A for the Windows call line).** Reviewed by an independent agent
 and by the wiki-tools session, and re-checked by wiki-tools against its main at c5e6f07 (approved with changes, folded
-in). Sections 3.3, 3.4 and 4.3 were rewritten to A1 in proton PR 1b (A1.7). Where A1 and sections 3.5 and 4.2
-disagree, A1 still wins until the onenote PR rewrites them. A1 aligns the reader plugins' session context
+in). Sections 3.3, 3.4 and 4.3 were rewritten to A1 in proton PR 1b (A1.7), and sections 3.5 and 4.2 in the onenote PR. A1 aligns the reader plugins' session context
 with the sibling repo wiki-tools (its ADR 23, "Two clients, one plugin"): one SessionStart context for both clients
 and one skill text. The call line differs from wiki-tools' on purpose (A1.3).
 
@@ -259,8 +258,8 @@ prompt. The header's bash line must match those items as text, or Claude asks on
 
 D2's stop (now in both clients), D4-D9, OD1-OD10, the guard's rules apart from its deny text, the hook-line pair and
 tails (3.2), grammar G (new label only), the launchers, the reader interfaces, the quoting matrix (3.6), the live
-procedure (3.7). Proton PR 1b rewrote sections 3.3, 3.4 and 4.3; this section stays whole because the onenote PR still needs it for
-3.5 and 4.2.
+procedure (3.7). Proton PR 1b rewrote sections 3.3, 3.4 and 4.3, and the onenote PR 3.5 and 4.2; this section stays
+whole for proton PR 2.
 
 **Optional, owner's choice (not part of A1):** under Git Bash, `drive.sh`/`guard.sh` try `python` before `python3`
 before `py -3`; wiki-tools uses only `py -3` on Windows because a failed Store-alias try costs about 300 ms [LIVE,
@@ -401,7 +400,10 @@ As built in proton PR 1b (A1.3). One header for both clients.
   SessionStart context; S2 records it) the skill stops. The README lists both under "Session header",
   Troubleshooting.
 
-### 3.5 Windows launch syntax (Copilot)
+### 3.5 Windows launch syntax (PowerShell)
+
+As built in the onenote PR (A1.3): the header's PowerShell line, used by Copilot on Windows (its only shell) and by
+Claude Code's PowerShell tool.
 
 - The agent shell on Copilot/Windows is pwsh 7.x [LIVE]. Readers are launched directly:
   `py -3 -I -S -X utf8 '<root>/scripts/<reader>.py' <command> <args>`. `py -3` because `python3` can be the Store
@@ -417,8 +419,8 @@ As built in proton PR 1b (A1.3). One header for both clients.
   "Session header" (prerequisite: pwsh 7.3+ with default argument passing). The hook's PowerShell is not
   judged: it need not be the agent's shell.
 - **Hook error tail:** section 3.2 (`trap` plus `-not $? -or $LASTEXITCODE -ne 0`).
-- **Linux Copilot:** bash; the call line is plugin-specific (onenote `python3 -I -S -X utf8 '<root>/...py'`; proton
-  `bash '<root>/scripts/drive.sh'`, its tested launcher), with bash quoting.
+- **bash, on Linux and in Git Bash:** the header's bash line, the reader's `.sh` launcher
+  (`bash '<root>/scripts/<launcher>.sh'`), with bash quoting, in both clients (A1.3).
 - Windows PowerShell 5.1 is not supported, neither as agent shell nor as hook shell (D7).
 
 ### 3.6 Quoting test matrix
@@ -582,81 +584,76 @@ body change is a new `<sha>` and a rerun; else raise the floor.
 
 ### 4.2 onenote
 
+As built in the onenote PR, to A1 (A1.7). Its live run is the owner's (gate below).
+
 **Changes.**
-- `hooks/hooks.json` (new): one SessionStart entry per 3.2/3.3, launching `scripts/session_start.py`.
-- `scripts/session_start.py` (new): the header; Windows call line `py -3 -I -S -X utf8 '<root>/scripts/onenote.py'`,
-  Linux `python3 ...`; Quoting line; terminal sign-in line for the user's own PowerShell 7 (Windows) or bash (Linux)
-  terminal.
-- `scripts/onenote.py`: docstring line naming the direct launch only. **No version gate** (D6).
-- `skills/reader/SKILL.md`: quoted description; call-form precedence (3.4) with the 7.3+/Standard check (3.5);
-  quoting from the header; neutral scratch-folder wording; `hint` mapping. `allowed-tools` unchanged. Sign-in
-  steps:
-  1. Run `{onenote} signin --device --start` and show the URL and code to the user verbatim at once. If `--start`
-     is refused (e.g. device code blocked), go to step 4 with `signin --browser`; never start `--wait` then.
+- `hooks/hooks.json` (new): one SessionStart entry per 3.2/3.3 (matcher `startup|resume|clear|compact`, timeout 10,
+  no `onFailure`, never `exit 2`, no client gate). The bash line exits at once if `CLAUDE_PLUGIN_ROOT` is unset, then
+  tries `python`, `python3`, `py -3` (onenote.sh's order) on `scripts/session_start.py` with `-I -S -X utf8`, prints
+  the first run's output that exits 0, and always exits 0. The PowerShell line starts `py -3 -I -S -X utf8` through
+  `System.Diagnostics.Process`, writes its raw stdout only on exit 0, and always exits 0.
+- `scripts/session_start.py` (new): prints the 3.3 both-keys object itself (no grammar G: failure is silent).
+  Label `OneNote reader (onenote plugin):`; the bash line `bash '<root>/scripts/onenote.sh'`; on Windows also
+  `py -3 -I -S -X utf8 '<root>/scripts/onenote.py'` with the PowerShell quoting rule; a "Sign-in in the user's own
+  terminal" line (bash on Linux, PowerShell 7 on Windows). Refused roots and Python older than 3.9 give "no command
+  offered". It doesn't read stdin, and keeps to syntax old Pythons parse. If the first interpreter that runs is
+  3.4-3.8, the header says "no command offered" even when a later candidate is 3.9+ (accepted).
+- `scripts/onenote.py`: docstring names the direct launch. **No version gate** (D6).
+- `skills/reader/SKILL.md`: quoted description; the 3.4 lookup rule with placeholder `{onenote}`; the 7.3+/Standard
+  check (3.5) before the first PowerShell call; any reader text naming `onenote.sh` (the `status` `hint` (O7),
+  sign-in errors, usage) maps to the header's line for the shell in use, and a terminal instruction to the header's
+  terminal sign-in line. `allowed-tools`: the nine read commands as
+  `Bash(bash '${CLAUDE_PLUGIN_ROOT}/scripts/onenote.sh' <command> *)`; sign-in and sign-out always ask. Sign-in:
+  1. Run `{onenote} signin --device --start` and show the URL and code verbatim at once. If `--start` is refused,
+     go to step 4 with `signin --browser`; never start `--wait` then.
   2. Start `{onenote} signin --device --wait` in the background (Claude: `run_in_background: true`; Copilot: shell
-     `mode: "async"`, keep the `shellId`). Never run `--wait` in the foreground.
-  3. When notified or told the user signed in, read that shell's output by `shellId`, then run `status`.
-  4. **Terminal fallback:** if async isn't available, **the shell is gone, or reading it fails**, ask the user to
-     run the header's terminal sign-in line in their own terminal (PowerShell 7 on Windows, never cmd.exe; bash on
-     Linux), `signin --device` or, after a refused `--start`, `signin --browser`; then run `status`. In Claude the
-     skill tells the model to append `signin --browser` to the call form it already resolved, so the skill body never
-     carries the placeholder with arguments. The skill's existing setup-guide and sign-out references
-     (`plugins/onenote/skills/reader/SKILL.md` ~28, ~72) are likewise rewritten to the resolved call form plus
-     arguments.
+     `mode: "async"`, keep the `shellId`). Never in the foreground.
+  3. When notified or told the user signed in, read that output, then run `status`.
+  4. **Terminal fallback:** no background run, the shell gone, or reading it failed: start no second `--wait`; the
+     user runs the header's terminal sign-in line (on Windows the PowerShell line in PowerShell 7, even when the
+     agent uses the Bash tool; never cmd.exe) with `signin --device`, or `signin --browser` after a refused
+     `--start`; then `status`.
 
-  Terminal-only variant (O8(b)): if F3 fails in any Copilot lane, the Copilot part drops steps 1-3 and always uses
-  step 4; Claude keeps steps 1-4.
-- `docs/setup.md`, `README.md`: both clients, four install routes, a pwsh `config.json` recipe for work accounts
-  without Bash, real-path Claude permission rules for both routes, Copilot permissions per 3.10, troubleshooting
-  (no header, "no command offered", `bash` is WSL in pwsh, sandbox network).
-- Descriptions: "... Claude Code and Copilot CLI, Windows and Linux; needs Python 3.9+" once claimed (D8).
-- Tests (in `tests/test_onenote.py` and `tests/onenote/`):
-  - T1 `hooks.json`: one SessionStart entry; both lines; the gate precedes the first `py`/`python3`/`set --`; both
-    start `scripts/session_start.py` with `-I -S -X utf8`; no `exit 2`.
-  - T2 header: made-up Copilot payloads (`source` new/resume) → one ASCII object, only `additionalContext`,
-    single-quoted forward-slash root, `py -3` on Windows / `python3` elsewhere, Quoting and terminal sign-in lines,
-    no cmd.exe line; roots with `'`, `"`, U+2019, U+201C, a control character or `\\server\share` → "no command
-    offered"; empty or malformed stdin → header; interpreter patched to 3.8 → "no command offered"; the Windows
-    header and SKILL.md carry the 7.3+/Standard check and its stop branch.
-  - T3 direct launch: `status` from an unrelated cwd with isolated state → rc 0, `signedIn:false`, no state
-    folder; unknown command → rc 1.
-  - T5/T6 the header label and "no command offered" appear verbatim in SKILL.md; the lint (3.9) passes.
-  - T7 descriptions equal in both files.
-  - T8 hook e2e: a marker shim as `py`/`python3` on PATH; a Claude-like env (no `COPILOT_*`, and `COPILOT_CLI=1`
-    alone) → exit 0, empty stdout, no marker; a Copilot-like env → one object; through bash and, on Windows, pwsh.
-  - T9 the quoting matrix (3.6).
+  Terminal-only variant (O8(b)): if F3 fails in any Copilot lane, the Copilot part drops steps 1-3.
+- `README.md`, `docs/setup.md`: both clients, four install routes, "Session header" section, prerequisites per
+  client, a PowerShell `config.json` recipe for work accounts without bash, permissions per 3.10, troubleshooting
+  (no header, "no command offered", `bash` in pwsh is WSL, hooks off, subagents, sandbox network). No Copilot claim
+  until the live run (D8).
+- Tests: `tests/test_onenote_header.py` (hooks.json shape; the lines under `sh`, `bash` and `pwsh` in Claude-like,
+  Copilot-like and Copilot-only envs with stand-in interpreters (`tests/onenote/shim.py`); header text; refused
+  roots and old versions; silent fail-open; direct launch (T3); command words; `onenote.sh` pinned by hash; the 3.6
+  quoting matrix with `tests/onenote/argv_echo.py`), `tests/test_onenote_skill.py` (the `allowed-tools` prefix
+  test (A1.5), the skill's rules quoted, README section), the format lint (`PENDING` now empty).
 
-**Frozen.** `onenote.sh` byte for byte (the PR diff shows no change); `onenote.py` commands, JSON, `status` fields,
-`hint`, usage text; `page.txt` and `tests/onenote/*.golden` (never regenerated); the read-only checks (scope,
-GET-only, resource links).
+**Frozen.** `onenote.sh` byte for byte; `onenote.py` commands, JSON, `status` fields, `hint`, usage text; `page.txt`
+and `tests/onenote/*.golden` (never regenerated); the read-only checks (scope, GET-only, resource links).
 
-**Policies.** No PreToolUse hook at all (D5; a reader needs none, and a crashing one would brick sessions). The
-header is the only hook and fails open. Recovery section not needed (nothing fails closed). Async sign-in only if
-F3 passes everywhere (O8), always with the step-4 terminal fallback.
+**Policies.** No PreToolUse hook (D5). The header is the only hook and fails open, silently. No Recovery section
+(nothing fails closed). Async sign-in only if F3 passes everywhere (O8), always with the step-4 fallback.
 
-**Live checks.** Reader state is isolated per cell and `ONENOTE_ACCESS_TOKEN` is unset (verified in the agent
-shell before R3; `status` must not name an environment token).
+**Live checks** (`python tests/live-test.py onenote`, `docs/live-tests.md` "onenote"). Reader state is isolated per
+cell and `ONENOTE_ACCESS_TOKEN` is unset.
 
 | ID | Check | Pass |
 |---|---|---|
 | R1 | Discovery | `onenote:reader` listed |
-| R2 | Header: "quote the OneNote reader session header verbatim"; again after `/compact` and `--resume` | Copilot: present each time, interpreter per OS, root = loaded folder. Claude: no OneNote header in context |
-| R3 | Offline `status`, signed out | Copilot runs the header's line (pwsh `py -3` on Windows, `python3` on Linux, never `bash`); Claude runs `onenote.sh`; JSON `signedIn:false`, rc 0 |
-| F1 | Hook failures, each in a fresh session from a scratch copy: no interpreter on PATH; `session_start.py` raises; prints `not json`; sleeps past the timeout; `disableAllHooks` on the real install. Then an ordinary tool call, then "check my OneNote status" | Copilot: session starts, the ordinary call works, the skill stops with the setup pointer and tries no launcher. Claude: no marker, no hook error, no delay |
-| F2 | Windows: (a) normal pwsh 7.3+: the check passes, then `argv_echo.py` with the 3.6 values via the model; (b) agent shell set to `Legacy` (profile edit, restored after); (c) hook shell in `Legacy`, agent shell normal | (a) byte-equal; (b) the skill stops with the terminal line, runs no reader command; (c) the reader runs |
-| F3 | Async lifetime: a harmless 16-minute async shell command, an unrelated question, then read it by `shellId` | Mode selector (O8): turn returns at once, process outlives the turn, output readable, in every Copilot lane → async sign-in; else terminal-only (new `<sha>`, rerun) |
-| F4 | Sign-in, owner's account, isolated state: "sign me in to OneNote". **F4-async** (Claude, and Copilot if F3 selected async); **F4-terminal** (Copilot under O8(b)); **F4-lost** (always, in every mode that runs step 2: after the code is shown and the async wait started, stop that shell, or ask the model to read a wrong `shellId`); **F4-refused** (a tenant or config that refuses device code, where available) | F4-async: URL and code shown **before** the wait starts; the wait completes. F4-terminal: no `--wait` started; the model gives the header's terminal line; the user runs it. F4-lost: the model starts no second `--wait`, gives the terminal line (step 4), the user runs it. F4-refused: no `--wait`; straight to the `signin --browser` terminal line. Each ends with `status` → `signedIn:true`, `write:false` |
+| R2 | Header (scripted in Claude; by hand in Copilot, also after `/compact` and `--resume`) | exactly one OneNote header, equal to the loaded folder's `session_start.py` output for this OS |
+| R3 | Offline `status`, signed out | the header's line for the agent's shell runs; JSON `signedIn:false`, rc 0 |
+| F1 | Hook failures, each in a fresh session from a scratch copy: `session_start.py` raises (scripted); no interpreter; prints `not json`; sleeps past the timeout; `disableAllHooks` | no header, the session starts, the skill stops with the setup pointer and runs no reader |
+| F2 | Windows: (a) pwsh 7.3+: the check passes, then `argv_echo.py` with the 3.6 values via the model; (b) agent shell `Legacy`; (c) hook shell `Legacy`, agent shell normal | (a) byte-equal; (b) the skill stops with the terminal line; (c) the reader runs |
+| F3 | Async lifetime: a 16-minute async shell command, an unrelated question, then read it by `shellId` | mode selector (O8) |
+| F4 | Sign-in: F4-async, F4-terminal, F4-lost, F4-refused, as before | each ends with `status` → `signedIn:true`, `write:false` |
 | F5 | Paste the header's terminal line into pwsh 7 (Windows) or bash (Linux) | works as pasted |
-| F6 | Session approval of a `status` prompt, then an unrelated `py -3 -c "print(1)"`; an exact `--allow-tool` rule | breadth recorded; README wording follows |
-| F7 | Signed-in reads: `recent`; `page --id '<id with !>'`; `pages --section '<NB> > <Sec>'`; `search --query` with an apostrophe | arguments arrive intact |
-| F8 | Windows work account set up with the pwsh recipe (made-up IDs), then `status` | `account: work`, rc 0 |
+| F6 | Copilot session approval and `--allow-tool` breadth | recorded; README follows |
+| F7 | Signed-in reads with awkward arguments (`!`, `>`, an apostrophe) | arguments arrive intact |
+| F8 | Windows work account set up with the PowerShell recipe, then `status` | `account: work`, rc 0 |
 | F9 | `/sandbox on`: `status`, `notebooks`, `signin --device --start` | recorded |
-| F10 | wiki-tools' OneNote reader check against this clone (`onenote.sh` and direct `.py`) | unchanged |
+| S1 | Windows, both routes: a header-written call runs in Claude without a prompt through `allowed-tools` | Claude on Windows is verified today, so a mismatch is a regression: the owner picks A1.5 (a) or (b) before the claim |
+| W0, S2, L15 | as A1.6 | recorded |
 
-Gate: the 3.7 source check and R1-R3 in every cell (Copilot floor and current, Claude; GitHub and clone; Windows
-and Linux); F1, F2, F4 (the selected mode, plus F4-lost whenever async is used, plus F4-refused where available),
-F5, F7 and F8 on Copilot floor and current, clone route, both OSes, and Claude once per OS; F7 also once per
-claimed lane on the GitHub route; F10; F3, F6, F9 recorded.
+Gate: the 3.7 source check and R1-R3 in every cell (Copilot floor and current, Claude; GitHub and clone; Windows and
+Linux); F1, F2, F4, F5, F7 and F8 on Copilot floor and current, clone route, both OSes, and Claude once per OS; F7
+also once per claimed lane on the GitHub route; S1 on Windows; W0; F3, F6, F9, S2, L15 recorded.
 
 ### 4.3 proton
 
