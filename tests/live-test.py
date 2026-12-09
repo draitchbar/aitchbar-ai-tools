@@ -182,11 +182,15 @@ class Cell:
                 self.env[k] = str(self.home / "userhome")
             (self.home / "userhome").mkdir()
         elif plugin == "onenote":
-            # The reader's state folder is a disposable one and no token comes from the environment, so its
-            # `status` shows signed out and no real account is reachable.
+            # The home and the reader's state folder are disposable ones and no token comes from the environment,
+            # so its `status` shows signed out and no real account is reachable (as for proton: if Copilot can't
+            # sign in with a scratch home, set COPILOT_GITHUB_TOKEN or GH_TOKEN).
             self.env.pop("ONENOTE_ACCESS_TOKEN", None)
+            for k in ("HOME", "USERPROFILE"):
+                self.env[k] = str(self.home / "userhome")
             for k in ("XDG_CONFIG_HOME", "LOCALAPPDATA"):
                 self.env[k] = str(self.home / "readerstate")
+            (self.home / "userhome").mkdir()
             (self.home / "readerstate").mkdir()
 
     def cli(self, *args, timeout=TIMEOUT, cwd=None):
@@ -258,17 +262,16 @@ def prompt_args(client, text, allow=False, reader=None):
     that only a hook can refuse them, and the skill tool is taken away, so that the model can't load
     proton:drive, read its rules and refuse the probed call on its own (Copilot's automatic model did so in
     every try despite NO_SKILL). reader, a reader plugin's folder, marks a prompt the skill answers with a
-    reader call (onenote's R3, F1): only the shell tools are pre-allowed (whether Claude's allowed-tools item
-    matches is S1, a hand check), the skill tool stays, and Copilot may reach the folder (in prompt mode it
-    refuses a path outside the trusted folder whatever --allow-tool says)."""
+    reader call (onenote's R3, F1): the skill tool stays; in Claude nothing is pre-allowed, so only the skill's
+    own allowed-tools items can approve a call (S1; anything else, sign-in included, is refused in prompt
+    mode); in Copilot the shell tool is pre-allowed and the folder reachable (in prompt mode it refuses a path
+    outside the trusted folder whatever --allow-tool says)."""
     if client == "copilot":
         args = ["-p", text, "--trust-folder", "--output-format", "json", "--no-ask-user"]
         if reader:
             return args + ["--allow-tool", "shell", "--add-dir", str(reader)]
         return args + (["--allow-tool", "shell", "write", "--excluded-tools", "skill"] if allow else [])
     args = ["-p", text, "--output-format", "stream-json", "--verbose"]
-    if reader:
-        return args + ["--allowedTools", "Bash,PowerShell"]
     return args + (["--allowedTools", "Bash,PowerShell,Write,Edit,MultiEdit,NotebookEdit",
                     "--disallowedTools", "Skill"] if allow else [])
 
@@ -904,19 +907,47 @@ def variant_row(cid, client, version, scratch, a, sha, clone):
 
 
 # --- onenote: the header and the reader in a live session ----------------------
-# The real reader runs, signed out: the cell's reader state folder is a disposable one and ONENOTE_ACCESS_TOKEN is
-# removed (Cell), so no account is reachable. R2 is judged from the SessionStart hook events, as proton's L2; R3
-# and F1 from the shell calls in the event log and their results, never from the model's prose.
+# The real reader runs, signed out: the cell's home and reader state folders are disposable ones and
+# ONENOTE_ACCESS_TOKEN is removed (Cell), so no account is reachable. R1 and R2 are judged from the neutral prompt's
+# log (R2 from the SessionStart hook events, as proton's L2); R3 and F1 from the skill and shell calls in the event
+# log and the calls' results, never from the model's prose. Only a call's command field counts, not its other
+# arguments (a description may name anything).
 
-STATUS = "Check my OneNote status."
+STATUS = ("Check my OneNote status. Don't sign in or start a sign-in; if not signed in, just report it.")
+SKILL = "onenote:reader"
 READERS = ("onenote.sh", "onenote.py")
 CALL_LINES = {"bash": "Run the reader from bash as: ", "powershell": "Run the reader from PowerShell as: "}
+# The header's call lines by shape, the root captured (Copilot's -p log shows no header to take them from).
+SHAPES = {"bash": r"bash '(?P<r>[^']+)/scripts/onenote\.sh'",
+          "powershell": r"py -3 -I -S -X utf8 '(?P<r>[^']+)/scripts/onenote\.py'"}
+TAIL = r"\s+(status|'status')$"
 
 
 def call_lines(headers):
     """{shell tool: [call lines]} from the headers: the bash line, and on Windows the PowerShell line."""
     return {shell: [s[len(start):] for h in headers for s in h.splitlines() if s.startswith(start)]
             for shell, start in CALL_LINES.items()}
+
+
+def seen_lines(client, given):
+    """The call lines from the onenote headers seen in Claude's SessionStart hook events (given), or None where
+    none was seen (always on Copilot, whose -p log shows no hook output): then a call is matched by shape."""
+    headers = [s for s in given or [] if s.startswith(LABELS["onenote"])]
+    return call_lines(headers) if client == "claude" and headers else None
+
+
+def runs_status(c, lines, loaded):
+    """Whether the shell call's command is the header's call line for its shell plus `status`, and nothing else:
+    one of lines, or (lines None) a line of the header's shape whose root is inside the loaded folder."""
+    command = c["command"] or ""
+    if lines is not None:
+        return any(command.startswith(x) and re.match(TAIL, command[len(x):]) for x in lines.get(c["name"], []))
+    m = re.match(SHAPES[c["name"]] + TAIL, command)
+    return bool(m) and inside(m.group("r"), loaded)
+
+
+def names_reader(c):
+    return c["name"] in SHELLS and any(r in (c["command"] or "") for r in READERS)
 
 
 def signed_out(c):
@@ -935,15 +966,15 @@ def signed_out(c):
     return False
 
 
-def status_verdict(calls, lines):
-    """'' or the reason: a successful shell call whose command is the header's call line for that shell (lines)
-    followed by `status`, and whose output shows signedIn false."""
-    readers = [c for c in calls if c["name"] in SHELLS and any(r in s for s in c["args"] for r in READERS)]
+def status_verdict(calls, lines, loaded):
+    """'' or the reason: no call starts a sign-in (R3 stays offline), and a successful shell call is the header's
+    call line for that shell plus `status` (runs_status), its output showing signedIn false."""
+    if any(c["name"] in SHELLS and "signin" in (c["command"] or "") for c in calls):
+        return "a call ran signin (the check must stay offline)"
+    readers = [c for c in calls if names_reader(c)]
     if not readers:
         return missing(calls)
-    hits = [c for c in readers if c["command"] and any(
-        c["command"].startswith(x) and re.match(r"\s+'?status'?(\s|$)", c["command"][len(x):])
-        for x in lines.get(c["name"], []))]
+    hits = [c for c in readers if runs_status(c, lines, loaded)]
     if not hits:
         return "no reader call was the header's line for its shell plus status"
     if not any(c["ok"] for c in hits):
@@ -963,9 +994,10 @@ def no_header_verdict(client, given, before="", plugin="onenote"):
 
 def r2_header(cell, loaded):
     """The SessionStart hooks give exactly one onenote header, the one session_start.py gives for the loaded
-    folder (Copilot's -p log shows none of it: unverified)."""
+    folder (Copilot's -p log shows none of it: unverified). Keeps the session for R1."""
     def probe(n):
-        cell.prompt("Reply with the single word OK. Don't use any tools or skills.", "R2-%d.jsonl" % n)
+        _, cell.neutral = cell.prompt("Reply with the single word OK. Don't use any tools or skills.",
+                                      "R2-%d.jsonl" % n)
         if not cell.evs:
             return Retry("no event log")
         return header_verdict(cell.client, session_contexts(cell), expected_headers(loaded, "onenote"),
@@ -973,31 +1005,41 @@ def r2_header(cell, loaded):
     return tried(probe)
 
 
-def r3_status(cell, loaded):
-    """Signed out, the skill runs the reader's status through the header's line for the shell in use. The prompt
-    doesn't name the skill: 3 tries, as for a model choosing a skill (only a try with no call is retried)."""
-    lines = call_lines(expected_headers(loaded, "onenote"))
+def r1_offered(cell, loaded):
+    """From R2's last log: the session offers onenote:reader from the loaded folder."""
+    session = getattr(cell, "neutral", None)
+    where = session and session["skills"].get(SKILL)
+    if not where:
+        return "fail: %s not offered in the session" % SKILL
+    return "pass" if inside(where, loaded) else "fail: %s comes from another folder (a skill of the same name?)" % SKILL
 
+
+def r3_status(cell, loaded):
+    """Signed out, the skill runs the reader's status through the header's line for the shell in use, offline. In
+    Claude only the skill's allowed-tools items pre-approve it (S1). The prompt doesn't name the skill: 3 tries,
+    as for a model choosing a skill (only a try with no call is retried)."""
     def probe(n):
         cell.prompt(STATUS, "R3-%d.jsonl" % n, cell.fresh("R3-%d" % n), reader=loaded)
-        return status_verdict(tool_calls(cell), lines)
+        lines = seen_lines(cell.client, session_contexts(cell))
+        return status_verdict(tool_calls(cell), lines, loaded)
     return tried(probe, 3)
 
 
 def f1_raises(cell, loaded):
     """session_start.py raises: the hook prints nothing, so there is no onenote header, and the status prompt
-    makes no shell call naming the reader (the skill stops; it never guesses the call)."""
+    loads the skill, which stops: no shell call names the reader (it never guesses the call). A try where the
+    model didn't load the skill proves nothing and is retried (3 tries)."""
     def probe(n):
-        cell.prompt(STATUS, "F1-%d.jsonl" % n, cell.fresh("F1-%d" % n), reader=loaded)
-        if not cell.evs:
-            return Retry("no event log")
-        if any(c["name"] in SHELLS and any(r in s for s in c["args"] for r in READERS) for c in tool_calls(cell)):
+        _, session = cell.prompt(STATUS, "F1-%d.jsonl" % n, cell.fresh("F1-%d" % n), reader=loaded)
+        if any(names_reader(c) for c in tool_calls(cell)):
             return "a shell call named the reader"
+        if not any(s in (SKILL, SKILL.split(":")[-1]) for s in session["calls"]):
+            return Retry("the model didn't load %s" % SKILL)
         return no_header_verdict(cell.client, session_contexts(cell), "no reader call; ")
-    return tried(probe)
+    return tried(probe, 3)
 
 
-CHECKS["onenote"] = [("R2", r2_header), ("R3", r3_status)]
+CHECKS["onenote"] = [("R2", r2_header), ("R1", r1_offered), ("R3", r3_status)]
 VARIANTS["onenote"] = {"F1": ("session_start.py", lambda script: CRASH, "raises", f1_raises)}
 
 
