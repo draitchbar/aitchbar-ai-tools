@@ -693,8 +693,8 @@ def test_skill_allows_reads_not_signin():
     skill = (PLUGIN / "skills" / "reader" / "SKILL.md").read_text(encoding="utf-8")
     head = skill.split("---")[1]
     allowed = [line.strip()[2:] for line in head.splitlines() if line.strip().startswith("- Bash(")]
-    assert allowed and all('onenote.sh" ' in a for a in allowed)
-    assert not [a for a in allowed if "signin" in a or "signout" in a or a.endswith('onenote.sh" *)')]
+    assert allowed and all("onenote.sh' " in a for a in allowed)
+    assert not [a for a in allowed if "signin" in a or "signout" in a or a.endswith("onenote.sh' *)")]
 
 
 def test_no_powershell_left():

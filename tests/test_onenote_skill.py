@@ -1,0 +1,119 @@
+"""The onenote skill (plugins/onenote/skills/reader/SKILL.md) and the session
+header (scripts/session_start.py) agree (plan 3.4, A1.4, A1.5).
+
+The header's bash call line, for a sample root, equals the text of every
+`allowed-tools` item up to ` <command> *)` with `${CLAUDE_PLUGIN_ROOT}`
+replaced by that root. This proves the text only: whether Claude Code
+expands the variable and matches a `C:/...` call on Windows is live check S1.
+The skill quotes the header's label, "no command offered", its placeholder
+and the README section name verbatim, and carries the PowerShell check and
+the launcher-name mapping."""
+
+import importlib.util
+import re
+
+import pytest
+from conftest import REPO
+
+PLUGIN = REPO / "plugins" / "onenote"
+SKILL = PLUGIN / "skills" / "reader" / "SKILL.md"
+
+_spec = importlib.util.spec_from_file_location("onenote_session_start", str(PLUGIN / "scripts" / "session_start.py"))
+ss = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ss)
+
+ROOT = "${CLAUDE_PLUGIN_ROOT}"
+RUN = "Run the reader from bash as: "
+COMMANDS = ["status", "notebooks", "sections", "pages", "recent", "search", "page", "section-export", "files"]
+
+CASES = [
+    ("/home/u/.claude/plugins/cache/m/onenote/1.0.0", False),
+    ("/home/u/src/aitchbar-ai-tools/plugins/onenote", False),
+    ("/home/u/dir with space/plugins/onenote", False),
+    ("C:/Users/u/.claude/plugins/cache/m/onenote/1.0.0", True),
+    ("C:/Users/u/src/aitchbar-ai-tools/plugins/onenote", True),
+    ("D:/dir with space/plugins/onenote", True),
+]
+
+PS_CHECK = '`"$($PSVersionTable.PSVersion) $PSNativeCommandArgumentPassing"`'
+MAPPING = ("any reader message, hint, usage or error that names `onenote.sh` or `\"<plugin>/scripts/onenote.sh\"` "
+           "(the `status` `hint`, sign-in errors, usage) means the header's call line for the shell in use, "
+           "with the same arguments.")
+
+
+def text():
+    return SKILL.read_bytes().decode("utf-8")
+
+
+def body():
+    return text().split("\n---\n", 1)[1]
+
+
+def items():
+    front = text().split("\n---\n", 1)[0].split("\n")
+    at = front.index("allowed-tools:")
+    out = []
+    for line in front[at + 1:]:
+        if not line.startswith("  - "):
+            break
+        out.append(line[4:])
+    return out
+
+
+def test_nine_read_items_in_order():
+    assert items() == ["Bash(bash '%s/scripts/onenote.sh' %s *)" % (ROOT, c) for c in COMMANDS]
+
+
+@pytest.mark.parametrize("root, windows", CASES)
+def test_bash_line_matches_every_item(root, windows):
+    header = ss.header_text(windows, root, (3, 12))
+    lines = [line[len(RUN):] for line in header.split("\n") if line.startswith(RUN)]
+    assert len(lines) == 1
+    assert re.fullmatch(r"bash '[^']*/scripts/onenote\.sh'", lines[0])
+    for item, command in zip(items(), COMMANDS):
+        tail = " %s *)" % command
+        assert item.startswith("Bash(") and item.endswith(tail)
+        assert item[len("Bash("):-len(tail)].replace(ROOT, root) == lines[0]
+
+
+def test_skill_quotes_the_header():
+    b = body()
+    assert "`%s`" % ss.LABEL in b
+    assert '"no command offered"' in b
+    assert "`{onenote}`" in b
+    assert "{onenote}" in ss.header_text(False, "/x/onenote", (3, 12))
+    assert 'section "%s"' % ss.README_SECTION in b
+    assert ROOT not in b
+    assert "Never guess a path." in b
+    assert "Never run the bash line from PowerShell or the other way round." in b
+
+
+def test_skill_has_the_powershell_check_and_its_stop():
+    b = body()
+    assert PS_CHECK in b
+    assert "7.3 or later" in b and "`Windows` or `Standard`" in b
+    assert "run no reader command" in b and "setup guide" in b
+    assert "followed by `signin --device` (or the command the user asked for, with its arguments)" in b
+    assert "check the shell as the skill says" in ss.header_text(True, "C:/x/onenote", (3, 12))
+
+
+def test_skill_maps_launcher_names():
+    assert MAPPING in body()
+    assert "give them the sign-in terminal line as in step 4 of the sign-in below, not the line for your shell" in body()
+
+
+def test_skill_sign_in_steps():
+    b = body()
+    for step in ("{onenote} signin --device --start", "{onenote} signin --device --wait", "run_in_background: true",
+                 'mode: "async"', "`shellId`", "Never run `--wait` in the foreground", "Terminal fallback",
+                 "`signin --browser`", "start no second `--wait`", "never start `--wait`",
+                 "the line that the header's \"Sign-in in the user's own terminal:\" line names",
+                 "on Windows the PowerShell line in PowerShell 7 (never cmd.exe), even when you use the Bash tool"):
+        assert step in b
+    assert b.index("--device --start") < b.index("--device --wait") < b.index("Terminal fallback")
+
+
+def test_skill_has_wiki_section():
+    b = body()
+    assert "## For wiki source contracts" in b
+    assert "`{wiki} sources reader`" in b and "The `{onenote}` call above is for direct use." in b
