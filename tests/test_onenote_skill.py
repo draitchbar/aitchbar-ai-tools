@@ -117,3 +117,27 @@ def test_skill_has_wiki_section():
     b = body()
     assert "## For wiki source contracts" in b
     assert "`{wiki} sources reader`" in b and "The `{onenote}` call above is for direct use." in b
+
+
+README = PLUGIN / "README.md"
+SETUP = PLUGIN / "docs" / "setup.md"
+
+
+def test_readme_has_the_session_header_section_the_header_names():
+    text = README.read_text(encoding="utf-8")
+    assert "\n## %s\n" % ss.README_SECTION in text
+    assert 'see the onenote README "%s"' % ss.README_SECTION in ss.header_text(False, "/x/with'quote", (3, 12))
+    assert "`%s`" % ss.LABEL in text
+
+
+def test_setup_links_the_session_header():
+    assert "../README.md#session-header" in SETUP.read_text(encoding="utf-8")
+
+
+def test_readme_makes_no_copilot_claim_beyond_not_claimed_yet():
+    text = README.read_text(encoding="utf-8")
+    rows = [ln for ln in text.splitlines() if ln.startswith("| Copilot CLI")]
+    assert rows and all("Not claimed yet" in ln for ln in rows)
+    for ln in text.splitlines():
+        if "Copilot" in ln and re.search(r"verified|works with", ln, re.I):
+            assert "not claimed" in ln.lower(), ln
