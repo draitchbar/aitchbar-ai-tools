@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "timeout": 10,
+            "command": "[ -n \"${CLAUDE_PLUGIN_ROOT}\" ] || exit 0; for c in python python3 'py -3'; do o=$($c -I -S -X utf8 \"${CLAUDE_PLUGIN_ROOT}/scripts/session_start.py\" 2>/dev/null) && { printf '%s\\n' \"$o\"; break; }; done; exit 0",
+            "powershell": "trap { exit 0 }; $ErrorActionPreference = 'Stop'; if (-not $env:CLAUDE_PLUGIN_ROOT) { exit 0 }; $s = [System.Diagnostics.ProcessStartInfo]::new((Get-Command py -CommandType Application -TotalCount 1).Source); foreach ($a in '-3', '-I', '-S', '-X', 'utf8', \"$env:CLAUDE_PLUGIN_ROOT/scripts/session_start.py\") { $s.ArgumentList.Add($a) }; $s.UseShellExecute = $false; $s.RedirectStandardOutput = $true; $s.RedirectStandardError = $true; $s.StandardOutputEncoding = [System.Text.Encoding]::GetEncoding(28591); $p = [System.Diagnostics.Process]::Start($s); $null = $p.StandardError.ReadToEndAsync(); $o = $p.StandardOutput.ReadToEnd(); $p.WaitForExit(); if ($p.ExitCode -eq 0) { [Console]::Out.Write($o) }; exit 0"
+          }
+        ]
+      }
+    ]
+  }
+}
