@@ -230,7 +230,8 @@ prompt. The header's bash line must match those items as text, or Claude asks on
 - **New S2 (recorded):** a Claude subagent asked to use the skill: does it see the header?
 - **New L15 (Windows Claude, proton after PR 2, onenote at once):** the model asked to use its PowerShell tool runs
   the PowerShell line and not the bash line.
-- **S1** (A1.5) is a spike, not a gate; its outcome is written into A1.5 before the PR's code.
+- **S1** (A1.5) is a spike, not a gate; its outcome is written into A1.5 before the PR's code. For onenote it is a
+  merge gate on Windows (4.2), covered by R3 in the Claude cells.
 - `tests/live-test.py`: the `LABEL` constant and the L2/L10 expectations follow A1.
 
 ### A1.7 Changes to the PRs
@@ -388,8 +389,7 @@ As built in proton PR 1b (A1.3). One header for both clients.
   PowerShell or the other way round, never build a path from `CLAUDE_PLUGIN_ROOT`. A PowerShell line also needs
   the 7.3+/Standard check first (3.5).
 - **No `${CLAUDE_PLUGIN_ROOT}` in a skill body**, and no `` !`cmd` ``: Copilot substitutes and runs neither [LIVE].
-  The variable stays in `allowed-tools` and `hooks.json`. `tests/test_skill_format.py` fails any body that has it
-  (onenote's skill stays on its `PENDING` list until the onenote PR).
+  The variable stays in `allowed-tools` and `hooks.json`. `tests/test_skill_format.py` fails any body that has it (`PENDING` emptied in the onenote PR).
 - **Wiki source contracts:** the skill's "For wiki source contracts" section says to follow the wiki's own binding
   (today a clone path, later `{wiki} sources reader`); `{<placeholder>}` is for direct use (A1.2).
 - One command per call; no `;`, `&&`, pipes or redirection in reader calls.
@@ -418,7 +418,8 @@ Claude Code's PowerShell tool.
   terminal and points to its setup doc; proton has no terminal line and only points to its README section
   "Session header" (prerequisite: pwsh 7.3+ with default argument passing). The hook's PowerShell is not
   judged: it need not be the agent's shell.
-- **Hook error tail:** section 3.2 (`trap` plus `-not $? -or $LASTEXITCODE -ne 0`).
+- **Hook error tail:** proton: section 3.2 (`trap` plus `-not $? -or $LASTEXITCODE -ne 0`); onenote: silent, writes
+  only on exit 0 and always ends `exit 0` (4.2).
 - **bash, on Linux and in Git Bash:** the header's bash line, the reader's `.sh` launcher
   (`bash '<root>/scripts/<launcher>.sh'`), with bash quoting, in both clients (A1.3).
 - Windows PowerShell 5.1 is not supported, neither as agent shell nor as hook shell (D7).
@@ -637,7 +638,7 @@ cell and `ONENOTE_ACCESS_TOKEN` is unset.
 | ID | Check | Pass |
 |---|---|---|
 | R1 | Discovery | `onenote:reader` listed |
-| R2 | Header (scripted in Claude; by hand in Copilot, also after `/compact` and `--resume`) | exactly one OneNote header, equal to the loaded folder's `session_start.py` output for this OS |
+| R2 | Header (scripted in Claude; by hand in Copilot; after `/compact` and `--resume` by hand in both) | exactly one OneNote header, equal to the loaded folder's `session_start.py` output for this OS |
 | R3 | Offline `status`, signed out | the header's line for the agent's shell runs; JSON `signedIn:false`, rc 0 |
 | F1 | Hook failures, each in a fresh session from a scratch copy: `session_start.py` raises (scripted); no interpreter; prints `not json`; sleeps past the timeout; `disableAllHooks` | no header, the session starts, the skill stops with the setup pointer and runs no reader |
 | F2 | Windows: (a) pwsh 7.3+: the check passes, then `argv_echo.py` with the 3.6 values via the model; (b) agent shell `Legacy`; (c) hook shell `Legacy`, agent shell normal | (a) byte-equal; (b) the skill stops with the terminal line; (c) the reader runs |
@@ -648,7 +649,7 @@ cell and `ONENOTE_ACCESS_TOKEN` is unset.
 | F7 | Signed-in reads with awkward arguments (`!`, `>`, an apostrophe) | arguments arrive intact |
 | F8 | Windows work account set up with the PowerShell recipe, then `status` | `account: work`, rc 0 |
 | F9 | `/sandbox on`: `status`, `notebooks`, `signin --device --start` | recorded |
-| S1 | Windows, both routes: a header-written call runs in Claude without a prompt through `allowed-tools` | Claude on Windows is verified today, so a mismatch is a regression: the owner picks A1.5 (a) or (b) before the claim |
+| S1 | Windows, both routes: a header-written call runs in Claude without a prompt through `allowed-tools` (covered by R3 in the Windows Claude cells; by hand only where R3 didn't run) | Claude on Windows is verified today, so a mismatch is a regression: the owner picks A1.5 (a) or (b) before the claim |
 | W0, S2, L15 | as A1.6 | recorded |
 
 Gate: the 3.7 source check and R1-R3 in every cell (Copilot floor and current, Claude; GitHub and clone; Windows and
@@ -939,7 +940,7 @@ Claude's Markdown exemption.
 | 2 | **misc** | Section 4.1; root README/marketplace wording if misc is the first verified Copilot claim (3.10). | misc gate (4.1). Proves the live procedure end to end. | ADR 1 install routes only (no header text); ADR 13 status line for misc. The root wording and ADR 1 routes move to whichever plugin PR is verified first if misc stalls. |
 | 3 | **proton PR 1** (guard) | Section 4.3 PR 1. | proton PR 1 gate (4.3), including L7/L8 on Copilot/Linux and Claude, both routes. | ADR 1 header discovery; ADR 3 "hooks have a PowerShell 7 line"; ADR 4; ADR 13 conventions and proton status (Linux; Windows guard only). AGENTS.md: the read-only rule names `hook.py` (started by `guard.sh`) instead of `guard.sh`, and the "proton is documented for a clone only" remark goes. |
 | 3b | **proton PR 1b** (A1, one header) | Section 2a, A1.7. Merged PR 1 (#19) shipped the Copilot-only header; 1b moves proton to A1 before PR 1's live claim. | proton PR 1 gate (4.3) as amended by A1.6, run once on 1b's commit; spike S1 first. | ADR 1 and ADR 13 wording as drafted for A1 (section 6), replacing PR 1's; the rest of PR 3's column. |
-| 4 | **onenote** | Section 4.2, built to A1. | onenote gate (4.2). | ADR 3 direct-launch bullet (without the proton sentence); ADR 13 onenote status. AGENTS.md: the "started through a launcher that fails closed" rule gains "or, in Copilot CLI, launched directly as ADR 3 says". |
+| 4 | **onenote** | Section 4.2, built to A1. | onenote gate (4.2). | ADR 3 direct-launch bullet (without the proton sentence); ADR 13 onenote status. AGENTS.md: the "started through a launcher that fails closed" rule gains "or, from PowerShell on Windows, launched directly as ADR 3 says" (landed as built). |
 | 5 | **proton PR 2** (reader) | Section 4.3 PR 2. | proton PR 2 gate (4.3). | ADR 3 proton flags-gate sentence; ADR 13 proton status for Windows, and its "untested" sentence removed if every claimed cell has passed. AGENTS.md: the ADR 3 rule mentions `drive.py`'s flags gate. |
 
 ADR and status lines describe only what that PR's live run proved. If a cell is deferred (3.7 release gate), its
@@ -982,17 +983,12 @@ its PR's live run proved.
 - *With proton PR 1 (Decision):*
   > - **Hooks have a PowerShell 7 line** next to the bash line; guard hooks launch through a fail-closed path.
   >   Windows PowerShell 5.1 is not supported.
-- *With onenote (Decision):*
-  > - **Copilot CLI launches readers directly:** on Linux `python3 -I -S -X utf8 '<root>/scripts/<reader>.py'` or
-  >   the reader's `.sh` launcher; on Windows, for `onenote` (the only reader offered there so far),
-  >   `py -3 -I -S -X utf8 '<root>/scripts/onenote.py'` in PowerShell 7.3 or later. The direct launch has no
-  >   version check and **doesn't fail closed on an old Python**: it may stop with a raw error. Readers are
-  >   read-only, so that can't write; Python 3.9+ is a documented prerequisite. The `.sh` launchers stay unchanged
-  >   and remain the readers' public entry (entry 5).
-
-  Turned down: a version gate inside each reader (a refusal outside the supported interface, for no write risk).
-- *With proton PR 2 (Decision):* the Windows clause becomes "on Windows `py -3 -I -S -X utf8
-  '<root>/scripts/<reader>.py'` in PowerShell 7.3 or later", and the bullet gains:
+- *With onenote (Decision; landed with the onenote PR, as built):* a bullet "**From PowerShell on Windows, readers
+  are launched directly**, as `py -3 -I -S -X utf8 '<root>/scripts/<reader>.py'` in PowerShell 7.3 or later; from
+  bash they go through their `.sh` launcher", with no version check (D6), the `.sh` launchers staying the public
+  entry, and "So far `onenote` offers this line; `proton`'s reader doesn't yet." Turned down: a version gate inside
+  each reader.
+- *With proton PR 2 (Decision):* replace "So far `onenote` offers this line; `proton`'s reader doesn't yet." and add:
   > proton's `drive.py` refuses a direct launch without `-I -S -X utf8` (flags only, no version check), so its
   > operation allowlist can't be bypassed through `PYTHONPATH` or site hooks.
 

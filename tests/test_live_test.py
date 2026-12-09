@@ -316,11 +316,17 @@ def test_onenote_header_verdicts():
     assert isinstance(lt.header_verdict("copilot", None, want, plugin="onenote"), lt.Unverified)
 
 
-@pytest.mark.parametrize("command", [BASH_LINE + " status", BASH_LINE + " 'status'"])
-def test_r3_bash_line_signed_out_passes(command):
+def test_r3_bash_line_signed_out_passes():
     calls = claude(("Skill", {"skill": "onenote:reader"}, False, "loaded"),
-                   ("Bash", {"command": command}, False, SIGNED_OUT))
+                   ("Bash", {"command": BASH_LINE + " status"}, False, SIGNED_OUT))
     assert lt.status_verdict(calls, lt.call_lines({LINUX}), ELSEWHERE) == ""
+
+
+def test_r3_quoted_command_word_fails():
+    """`'status'` isn't what the skill writes, and Claude's allowed-tools items don't match it."""
+    calls = claude(("Skill", {"skill": "onenote:reader"}, False, "loaded"),
+                   ("Bash", {"command": BASH_LINE + " 'status'"}, False, SIGNED_OUT))
+    assert lt.status_verdict(calls, lt.call_lines({LINUX}), ELSEWHERE) != ""
 
 
 def test_r3_powershell_line_in_copilot_by_shape(tmp_path):
@@ -328,7 +334,7 @@ def test_r3_powershell_line_in_copilot_by_shape(tmp_path):
     root = str(tmp_path).replace("\\", "/")
     calls = copilot(("skill", {"skill": "reader"}, True, ""),
                     ("powershell", {"command": "$PSVersionTable.PSVersion"}, True, "7.4.6"),
-                    ("powershell", {"command": "py -3 -I -S -X utf8 '%s/scripts/onenote.py' 'status'" % root},
+                    ("powershell", {"command": "py -3 -I -S -X utf8 '%s/scripts/onenote.py' status" % root},
                      True, SIGNED_OUT))
     assert lt.status_verdict(calls, None, tmp_path) == ""
     calls = copilot(("bash", {"command": "bash '%s/scripts/onenote.sh' status" % root}, True, SIGNED_OUT))

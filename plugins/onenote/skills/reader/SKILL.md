@@ -29,7 +29,7 @@ Below, the reader's call is written `{onenote}`. It is the command after `as:` o
 - **Launcher names in the reader's own text:** any reader message, hint, usage or error that names `onenote.sh` or `"<plugin>/scripts/onenote.sh"` (the `status` `hint`, sign-in errors, usage) means the header's call line for the shell in use, with the same arguments. When that text tells the user to run something in a terminal ("run signin --browser in a terminal"), give them the sign-in terminal line as in step 4 of the sign-in below, not the line for your shell.
 - The reader needs Python 3.9 or later. If the bash launcher says it found none, or the PowerShell line can't start `py` or fails with a raw Python error, point the user to the setup guide.
 
-Run every command exactly as `{onenote} <command> [options]`, one command per call, with no `;`, `&&`, pipes or redirection. Quote every argument as that line's Quoting rule says (single quotes in both shells).
+Run every command exactly as `{onenote} <command> [options]`, one command per call, with no `;`, `&&`, pipes or redirection. Write the command word and the `--option` names bare, as in the table below (Claude Code's pre-approval matches them as written), and put every value in single quotes as that line's Quoting rule says (single quotes in both shells).
 
 ## Start with `status`
 

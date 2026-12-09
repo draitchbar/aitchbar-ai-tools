@@ -920,7 +920,7 @@ CALL_LINES = {"bash": "Run the reader from bash as: ", "powershell": "Run the re
 # The header's call lines by shape, the root captured (Copilot's -p log shows no header to take them from).
 SHAPES = {"bash": r"bash '(?P<r>[^']+)/scripts/onenote\.sh'",
           "powershell": r"py -3 -I -S -X utf8 '(?P<r>[^']+)/scripts/onenote\.py'"}
-TAIL = r"\s+(status|'status')$"
+TAIL = r"\s+status$"  # the command word bare, as the skill writes it and allowed-tools match it
 
 
 def call_lines(headers):

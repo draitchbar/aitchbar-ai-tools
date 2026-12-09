@@ -151,3 +151,11 @@ def test_readme_title_and_setup_intro_name_no_copilot_claim():
         if "Copilot" in ln and re.search(r"verified|works with", ln, re.I):
             assert "not claimed" in ln.lower(), ln
     assert "not claimed yet" in text.split("\n## ")[0]
+
+
+def test_skill_writes_command_words_bare():
+    """The allowed-tools items match `<line> status`, not `<line> 'status'`: the skill says to write the
+    command word and option names bare and to quote only values."""
+    body = SKILL.read_bytes().decode("utf-8").split("\n---\n", 1)[1]
+    assert "Write the command word and the `--option` names bare" in body
+    assert "put every value in single quotes" in body
