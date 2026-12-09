@@ -141,3 +141,13 @@ def test_readme_makes_no_copilot_claim_beyond_not_claimed_yet():
     for ln in text.splitlines():
         if "Copilot" in ln and re.search(r"verified|works with", ln, re.I):
             assert "not claimed" in ln.lower(), ln
+
+
+def test_readme_title_and_setup_intro_name_no_copilot_claim():
+    title = README.read_text(encoding="utf-8").splitlines()[0]
+    assert title.startswith("# ") and "Copilot" not in title
+    text = SETUP.read_text(encoding="utf-8")
+    for ln in text.splitlines():
+        if "Copilot" in ln and re.search(r"verified|works with", ln, re.I):
+            assert "not claimed" in ln.lower(), ln
+    assert "not claimed yet" in text.split("\n## ")[0]

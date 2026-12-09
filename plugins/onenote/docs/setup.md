@@ -1,6 +1,6 @@
 # Setting up the onenote reader
 
-How to set up the `onenote` plugin for Claude Code and GitHub Copilot CLI (Copilot CLI is not claimed yet: tests pass against fakes, the live run is pending) on Windows and Linux, with a personal Microsoft account or a work (or school)
+How to set up the `onenote` plugin for Claude Code (GitHub Copilot CLI: being tested, not claimed yet) on Windows and Linux, with a personal Microsoft account or a work (or school)
 account. What the plugin does, and how it protects your sign-in, is in the [README](../README.md).
 
 ## Quick start
@@ -19,7 +19,7 @@ Claude nor a wiki can switch it.
 ### Windows, personal account
 1. [Install the plugin](#1-install-the-plugin).
 2. Skip the config: a personal account is the default.
-3. [Sign in](#3-sign-in): ask the agent *"check my OneNote status"*, or run `signin --browser` yourself ([step 3](#3-sign-in)).
+3. [Sign in](#3-sign-in): ask the agent *"check my OneNote status"*, or run `signin --browser` yourself.
 4. [Check it](#4-check-it) and [set up permissions](#5-permissions-recommended).
 
 ### Windows, work account
@@ -31,7 +31,7 @@ Claude nor a wiki can switch it.
 ### Linux, personal account
 1. [Install the plugin](#1-install-the-plugin).
 2. Skip the config: a personal account is the default.
-3. [Sign in](#3-sign-in): ask the agent *"check my OneNote status"*, or run `signin --browser` yourself ([step 3](#3-sign-in)).
+3. [Sign in](#3-sign-in): ask the agent *"check my OneNote status"*, or run `signin --browser` yourself.
 4. [Check it](#4-check-it) and [set up permissions](#5-permissions-recommended).
 
 ### Linux, work account
@@ -254,10 +254,10 @@ from the clone), add this to your Claude Code user settings: `~/.claude/settings
 }
 ```
 
-Don't allowlist `signin` or `signout`. The deny rules guard against accidents; they aren't a security boundary (see
+These rules are for wikis, which call the clone's launcher unquoted. With a GitHub install, the skill's own `allowed-tools` pre-approve the reads while the skill is in use. Don't allowlist `signin` or `signout`. The deny rules guard against accidents; they aren't a security boundary (see
 the README's threat model).
 
-**Copilot CLI** asks before each call; answering "yes" approves that one call. Its session approval and
+**Copilot CLI** asks before each call; answering "yes" approves that one call. Per Copilot's documentation (to be confirmed in the live run), its session approval and
 `--allow-tool` approve by tool or command prefix, not by the plugin's path, so they would approve any `py` or `bash`
 command: don't approve those broadly. Approve the reader's calls one at a time.
 
@@ -283,12 +283,12 @@ Until you sign in again, the reader refuses the old sign-in ("the cached sign-in
 | Symptom | Fix |
 |---|---|
 | "no Python 3.9 or later found" | See the [prerequisites](#prerequisites). On Windows, turn off the App execution aliases, and reopen the terminal and the client after installing Python |
-| No session header, and the skill stops | Hooks are off (`disableAllHooks` in Claude Code settings), you are in a Claude Code subagent (ask in the main session), or the hook found no Python 3.9 or later. See [Session header](../README.md#session-header) |
+| No session header, and the skill stops | Hooks are off (`disableAllHooks`, a Claude Code setting), you are in a Claude Code subagent (ask in the main session), or the hook found no Python 3.9 or later (Copilot CLI on Windows: `py -3` only). See [Session header](../README.md#session-header) |
 | The header says "no command offered" | Read the reason and follow the table in [Session header](../README.md#session-header): Python older than 3.9, or a plugin folder path with a quote or, on Windows, no drive letter |
 | `bash` run from PowerShell gives odd errors or can't find the plugin | On Windows, `bash` in PowerShell is usually WSL's bash, which can't use `C:/...` paths. Use the PowerShell line from the header there, and the bash line only in Git Bash or Claude Code's Bash tool |
-| The reader can't reach `graph.microsoft.com` inside the agent, but works in your terminal | The client's sandbox blocks the network. Allow `graph.microsoft.com` for the shell tool, or turn the sandbox off for the reader's calls |
+| The reader can't reach Microsoft inside the agent, but works in your terminal | The client's sandbox blocks the network. Allow `graph.microsoft.com` and `login.microsoftonline.com` (sign-in and token refresh) for the shell tool, or turn the sandbox off for the reader's calls |
 | Copilot CLI asks for every reader call | That is intended ([step 5](#5-permissions-recommended)) |
-| `status` shows `signedIn: false`, or `working: false` with a refresh error | Sign in again ([step 4](#3-sign-in)). Refresh tokens expire after long inactivity |
+| `status` shows `signedIn: false`, or `working: false` with a refresh error | Sign in again ([step 3](#3-sign-in)). Refresh tokens expire after long inactivity |
 | "refusing token: expected only Notes.Read" | The app was granted more than `Notes.Read`. Personal: remove the app at <https://account.live.com/consent/Manage> and sign in again. Work: remove the extra permissions (e.g. `User.Read`) from the app registration |
 | Device code refused, or "AADSTS…" mentioning Conditional Access (work) | Use `signin --browser` in a terminal |
 | "AADSTS65001" or a consent prompt you can't accept (work) | Consent to `Notes.Read` hasn't been granted. Ask an admin to grant it on the app registration |

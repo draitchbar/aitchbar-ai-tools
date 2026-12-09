@@ -1,7 +1,7 @@
-# onenote — read-only OneNote for Claude Code and GitHub Copilot CLI
+# onenote — read-only OneNote for Claude Code
 
-Gives Claude Code and GitHub Copilot CLI read-only access to OneNote through Microsoft Graph. The skill is `onenote:reader`. The agent uses it
-when you mention OneNote or your notebooks, and wiki source contracts use it as their OneNote reader. Both clients get a session header that tells the skill how to call the reader ([Session header](#session-header)). Copilot CLI support is being tested and not claimed yet.
+Gives Claude Code read-only access to OneNote through Microsoft Graph. The skill is `onenote:reader`. The agent uses it
+when you mention OneNote or your notebooks, and wiki source contracts use it as their OneNote reader. Both clients get a session header that tells the skill how to call the reader ([Session header](#session-header)). GitHub Copilot CLI support is being tested and not claimed yet.
 
 What it can do: list notebooks, sections (including section groups) and pages, find pages by title, read a page or a
 whole section as text, and download a page's attachments and images.
@@ -57,9 +57,9 @@ The skill stops and shows the reason. What to do:
 ### Troubleshooting: no header, no reader
 
 The skill never guesses a path, so with no header it stops:
-- **Hooks disabled** (`disableAllHooks` in Claude Code settings): no SessionStart hook runs, so there is no header. Turn hooks back on and restart.
+- **Hooks disabled** (`disableAllHooks`, a Claude Code setting): no SessionStart hook runs, so there is no header. Turn hooks back on and restart.
 - **A Claude Code subagent** may get no SessionStart context, so the skill stops there. Ask in the main session.
-- **No Python 3.9 or later** that the hook can start (`python`, `python3` or `py -3`): the hook prints nothing. See the [prerequisites](docs/setup.md#prerequisites).
+- **No Python 3.9 or later** that the hook can start (`python`, `python3` or `py -3`; Copilot CLI on Windows: `py -3` only): the hook prints nothing. See the [prerequisites](docs/setup.md#prerequisites).
 - **A plugin path the hook refuses** gives "no command offered" (table above), not silence.
 
 More in the [setup guide's troubleshooting](docs/setup.md#troubleshooting).
