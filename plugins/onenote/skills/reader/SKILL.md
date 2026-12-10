@@ -21,7 +21,7 @@ All access is **read-only**: only the `Notes.Read` permission is requested, a to
 
 ## The reader's call
 
-Below, the reader's call is written `{onenote}`. It is the command after `as:` on the line for the shell tool you are about to use, in the session header that starts `OneNote reader (onenote plugin):` (quoted verbatim), with that line's quoting rule.
+In a wiki, the wiki's own binding gives the call (see "For wiki source contracts" below); this section is for direct use. Below, the reader's call is written `{onenote}`. It is the command after `as:` on the line for the shell tool you are about to use, in the session header that starts `OneNote reader (onenote plugin):` (quoted verbatim), with that line's quoting rule.
 - On Windows, in Copilot CLI use the PowerShell line, since PowerShell is its only shell. In Claude Code prefer the Bash tool and its line.
 - **Stop** if there is no such header, if the header says "no command offered" for that shell, or if it has no line for that shell. Tell the user why, and point them to the onenote plugin's README, section "Session header", and its setup guide (`docs/setup.md` in the plugin).
 - Never guess a path. Never run the bash line from PowerShell or the other way round. Never build a path from the plugin-root environment variable (CLAUDE_PLUGIN_ROOT).
@@ -79,4 +79,4 @@ Every read is fresh, and `files/` is emptied and refilled on each download.
 
 ## For wiki source contracts
 
-In a wiki, follow the wiki's own binding for the reader: today a path in a clone of this repo, later `{wiki} sources reader`. The `{onenote}` call above is for direct use. Wikis call the reader from the repo clone: `bash <clone>/plugins/onenote/scripts/onenote.sh <command> …`. Their operations map to `status`, `notebooks`, `sections`, `pages --section`, `page --id … --no-attachments --no-images`, `section-export --section … --no-attachments --no-images` and `files --id`.
+In a wiki, follow the wiki's own binding for the reader, never the session header's lines: today a path in a clone of this repo, later `{wiki} sources reader`. Wikis call the reader from the repo clone: `bash <clone>/plugins/onenote/scripts/onenote.sh <command> …`. Their operations map to `status`, `notebooks`, `sections`, `pages --section`, `page --id … --no-attachments --no-images`, `section-export --section … --no-attachments --no-images` and `files --id`.

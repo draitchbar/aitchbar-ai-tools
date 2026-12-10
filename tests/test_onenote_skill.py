@@ -116,7 +116,10 @@ def test_skill_sign_in_steps():
 def test_skill_has_wiki_section():
     b = body()
     assert "## For wiki source contracts" in b
-    assert "`{wiki} sources reader`" in b and "The `{onenote}` call above is for direct use." in b
+    assert "`{wiki} sources reader`" in b and "never the session header's lines" in b
+    # Scoped before the header lookup and its Stop rule, so a wiki session reads it first.
+    scope = "In a wiki, the wiki's own binding gives the call"
+    assert b.index("## The reader's call") < b.index(scope) < b.index("**Stop**")
 
 
 README = PLUGIN / "README.md"
