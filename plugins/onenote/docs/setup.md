@@ -1,6 +1,6 @@
 # Setting up the onenote reader
 
-How to set up the `onenote` plugin on Windows and Linux, with a personal Microsoft account or a work (or school)
+How to set up the `onenote` plugin for Claude Code (GitHub Copilot CLI: being tested, not claimed yet) on Windows and Linux, with a personal Microsoft account or a work (or school)
 account. What the plugin does, and how it protects your sign-in, is in the [README](../README.md).
 
 ## Quick start
@@ -17,25 +17,25 @@ One account per machine: pick one column. The reader doesn't take an account fro
 Claude nor a wiki can switch it.
 
 ### Windows, personal account
-1. [Clone the repo and install the plugin](#1-clone-the-repo-and-install-the-plugin).
+1. [Install the plugin](#1-install-the-plugin).
 2. Skip the config: a personal account is the default.
-3. [Sign in](#3-sign-in): ask Claude *"check my OneNote status"*, or run `signin --browser` in Git Bash.
+3. [Sign in](#3-sign-in): ask the agent *"check my OneNote status"*, or run `signin --browser` yourself.
 4. [Check it](#4-check-it) and [set up permissions](#5-permissions-recommended).
 
 ### Windows, work account
-1. [Clone the repo and install the plugin](#1-clone-the-repo-and-install-the-plugin).
-2. [Create the app registration](#create-the-app-registration), then [write config.json](#write-configjson-on-windows).
-3. [Sign in](#3-sign-in) with `signin --browser` in Git Bash (work tenants often block device code).
+1. [Install the plugin](#1-install-the-plugin).
+2. [Create the app registration](#create-the-app-registration), then [write config.json](#write-configjson-on-windows) (bash or PowerShell).
+3. [Sign in](#3-sign-in) with `signin --browser` in your own terminal (work tenants often block device code).
 4. [Check it](#4-check-it) and [set up permissions](#5-permissions-recommended).
 
 ### Linux, personal account
-1. [Clone the repo and install the plugin](#1-clone-the-repo-and-install-the-plugin).
+1. [Install the plugin](#1-install-the-plugin).
 2. Skip the config: a personal account is the default.
-3. [Sign in](#3-sign-in): ask Claude *"check my OneNote status"*, or run `signin --browser` in a terminal.
+3. [Sign in](#3-sign-in): ask the agent *"check my OneNote status"*, or run `signin --browser` yourself.
 4. [Check it](#4-check-it) and [set up permissions](#5-permissions-recommended).
 
 ### Linux, work account
-1. [Clone the repo and install the plugin](#1-clone-the-repo-and-install-the-plugin).
+1. [Install the plugin](#1-install-the-plugin).
 2. [Create the app registration](#create-the-app-registration), then [write config.json](#write-configjson-on-linux).
 3. [Sign in](#3-sign-in) with `signin --browser` (or `signin --device` on a machine without a browser).
 4. [Check it](#4-check-it) and [set up permissions](#5-permissions-recommended).
@@ -44,35 +44,50 @@ Claude nor a wiki can switch it.
 
 ## Prerequisites
 
-- **Python 3.9 or later** on PATH as `python`, `python3` or `py -3`; standard library only. The launcher
-  (`onenote.sh`) refuses older versions. On Windows, turn off the `python3` App execution alias (Settings → Apps →
-  Advanced app settings), which answers without running anything.
-- **bash**: Git Bash on Windows (Claude Code already uses it), any bash on Linux.
-- **git**, to clone this repo.
+- **Python 3.9 or later**, standard library only. Bash finds it as `python`, `python3` or `py -3`, and the launcher
+  (`onenote.sh`) refuses older versions. On Windows, install it from python.org (that gives the `py` launcher the
+  PowerShell line needs) and turn off the `python3` App execution alias (Settings → Apps → Advanced app settings),
+  which answers without running anything.
+- **Claude Code:** bash: Git Bash on Windows (Claude Code already uses it), any bash on Linux.
+- **Copilot CLI:** 1.0.117 or later. On Linux, bash. On Windows, **PowerShell 7.3 or later** with the default
+  argument passing (`$PSNativeCommandArgumentPassing` is `Windows` or `Standard`, not `Legacy`); Windows PowerShell
+  5.1 isn't supported. Copilot CLI has only PowerShell there.
+- **git**, to clone this repo (only for the clone routes).
 - For a work account: permission to register an app in your tenant, or an admin who does it for you.
 
-PowerShell isn't needed.
+## 1. Install the plugin
 
-## 1. Clone the repo and install the plugin
+Four routes: Claude Code or Copilot CLI, from GitHub or from a clone. Restart the client afterwards. The root
+[README](../../../README.md#install) has the GitHub commands for every plugin.
 
-Machines load this repo's plugins from a local clone, not from `/plugin install` off GitHub. Clone it somewhere
-permanent; the commands below use `~/src/aitchbar-ai-tools` (in Git Bash, `~` is your Windows user folder).
+**From GitHub**
+
+| | Claude Code | Copilot CLI |
+|---|---|---|
+| Add the marketplace | `/plugin marketplace add draitchbar/aitchbar-ai-tools` | `copilot plugin marketplace add draitchbar/aitchbar-ai-tools` |
+| Install | `/plugin install onenote@aitchbar-ai-tools` | `copilot plugin install onenote@aitchbar-ai-tools` |
+
+In Claude Code, choose **user scope** so every project can use it, then run `/reload-plugins`.
+
+**From a clone** (to try a change, or when a wiki calls the reader from the clone). Clone it somewhere permanent;
+the commands below use `~/src/aitchbar-ai-tools` (in Git Bash, `~` is your Windows user folder).
 
 ```bash
 git clone https://github.com/draitchbar/aitchbar-ai-tools.git ~/src/aitchbar-ai-tools
 ```
 
-Then, in Claude Code:
+- **Claude Code:** in Claude Code, `/plugin marketplace add ~/src/aitchbar-ai-tools`, then
+  `/plugin install onenote@aitchbar-ai-tools` (user scope) and `/reload-plugins`. Or, without installing, add the
+  clone as a directory marketplace in `~/.claude/settings.json` as the repo's
+  [CONTRIBUTING.md](../../../CONTRIBUTING.md#loading-plugins-from-a-clone) shows. On Windows, if `~` isn't accepted,
+  give the full path, e.g. `C:\Users\<you>\src\aitchbar-ai-tools`.
+- **Copilot CLI:** from a terminal, `copilot plugin marketplace add <clone path>`, then
+  `copilot plugin install onenote@aitchbar-ai-tools`.
 
-```
-/plugin marketplace add ~/src/aitchbar-ai-tools
-/plugin install onenote@aitchbar-ai-tools
-```
+To update a clone later: `git pull`, then `/plugin marketplace update aitchbar-ai-tools` (Claude Code) or restart.
 
-Choose **user scope** so every project can use it, then run `/reload-plugins`. On Windows, if `~` isn't accepted,
-give the full path, e.g. `C:\Users\<you>\src\aitchbar-ai-tools`.
-
-To update later: `git pull` in the clone, then `/plugin marketplace update aitchbar-ai-tools`.
+Then check the [session header](../README.md#session-header): ask *"quote the OneNote reader session header"*. It
+shows the reader's call for each shell.
 
 ## 2. Choose the account
 
@@ -102,7 +117,7 @@ dedicated app registration that can do nothing but read notes, then tell the rea
 
 #### Write config.json on Windows
 
-In **Git Bash**, with your two ids in place of the placeholders:
+In **Git Bash**, with your two ids in place of the placeholders (or use PowerShell below):
 
 ```bash
 d="$(cygpath -u "$LOCALAPPDATA")/onenote-graph"
@@ -117,6 +132,20 @@ JSON
 
 The file is `%LOCALAPPDATA%\onenote-graph\config.json`. It holds no secret, but it's yours alone: never put it in a
 repo. The reader restricts the folder to your Windows user the first time it saves a sign-in.
+
+In **PowerShell 7**, without bash (made-up ids here; put yours in). It writes UTF-8 without a byte order mark:
+
+```powershell
+$d = Join-Path $env:LOCALAPPDATA 'onenote-graph'
+New-Item -ItemType Directory -Force -Path $d | Out-Null
+$json = @'
+{
+  "tenant": "00000000-0000-0000-0000-000000000000",
+  "client_id": "11111111-1111-1111-1111-111111111111"
+}
+'@
+[IO.File]::WriteAllText((Join-Path $d 'config.json'), $json, [Text.UTF8Encoding]::new($false))
+```
 
 #### Write config.json on Linux
 
@@ -148,16 +177,27 @@ resolve to a folder below it (symbolic links resolved), or the command is refuse
 
 Once per machine; the sign-in lasts until it's unused for a long time or revoked.
 
-**Through Claude:** ask *"check my OneNote status"*. If you aren't signed in, Claude starts a device-code sign-in and
+**Through the agent:** ask *"check my OneNote status"*. If you aren't signed in, the agent starts a device-code sign-in and
 shows you a URL (<https://www.microsoft.com/link>) and a code. Open the URL, enter the code and sign in. You'll be
-asked to allow **"Read your OneNote notebooks"** (`Notes.Read`) and nothing else. Claude asks before running sign-in.
+asked to allow **"Read your OneNote notebooks"** (`Notes.Read`) and nothing else. The client asks before running sign-in.
+If the agent can't wait in the background, it asks you to sign in yourself, as below.
 
-**Yourself, in a terminal** (Git Bash on Windows):
+**Yourself, in your own terminal** (never cmd.exe). In bash (Linux, or Git Bash on Windows):
 
 ```bash
 bash ~/src/aitchbar-ai-tools/plugins/onenote/scripts/onenote.sh signin --browser   # opens your browser
 bash ~/src/aitchbar-ai-tools/plugins/onenote/scripts/onenote.sh signin --device    # shows a code and waits
 ```
+
+In PowerShell 7 on Windows (the plugin folder is the clone, or the install folder the session header names):
+
+```powershell
+py -3 -I -S -X utf8 'C:/Users/<you>/src/aitchbar-ai-tools/plugins/onenote/scripts/onenote.py' signin --browser
+py -3 -I -S -X utf8 'C:/Users/<you>/src/aitchbar-ai-tools/plugins/onenote/scripts/onenote.py' signin --device
+```
+
+If you installed from GitHub, use the plugin folder from the [session header](../README.md#session-header) in place
+of the clone path.
 
 Use `--browser` for a work account: organisations often block device code (Conditional Access). It opens your
 browser, listens on `http://localhost:<free port>/` for the answer (authorization code with PKCE), and gives up after
@@ -180,11 +220,12 @@ A working setup prints something like:
 - `write` must be `false`, and `grantedScope` must list only `Notes.Read` (plus `offline_access` and the like).
 - `working: true` means Graph answered. With `false`, `error` says why; see [Troubleshooting](#troubleshooting).
 
-Then try `notebooks` or `sections` the same way, or ask Claude *"list my OneNote sections"*.
+On Windows in PowerShell 7 the same call is `py -3 -I -S -X utf8 '<plugin folder>/scripts/onenote.py' status`. Then try
+`notebooks` or `sections` the same way, or ask the agent *"list my OneNote sections"*.
 
 ## 5. Permissions (recommended)
 
-While the skill is in use, its read commands are pre-approved by the skill itself, and sign-in and sign-out always
+**Claude Code.** While the skill is in use, its read commands are pre-approved by the skill itself, and sign-in and sign-out always
 ask. To keep Claude away from the token folder, and to pre-approve the read commands for wikis (which call the reader
 from the clone), add this to your Claude Code user settings: `~/.claude/settings.json` on Linux,
 `%USERPROFILE%\.claude\settings.json` on Windows. Merge it into any `permissions` you already have:
@@ -213,8 +254,12 @@ from the clone), add this to your Claude Code user settings: `~/.claude/settings
 }
 ```
 
-Don't allowlist `signin` or `signout`. The deny rules guard against accidents; they aren't a security boundary (see
+These rules are for wikis, which call the clone's launcher unquoted. With a GitHub install, the skill's own `allowed-tools` pre-approve the reads while the skill is in use. Don't allowlist `signin` or `signout`. The deny rules guard against accidents; they aren't a security boundary (see
 the README's threat model).
+
+**Copilot CLI** asks before each call; answering "yes" approves that one call. Per Copilot's documentation (to be confirmed in the live run), its session approval and
+`--allow-tool` approve by tool or command prefix, not by the plugin's path, so they would approve any `py` or `bash`
+command: don't approve those broadly. Approve the reader's calls one at a time.
 
 ## Switching accounts
 
@@ -225,14 +270,25 @@ To move a machine from a personal to a work account (or back, or to another tena
 bash ~/src/aitchbar-ai-tools/plugins/onenote/scripts/onenote.sh signout
 ```
 
+Or, in PowerShell 7 on Windows:
+
+```powershell
+py -3 -I -S -X utf8 'C:/Users/<you>/src/aitchbar-ai-tools/plugins/onenote/scripts/onenote.py' signout
+```
+
 Until you sign in again, the reader refuses the old sign-in ("the cached sign-in is for another account").
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| "no Python 3.9 or later found" | See the [prerequisites](#prerequisites). On Windows, turn off the App execution aliases, and reopen Git Bash and Claude Code after installing Python |
-| `status` shows `signedIn: false`, or `working: false` with a refresh error | Sign in again ([step 4](#3-sign-in)). Refresh tokens expire after long inactivity |
+| "no Python 3.9 or later found" | See the [prerequisites](#prerequisites). On Windows, turn off the App execution aliases, and reopen the terminal and the client after installing Python |
+| No session header, and the skill stops | Hooks are off (`disableAllHooks`, a Claude Code setting), you are in a Claude Code subagent (ask in the main session), or the hook found no Python 3.9 or later (Copilot CLI on Windows: `py -3` only). See [Session header](../README.md#session-header) |
+| The header says "no command offered" | Read the reason and follow the table in [Session header](../README.md#session-header): Python older than 3.9, or a plugin folder path with a quote or, on Windows, no drive letter |
+| `bash` run from PowerShell gives odd errors or can't find the plugin | On Windows, `bash` in PowerShell is usually WSL's bash, which can't use `C:/...` paths. Use the PowerShell line from the header there, and the bash line only in Git Bash or Claude Code's Bash tool |
+| The reader can't reach Microsoft inside the agent, but works in your terminal | The client's sandbox blocks the network. Allow `graph.microsoft.com` and `login.microsoftonline.com` (sign-in and token refresh) for the shell tool, or turn the sandbox off for the reader's calls |
+| Copilot CLI asks for every reader call | That is intended ([step 5](#5-permissions-recommended)) |
+| `status` shows `signedIn: false`, or `working: false` with a refresh error | Sign in again ([step 3](#3-sign-in)). Refresh tokens expire after long inactivity |
 | "refusing token: expected only Notes.Read" | The app was granted more than `Notes.Read`. Personal: remove the app at <https://account.live.com/consent/Manage> and sign in again. Work: remove the extra permissions (e.g. `User.Read`) from the app registration |
 | Device code refused, or "AADSTS…" mentioning Conditional Access (work) | Use `signin --browser` in a terminal |
 | "AADSTS65001" or a consent prompt you can't accept (work) | Consent to `Notes.Read` hasn't been granted. Ask an admin to grant it on the app registration |
