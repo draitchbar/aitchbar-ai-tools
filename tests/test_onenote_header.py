@@ -73,7 +73,8 @@ def test_header_linux():
         "OneNote reader (onenote plugin):",
         "Run the reader from bash as: bash '%s/scripts/onenote.sh'" % LINUX_ROOT,
         "The skill writes this call as {onenote}.",
-        "Quoting: bash; put every argument in single quotes, and write a ' inside one as '\\''.",
+        "Quoting: bash; write the command word and --option names bare, put every value in single quotes, and write a ' "
+        "inside one as '\\''.",
         "Sign-in in the user's own terminal: the bash line above, in bash.",
     ])
 
@@ -84,11 +85,13 @@ def test_header_windows():
         "Run the reader from bash as: bash '%s/scripts/onenote.sh'" % WIN_ROOT,
         "That line is for a bash tool (Claude Code's Bash tool, Git Bash); never run it from PowerShell.",
         "The skill writes this call as {onenote}.",
-        "Quoting: bash; put every argument in single quotes, and write a ' inside one as '\\''.",
+        "Quoting: bash; write the command word and --option names bare, put every value in single quotes, and write a ' "
+        "inside one as '\\''.",
         "Run the reader from PowerShell as: py -3 -I -S -X utf8 '%s/scripts/onenote.py'" % WIN_ROOT,
         "That line is for PowerShell 7.3 or later (Copilot CLI's shell, Claude Code's PowerShell tool); never run it "
         "from bash or cmd.exe. Before the first call in a session, check the shell as the skill says.",
-        "Quoting: PowerShell; put every argument in single quotes, double every ' inside one (also "
+        "Quoting: PowerShell; write the command word and --option names bare, put every value in single quotes, double "
+        "every ' inside one (also "
         "\u2018 \u2019 \u201a \u201b), and write an empty argument as ''.",
         "Sign-in in the user's own terminal: the PowerShell line above, in PowerShell 7 (never cmd.exe).",
     ])
@@ -525,9 +528,11 @@ def test_quoting_helpers_match_header():
     text = ss.header_text(True, WIN_ROOT, OK).split("\n")
     (b,) = [ln for ln in text if ln.startswith("Quoting: bash;")]
     (p,) = [ln for ln in text if ln.startswith("Quoting: PowerShell;")]
-    esc = re.fullmatch(r"Quoting: bash; put every argument in single quotes, and write a ' inside one as (\S+)\.", b).group(1)
+    esc = re.fullmatch(r"Quoting: bash; write the command word and --option names bare, put every value in single quotes, and "
+                       r"write a ' inside one as (\S+)\.", b).group(1)
     assert bash_q("'") == "'" + esc + "'" and bash_q("a b") == "'a b'"
-    m = re.fullmatch(r"Quoting: PowerShell; put every argument in single quotes, double every ' inside one "
+    m = re.fullmatch(r"Quoting: PowerShell; write the command word and --option names bare, put every value in single quotes, "
+                     r"double every ' inside one "
                      r"\(also (.*)\), and write an empty argument as (\S+)\.", p)
     assert set(PS_DOUBLED) == {"'"} | set(m.group(1).split(" "))
     assert ps_q("") == m.group(2) and bash_q("") == "''"

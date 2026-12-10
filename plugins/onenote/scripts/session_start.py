@@ -45,13 +45,15 @@ def header_text(windows, root, version):
         if windows:
             lines.append("That line is for a bash tool (Claude Code's Bash tool, Git Bash); never run it from PowerShell.")
         lines += ["The skill writes this call as {onenote}.",
-                  "Quoting: bash; put every argument in single quotes, and write a ' inside one as '\\''."]
+                  "Quoting: bash; write the command word and --option names bare, put every value in single quotes, and "
+                  "write a ' inside one as '\\''."]
         if windows:
             lines += [
                 "Run the reader from PowerShell as: py -3 -I -S -X utf8 '%s/scripts/onenote.py'" % root,
                 "That line is for PowerShell 7.3 or later (Copilot CLI's shell, Claude Code's PowerShell tool); never "
                 "run it from bash or cmd.exe. Before the first call in a session, check the shell as the skill says.",
-                "Quoting: PowerShell; put every argument in single quotes, double every ' inside one (also "
+                "Quoting: PowerShell; write the command word and --option names bare, put every value in single quotes, "
+                "double every ' inside one (also "
                 "‘ ’ ‚ ‛), and write an empty argument as ''.",
                 "Sign-in in the user's own terminal: the PowerShell line above, in PowerShell 7 (never cmd.exe)."]
         else:

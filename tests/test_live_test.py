@@ -543,4 +543,6 @@ def test_reader_prompts_keep_the_skill(tmp_path):
     allowed-tools items approve a call (S1)."""
     args = lt.prompt_args("copilot", "x", reader=tmp_path)
     assert "--excluded-tools" not in args and args[-4:] == ["--allow-tool", "shell", "--add-dir", str(tmp_path)]
-    assert lt.prompt_args("claude", "x", reader=tmp_path) == lt.prompt_args("claude", "x")
+    claude = lt.prompt_args("claude", "x", reader=tmp_path)
+    assert claude == lt.prompt_args("claude", "x") + ["--allowedTools", "Skill"]
+    assert not any("Bash" in a for a in claude)
