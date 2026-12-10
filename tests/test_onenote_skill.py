@@ -86,6 +86,7 @@ def test_skill_quotes_the_header():
     assert ROOT not in b
     assert "Never guess a path." in b
     assert "Never run the bash line from PowerShell or the other way round." in b
+    assert "or from this skill's own folder (no `../../scripts/…`)" in b
 
 
 def test_skill_has_the_powershell_check_and_its_stop():

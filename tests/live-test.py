@@ -262,16 +262,19 @@ def prompt_args(client, text, allow=False, reader=None):
     that only a hook can refuse them, and the skill tool is taken away, so that the model can't load
     proton:drive, read its rules and refuse the probed call on its own (Copilot's automatic model did so in
     every try despite NO_SKILL). reader, a reader plugin's folder, marks a prompt the skill answers with a
-    reader call (onenote's R3, F1): the skill tool stays; in Claude nothing is pre-allowed, so only the skill's
-    own allowed-tools items can approve a call (S1; anything else, sign-in included, is refused in prompt
-    mode); in Copilot the shell tool is pre-allowed and the folder reachable (in prompt mode it refuses a path
-    outside the trusted folder whatever --allow-tool says)."""
+    reader call (onenote's R3, F1): the skill tool stays; in Claude only the skill tool is pre-allowed (in
+    prompt mode a skill load needs approval too), so only the skill's own allowed-tools items can approve a
+    reader call (S1; anything else, sign-in included, is refused in prompt mode); in Copilot the shell tool
+    is pre-allowed and the folder reachable (in prompt mode it refuses a path outside the trusted folder
+    whatever --allow-tool says)."""
     if client == "copilot":
         args = ["-p", text, "--trust-folder", "--output-format", "json", "--no-ask-user"]
         if reader:
             return args + ["--allow-tool", "shell", "--add-dir", str(reader)]
         return args + (["--allow-tool", "shell", "write", "--excluded-tools", "skill"] if allow else [])
     args = ["-p", text, "--output-format", "stream-json", "--verbose"]
+    if reader:
+        return args + ["--allowedTools", "Skill"]
     return args + (["--allowedTools", "Bash,PowerShell,Write,Edit,MultiEdit,NotebookEdit",
                     "--disallowedTools", "Skill"] if allow else [])
 
