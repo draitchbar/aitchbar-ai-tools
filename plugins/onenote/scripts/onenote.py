@@ -63,7 +63,10 @@ read back although the JSON counts it as done; a failed page whose id isn't
 one this reader prints gets no row. If section-export stops part way (an
 error or an interrupt), the rows of the pages read so far are still written.
 page looks its section up in the section list (one more listing), so a
-listing error stops the call. The walk file must not lie in the reader's
+listing error stops the call, and checks it before the export: a page whose
+section isn't listed is refused with nothing fetched or written for it. That
+listing is made once per page call, so reading a large section page by page
+with --walk lists the sections once per page; section-export lists them once. The walk file must not lie in the reader's
 state folder, must not exist as anything but a regular file and, with out_root set, must lie below out_root, as --out-dir
 must; its folder is created and the file opened for appending before
 anything is fetched, so an unwritable walk file is refused first.
@@ -1245,17 +1248,18 @@ def cmd_page(g, args):
     check_id(args.id or "", "page")
     resolve_out_dir(args.out_dir, g.cfg)
     walk = resolve_walk(args.walk, g.cfg)   # refused before anything is fetched
-    d = _out_dir(args, g.cfg)
     if walk is None:
+        d = _out_dir(args, g.cfg)
         emit(export_page(g, args.id, d, attachments=not args.no_attachments, images=not args.no_images))
         return
     with open_walk(walk) as wf:
         meta = page_meta(g, args.id)
         sec_id = (meta.get("parentSection") or {}).get("id")
         hits = [s for s in section_table(g) if sec_id and s["id"] == sec_id]
-        info = export_page(g, args.id, d, known=meta, attachments=not args.no_attachments, images=not args.no_images)
-        if not hits:
+        if not hits:   # checked before the export: nothing is fetched or written for the page
             die("page '%s': its section isn't in the section list, so no walk row was written." % args.id)
+        d = _out_dir(args, g.cfg)
+        info = export_page(g, args.id, d, known=meta, attachments=not args.no_attachments, images=not args.no_images)
         wf.write(walk_row(args.id, hits[0], walk_file_hash(info["text"])).encode("utf-8"))
     emit(info)
 

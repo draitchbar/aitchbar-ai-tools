@@ -23,7 +23,9 @@ Rules, enforced here on top of the reader's own (onenote.py):
   changes between the check and the write isn't caught.
 - status adds signinCommand: the line for the user's own terminal (Windows:
   PowerShell 7, never cmd.exe; elsewhere: bash), or null where the session
-  header offers no command.
+  header offers no command. It ends in `signin --browser` for a work account
+  (config.json names tenant and client_id: work tenants often block the
+  device-code flow), else `signin --device`; the config is read per call.
 - Ctrl-C inside a call ends that call as an isError "interrupted" result
   and the server keeps serving; outside a call it stops the server.
 
@@ -82,15 +84,15 @@ TOOLS = [
           {"notebook": _p("string", "A notebook id: only its sections.")}, big=True),
     _tool("pages", "Every page of a section, oldest first: id, title, created, modified.",
           {"section": SECTION, "id": SECTION_ID, "top": TOP}, big=True),
-    _tool("recent", "Most recently modified pages across notebooks (default 20).", {"top": TOP}),
+    _tool("recent", "Most recently modified pages across notebooks (default 20).", {"top": TOP}, big=True),
     _tool("search", "Pages whose title contains the text (case-insensitive; not full-text; default 50).",
-          {"query": _p("string", "The text to find in page titles."), "top": TOP}, ["query"]),
+          {"query": _p("string", "The text to find in page titles."), "top": TOP}, ["query"], big=True),
     _tool("page", "Read one page into <out_dir>/<title>_<id>/: page.txt (read it first), page.html, files/, metadata.json.",
           {"id": PAGE_ID, "out_dir": OUT_DIR, "walk": WALK, "no_attachments": NO_ATT, "no_images": NO_IMG},
           ["id", "out_dir"]),
     _tool("section-export", "Read every page of a section into out_dir, one folder per page as page does.",
           {"section": SECTION, "id": SECTION_ID, "out_dir": OUT_DIR, "walk": WALK, "no_attachments": NO_ATT,
-           "no_images": NO_IMG}, ["out_dir"]),
+           "no_images": NO_IMG}, ["out_dir"], big=True),
     _tool("files", "Download only a page's attachments and images into <out_dir>/<title>_<id>/files/.",
           {"id": PAGE_ID, "out_dir": OUT_DIR}, ["id", "out_dir"]),
 ]
@@ -159,13 +161,15 @@ def confine(on, field, value, root):
     return full
 
 
-def signin_command(root, windows):
-    """The sign-in line for the user's own terminal, or None where the session header refuses the root."""
+def signin_command(root, windows, work=False):
+    """The sign-in line for the user's own terminal, or None where the session header refuses the root.
+    work: a work account, which signs in with --browser (work tenants often block device code)."""
     if _QUOTES.search(root) or (windows and not re.match("[A-Za-z]:/", root)):
         return None
+    flag = "--browser" if work else "--device"
     if windows:
-        return "py -3 -I -S -X utf8 '%s/scripts/onenote.py' signin --device" % root
-    return "bash '%s/scripts/onenote.sh' signin --device" % root
+        return "py -3 -I -S -X utf8 '%s/scripts/onenote.py' signin %s" % (root, flag)
+    return "bash '%s/scripts/onenote.sh' signin %s" % (root, flag)
 
 
 class _Capture:
@@ -210,7 +214,7 @@ def call_tool(name, args):
         text = out.text()
         if name == "status":
             st = json.loads(text)
-            st["signinCommand"] = signin_command(ROOT, WINDOWS)
+            st["signinCommand"] = signin_command(ROOT, WINDOWS, on.read_config().account == "work")
             text = json.dumps(st, ensure_ascii=False, separators=(",", ":")) + "\n"
     except (Bad, on.Refused) as e:
         return _result("onenote: %s\n" % e, True)

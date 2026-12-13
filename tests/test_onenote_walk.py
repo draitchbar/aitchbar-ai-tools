@@ -280,6 +280,8 @@ def test_page_section_not_listed(signed_in, cli, tmp_path, monkeypatch):
     assert (rc, out) == (1, "")
     assert err == "onenote: page '%s': its section isn't in the section list, so no walk row was written.\n" % RICH
     assert walk.read_bytes() == b""   # opened before anything was fetched, no row written
+    assert not (tmp_path / "o").exists()   # refused before the export: no page folder
+    assert not [u for u in signed_in.urls() if "/content" in u or "/resources/" in u]
 
 
 def test_walk_out_root(signed_in, cli, state, tmp_path):
