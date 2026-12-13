@@ -1,0 +1,229 @@
+[
+  {
+    "name": "status",
+    "description": "Sign-in state: account, source, signedIn, grantedScope, write, notebookCount, working; signinCommand, the sign-in line for the user's own terminal (PowerShell 7 on Windows, bash elsewhere).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "notebooks",
+    "description": "Notebooks: id, name, modified.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "sections",
+    "description": "Sections, including those in section groups: id, name, path, notebook, group, modified (UTC).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "notebook": {
+          "type": "string",
+          "description": "A notebook id: only its sections."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "anthropic/maxResultSizeChars": 500000
+    }
+  },
+  {
+    "name": "pages",
+    "description": "Every page of a section, oldest first: id, title, created, modified.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "section": {
+          "type": "string",
+          "description": "A section path, \"Notebook > [Group > ...] > Section\" (case-insensitive). Give section or id."
+        },
+        "id": {
+          "type": "string",
+          "description": "A section id. Give section or id."
+        },
+        "top": {
+          "type": "integer",
+          "description": "At most this many.",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "anthropic/maxResultSizeChars": 500000
+    }
+  },
+  {
+    "name": "recent",
+    "description": "Most recently modified pages across notebooks (default 20).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "top": {
+          "type": "integer",
+          "description": "At most this many.",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "search",
+    "description": "Pages whose title contains the text (case-insensitive; not full-text; default 50).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "The text to find in page titles."
+        },
+        "top": {
+          "type": "integer",
+          "description": "At most this many.",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "query"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "page",
+    "description": "Read one page into <out_dir>/<title>_<id>/: page.txt (read it first), page.html, files/, metadata.json.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A page id."
+        },
+        "out_dir": {
+          "type": "string",
+          "description": "The output folder. Must lie below out_root (the config's, else ~/.cache)."
+        },
+        "walk": {
+          "type": "string",
+          "description": "A file to append walk rows to. Must lie below out_root (the config's, else ~/.cache)."
+        },
+        "no_attachments": {
+          "type": "boolean",
+          "description": "Skip attachments."
+        },
+        "no_images": {
+          "type": "boolean",
+          "description": "Skip images."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "out_dir"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "section-export",
+    "description": "Read every page of a section into out_dir, one folder per page as page does.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "section": {
+          "type": "string",
+          "description": "A section path, \"Notebook > [Group > ...] > Section\" (case-insensitive). Give section or id."
+        },
+        "id": {
+          "type": "string",
+          "description": "A section id. Give section or id."
+        },
+        "out_dir": {
+          "type": "string",
+          "description": "The output folder. Must lie below out_root (the config's, else ~/.cache)."
+        },
+        "walk": {
+          "type": "string",
+          "description": "A file to append walk rows to. Must lie below out_root (the config's, else ~/.cache)."
+        },
+        "no_attachments": {
+          "type": "boolean",
+          "description": "Skip attachments."
+        },
+        "no_images": {
+          "type": "boolean",
+          "description": "Skip images."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "out_dir"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "files",
+    "description": "Download only a page's attachments and images into <out_dir>/<title>_<id>/files/.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A page id."
+        },
+        "out_dir": {
+          "type": "string",
+          "description": "The output folder. Must lie below out_root (the config's, else ~/.cache)."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "out_dir"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  }
+]

@@ -691,6 +691,11 @@ def local_form(p):
     return p
 
 
+def below(full, root):
+    """Whether the full path FULL lies strictly below the full path ROOT."""
+    return os.path.normcase(full).startswith(os.path.normcase(root.rstrip("\\/")) + os.sep)
+
+
 def resolve_out_dir(d, cfg):
     """The full path of an output folder; with out_root set, it must lie below out_root."""
     if not d:
@@ -698,8 +703,7 @@ def resolve_out_dir(d, cfg):
     full = os.path.realpath(os.path.abspath(local_form(d)))
     if cfg.out_root:
         root = os.path.realpath(os.path.abspath(cfg.out_root))
-        a, b = os.path.normcase(full), os.path.normcase(root.rstrip("\\/"))
-        if not a.startswith(b + os.sep):
+        if not below(full, root):
             die("--out-dir '%s' must be below %s (out_root in %s)." % (d, root, config_path()))
     return full
 
