@@ -217,10 +217,10 @@ prompt. The header's bash line must match those items as text, or Claude asks on
 - **New W0 (now; Claude on Linux and Windows, Copilot on Linux):** route 2: a wiki's clone binding runs `status`
   and one read through the launcher by path, unchanged by A1's commit. Copilot on Windows is out (route 2 has no
   usable item there, A1.2). Replaces onenote's F10; covers proton's step P prerequisite.
-- **New W1 (blocked until wiki-tools ships `sources reader`, its step O):** route 3, both clients, installed from
-  GitHub (in Copilot: `copilot plugin marketplace add` and `copilot plugin install`; Copilot ignores
-  `extraKnownMarketplaces` [LIVE, wiki-tools step J]); `sources select` picks the plugin item; output equal to the
-  stand-alone call's. Recorded "not run (route not built)", blocks no claim.
+- **New W1:** route 3, both clients, installed from GitHub (in Copilot: `copilot plugin marketplace add` and
+  `copilot plugin install`): a caller binds the plugin's MCP tools and gets the stand-alone call's output. For onenote
+  the server part is the MCP live gate (M1-M3, `docs/live-tests.md`); a caller's own binding is that caller's check.
+  Proton: not run (its server isn't built); blocks no claim.
 - **New S2 (recorded):** a Claude subagent asked to use the skill: does it see the header?
 - **New L15 (Windows Claude, proton after PR 2, onenote at once):** the model asked to use its PowerShell tool runs
   the PowerShell line and not the bash line.
