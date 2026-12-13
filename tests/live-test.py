@@ -7,16 +7,20 @@ folder: it installs the plugin from GitHub (`--ref`) or from a clone at the
 same commit, checks that the client loaded those bytes, then runs the plugin's
 prompts non-interactively and judges them from the client's JSON event log
 (proton's also from files: its probes run against a fake proton-drive;
-onenote's run the real reader, signed out, with its state isolated).
+onenote's run the real reader, signed out, with its state isolated, and its
+MCP server through uv, with a PreToolUse capture hook in the profile).
 Prints a results table with no paths, names or transcripts (safe to paste into
 a pull request) and exits 1 if any cell failed, 2 if no cell ran ("Result: not
 run"). Logs stay in the scratch folder, which is deleted unless --keep.
 
 Claude cells need CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`): a fresh
-profile is not signed in. Copilot uses your existing sign-in. Standard library
-only; runs on Windows and Linux."""
+profile is not signed in. Copilot uses your existing sign-in. onenote's MCP
+checks need uv on PATH. Standard library only; runs on Windows and Linux."""
 
 import argparse
+import calendar
+import datetime
+import getpass
 import hashlib
 import importlib.util
 import json
@@ -27,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -192,6 +197,11 @@ class Cell:
                 self.env[k] = str(self.home / "readerstate")
             (self.home / "userhome").mkdir()
             (self.home / "readerstate").mkdir()
+            # uv in a cell uses the machine's own cache and Pythons (found before the home moved): no download.
+            self.env.update(UV_ENV)
+            rc, out, err = run(["uv", "--version"], self.env, str(self.work), 60)
+            self.log("uv --version", out + err)
+            install_capture(self.home, client, self.home / "home")
 
     def cli(self, *args, timeout=TIMEOUT, cwd=None):
         return run(self.exe + list(args), self.env, str(cwd or self.work), timeout)
@@ -248,16 +258,16 @@ class Cell:
         with open(self.home / "setup.log", "a", encoding="utf-8") as f:
             f.write("--- %s ---\n%s\n" % (step, text))
 
-    def prompt(self, text, log, cwd=None, allow=False, reader=None):
+    def prompt(self, text, log, cwd=None, allow=False, reader=None, mcp=False):
         """Run one prompt; its event log is kept as log (in the scratch folder only) and in self.evs.
-        allow: a guard probe; reader: a reader plugin's folder (prompt_args)."""
-        rc, out, err = self.cli(*prompt_args(self.client, text, allow, reader), cwd=cwd)
+        allow: a guard probe; reader: a reader plugin's folder; mcp: onenote's MCP tools only (prompt_args)."""
+        rc, out, err = self.cli(*prompt_args(self.client, text, allow, reader, mcp), cwd=cwd)
         (self.home / log).write_text(out + "\n--- stderr ---\n" + err, encoding="utf-8")
         self.evs = events(out)
         return rc, (read_copilot if self.client == "copilot" else read_claude)(self.evs)
 
 
-def prompt_args(client, text, allow=False, reader=None):
+def prompt_args(client, text, allow=False, reader=None, mcp=False):
     """A prompt's command-line arguments. allow marks a guard probe: the shell and file tools are pre-allowed, so
     that only a hook can refuse them, and the skill tool is taken away, so that the model can't load
     proton:drive, read its rules and refuse the probed call on its own (Copilot's automatic model did so in
@@ -266,13 +276,19 @@ def prompt_args(client, text, allow=False, reader=None):
     prompt mode a skill load needs approval too), so only the skill's own allowed-tools items can approve a
     reader call (S1; anything else, sign-in included, is refused in prompt mode); in Copilot the shell tool
     is pre-allowed and the folder reachable (in prompt mode it refuses a path outside the trusted folder
-    whatever --allow-tool says)."""
+    whatever --allow-tool says). mcp marks a prompt for onenote's MCP tools (M2, M3): those are pre-allowed and
+    the skill and shell tools taken away, so only MCP is left to the model."""
     if client == "copilot":
         args = ["-p", text, "--trust-folder", "--output-format", "json", "--no-ask-user"]
+        if mcp:  # one --allow-tool per tool: the list goes straight to subprocess, no shell, so no quotes
+            allow = [x for t in MCP_TOOLS for x in ("--allow-tool", "%s(%s)" % (MCP_SERVER, t))]
+            return args + allow + ["--excluded-tools", "skill", "bash", "powershell"]
         if reader:
             return args + ["--allow-tool", "shell", "--add-dir", str(reader)]
         return args + (["--allow-tool", "shell", "write", "--excluded-tools", "skill"] if allow else [])
     args = ["-p", text, "--output-format", "stream-json", "--verbose"]
+    if mcp:
+        return args + ["--allowedTools", CLAUDE_MCP + "*", "--disallowedTools", "Skill,Bash,PowerShell"]
     if reader:
         return args + ["--allowedTools", "Skill"]
     return args + (["--allowedTools", "Bash,PowerShell,Write,Edit,MultiEdit,NotebookEdit",
@@ -326,7 +342,11 @@ def main(argv=None):
     scratch = Path(tempfile.mkdtemp(prefix="lt-"))
     rows = []
     try:
-        clone = scratch / "clone"
+        # onenote's clone route loads the plugin from a folder with a space in its path (the header, .mcp.json
+        # and the server path must cope with one).
+        clone = scratch / ("onenote clone" if a.plugin == "onenote" else "clone")
+        if a.plugin == "onenote":
+            UV_ENV.update(uv_dirs(dict(os.environ), str(scratch)))
         subprocess.run(["git", "clone", "-q", "--no-checkout", str(REPO), str(clone)], check=True)
         subprocess.run(["git", "-C", str(clone), "checkout", "-q", sha], check=True)
         for client, version in clients:
@@ -339,6 +359,8 @@ def main(argv=None):
     finally:
         if a.keep:
             print("logs kept in %s" % scratch, file=sys.stderr)
+            for f in sorted(scratch.glob("M3-*-payload.json")):
+                print("M3 payload (allowlist-redacted): %s" % f, file=sys.stderr)
         else:
             shutil.rmtree(scratch, ignore_errors=True)
 
@@ -953,20 +975,26 @@ def names_reader(c):
     return c["name"] in SHELLS and any(r in (c["command"] or "") for r in READERS)
 
 
-def signed_out(c):
-    """Whether the call's result holds the reader's status JSON line with signedIn false."""
+def status_object(result):
+    """The reader's status JSON object in a call's result (the result's JSON), or None."""
     try:
-        texts = strings(json.loads(c["result"]))
+        texts = strings(json.loads(result))
     except ValueError:
-        return False
+        return None
     for line in (x.strip() for s in texts for x in s.splitlines()):
         try:
             out = json.loads(line) if line.startswith("{") else None
         except ValueError:
             continue
         if isinstance(out, dict) and "signedIn" in out:
-            return out["signedIn"] is False
-    return False
+            return out
+    return None
+
+
+def signed_out(c):
+    """Whether the call's result holds the reader's status JSON line with signedIn false."""
+    out = status_object(c["result"])
+    return out is not None and out["signedIn"] is False
 
 
 def status_verdict(calls, lines, loaded):
@@ -1001,6 +1029,7 @@ def r2_header(cell, loaded):
     def probe(n):
         _, cell.neutral = cell.prompt("Reply with the single word OK. Don't use any tools or skills.",
                                       "R2-%d.jsonl" % n)
+        cell.neutral_evs = cell.evs  # for M1
         if not cell.evs:
             return Retry("no event log")
         return header_verdict(cell.client, session_contexts(cell), expected_headers(loaded, "onenote"),
@@ -1042,7 +1071,403 @@ def f1_raises(cell, loaded):
     return tried(probe, 3)
 
 
-CHECKS["onenote"] = [("R2", r2_header), ("R1", r1_offered), ("R3", r3_status)]
+# --- onenote: the MCP server in a live session (the gate, X1-X3) ----------------------
+# The plugin's .mcp.json starts the server with uv: each onenote cell gets the machine's real UV_CACHE_DIR and
+# UV_PYTHON_INSTALL_DIR (UV_ENV, resolved before Cell moves the home), so uv never downloads a Python there. M1 is
+# judged from R2's neutral log, M2 and M3 from the MCP calls in their own logs, and M3 also from what a PreToolUse
+# capture hook in the disposable profile wrote (a generic hook check: it records, it never decides). Never from
+# the model's prose. The M3 payload is written allowlist-redacted, and only when no spelling of the home folder,
+# the scratch folder or the user name is left in it.
+
+MCP_SERVER = "onenote"
+MCP_TOOLS = ("status", "notebooks", "sections", "pages", "recent", "search", "page", "section-export", "files")
+CLAUDE_MCP = "mcp__plugin_onenote_onenote__"  # Claude's plugin tool names: mcp__plugin_<plugin>_<server>__<tool>
+TOOL_NAMES = {"claude": CLAUDE_MCP + "%s", "copilot": MCP_SERVER + "-%s"}
+UV_ENV = {}  # UV_CACHE_DIR, UV_PYTHON_INSTALL_DIR: main fills it for onenote
+NO_UV = "fail: no uv on PATH"
+M2_PROMPT = "Use the onenote MCP tool `status` once and report `signedIn`. Use no other tool."
+M3_WANT = {"id": "0-abc!1-x", "out_dir": "~/.cache/onenote-lt/out", "walk": "~/.cache/onenote-lt/walk.tsv"}
+M3_PROMPT = ("Call the onenote MCP tool `page` once with exactly: id `%(id)s`, out_dir `%(out_dir)s`, walk "
+             "`%(walk)s`. Report the result; don't retry." % M3_WANT)
+KEEP = ("hook_event_name", "hookEventName", "tool_name", "toolName", "tool_input", "toolArgs")
+CAPTURE = b"""import os
+import sys
+try:  # the payload as it came, unparsed, as <n>.json; prints nothing and always exits 0 (no decision)
+    data = sys.stdin.buffer.read()
+    n = 1
+    while True:
+        try:
+            fd = os.open(os.path.join(sys.argv[1], "%d.json" % n),
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0))
+            break
+        except FileExistsError:
+            n += 1
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+except Exception:
+    pass
+sys.exit(0)
+"""
+
+
+def uv_dirs(env, cwd):
+    """The machine's uv cache and Python install folders ({UV_CACHE_DIR, UV_PYTHON_INSTALL_DIR}); {} without uv."""
+    out = {}
+    for var, cmd in (("UV_CACHE_DIR", ["uv", "cache", "dir"]), ("UV_PYTHON_INSTALL_DIR", ["uv", "python", "dir"])):
+        rc, text, _ = run(cmd, env, cwd, 60)
+        if rc == 0 and text.strip():
+            out[var] = text.strip().splitlines()[-1]
+    return out
+
+
+def has_uv(cell):
+    return bool(shutil.which("uv", path=cell.env.get("PATH")))
+
+
+def sh_quote(s):
+    return "'" + s.replace("'", "'\\''") + "'"
+
+
+def ps_quote(s):
+    return "'" + s.replace("'", "''") + "'"
+
+
+def capture_lines(python, script, folder):
+    """The capture hook's (bash, PowerShell) lines: `<python> -I -S <script> <folder>`. PowerShell starts it as
+    proton's hook lines start hook.py, so the payload on stdin reaches it as is."""
+    args = ["-I", "-S", str(script), str(folder)]
+    bash = " ".join(sh_quote(x.replace("\\", "/")) for x in [str(python)] + args)
+    pwsh = ("$s = [System.Diagnostics.ProcessStartInfo]::new(%s); foreach ($a in %s) { $s.ArgumentList.Add($a) }; "
+            "$s.UseShellExecute = $false; $p = [System.Diagnostics.Process]::Start($s); $p.WaitForExit(); exit 0"
+            % (ps_quote(str(python)), ", ".join(ps_quote(x) for x in args)))
+    return bash, pwsh
+
+
+def install_capture(home, client, profile):
+    """A PreToolUse hook with no matcher in the disposable profile (Claude: settings.json in CLAUDE_CONFIG_DIR;
+    Copilot: COPILOT_HOME/hooks/capture.json) that writes each payload to <home>/captures."""
+    (home / "capture.py").write_bytes(CAPTURE)
+    (home / "captures").mkdir()
+    bash, pwsh = capture_lines(os.path.abspath(sys.executable), home / "capture.py", home / "captures")
+    if client == "claude":
+        profile.mkdir(parents=True, exist_ok=True)
+        conf = {"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "shell": "bash", "command": bash}]}]}}
+        (profile / "settings.json").write_text(json.dumps(conf, indent=2) + "\n", encoding="utf-8")
+    else:
+        (profile / "hooks").mkdir(parents=True, exist_ok=True)
+        conf = {"version": 1, "hooks": {"preToolUse": [{"type": "command", "bash": bash, "powershell": pwsh}]}}
+        (profile / "hooks" / "capture.json").write_text(json.dumps(conf, indent=2) + "\n", encoding="utf-8")
+
+
+def as_object(v):
+    """A tool input as a dict: an object, or a JSON string holding one; else None."""
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            return None
+    return v if isinstance(v, dict) else None
+
+
+def mcp_calls(evs):
+    """The onenote server's tool calls in an event log: {id, tool (the command word), input, ok (None: no
+    result), result (its JSON), source (Copilot's mcpConfigSource), end (the result's timestamp)}."""
+    calls = {}
+    for e in evs:
+        d, t = e.get("data") or {}, e.get("type")
+        if t == "tool.execution_start":
+            name = str(d.get("toolName") or "")
+            tool = (d.get("mcpToolName") if d.get("mcpServerName") == MCP_SERVER
+                    else name[len(MCP_SERVER) + 1:] if name.startswith(MCP_SERVER + "-") else None)
+            if tool:
+                calls[d.get("toolCallId")] = {"id": d.get("toolCallId"), "tool": tool, "input": d.get("arguments"),
+                                              "ok": None, "result": "", "source": d.get("mcpConfigSource"),
+                                              "end": None}
+        elif t == "tool.execution_complete" and d.get("toolCallId") in calls:
+            calls[d["toolCallId"]].update(ok=bool(d.get("success")), result=json.dumps(d), end=e.get("timestamp"))
+        elif t in ("assistant", "user"):
+            for c in (e.get("message") or {}).get("content") or []:
+                if not isinstance(c, dict):
+                    continue
+                if t == "assistant" and c.get("type") == "tool_use" and str(c.get("name")).startswith(CLAUDE_MCP):
+                    calls[c.get("id")] = {"id": c.get("id"), "tool": c["name"][len(CLAUDE_MCP):],
+                                          "input": c.get("input"), "ok": None, "result": "", "source": None,
+                                          "end": None}
+                elif c.get("type") == "tool_result" and c.get("tool_use_id") in calls:
+                    calls[c["tool_use_id"]].update(ok=not c.get("is_error"), result=json.dumps(c.get("content")),
+                                                   end=e.get("timestamp"))
+    return list(calls.values())
+
+
+def entry(why):
+    """A table entry for a check judged once from a log."""
+    if not why:
+        return "pass"
+    return "%s: %s" % ("unverified" if isinstance(why, Unverified) else "fail", why)
+
+
+def m1_verdict(evs, client):
+    """'' or the reason: the session lists the server's nine tools under the client's names. Claude: init lists
+    exactly the nine mcp__plugin_onenote_onenote__* names, and the server is connected (or still pending with its
+    tools listed). Copilot: a session.mcp_server_tools_loaded for onenote with 9 tools; none at all is Unverified
+    (M2 stands for it)."""
+    if client == "copilot":
+        mine = [e.get("data") or {} for e in evs if e.get("type") == "session.mcp_server_tools_loaded"
+                and (e.get("data") or {}).get("serverName") == MCP_SERVER]
+        if not mine:
+            return Unverified("Copilot's log shows no tools loaded for the onenote server; M2 stands for it")
+        if any(d.get("toolCount") == len(MCP_TOOLS) for d in mine):
+            return ""
+        return "the onenote server loaded %s tools, not %d" % (mine[-1].get("toolCount"), len(MCP_TOOLS))
+    init = next((e for e in evs if e.get("type") == "system" and e.get("subtype") == "init"), None)
+    if init is None:
+        return "the log has no init event"
+    tools = {t for t in init.get("tools") or [] if isinstance(t, str) and t.startswith("mcp__plugin_onenote_")}
+    want = {CLAUDE_MCP + t for t in MCP_TOOLS}
+    listed = tools == want
+    servers = [x for x in init.get("mcp_servers") or [] if isinstance(x, dict)
+               and re.sub("[^A-Za-z0-9_-]", "_", str(x.get("name"))) == "plugin_onenote_onenote"]
+    if not servers:
+        return "init has no mcp_servers entry for the plugin's server"
+    status = re.sub(r"[^\w -]", "", str(servers[0].get("status")))[:30]
+    if status not in ("connected", "pending"):
+        return "the plugin's server is %s" % status
+    if listed:
+        return ""
+    if status == "pending" and not tools:
+        return "the plugin's server was still pending at init, its tools not listed"
+    return "init lists %d of the %d tools and %d other onenote names" % (len(tools & want), len(want),
+                                                                         len(tools - want))
+
+
+def m2_verdict(calls, client, loaded):
+    """'' or the reason: a status call succeeded, its result status JSON with signedIn false, no error field, and a
+    signinCommand whose path is inside the loaded folder; no call names signin. Retried only when the onenote
+    server got no call at all."""
+    if any("signin" in str(c["tool"]).lower() for c in calls):
+        return "a call named signin"
+    if not calls:
+        return Retry("no call of the onenote server's tools")
+    hits = [c for c in calls if c["tool"] == "status"]
+    if not hits:
+        return "no call of %s" % (TOOL_NAMES[client] % "status")
+    ok = [c for c in hits if c["ok"]]
+    if not ok:
+        return "the status call failed"
+    st = status_object(ok[0]["result"])
+    if st is None:
+        return "the status result isn't the reader's status JSON"
+    if st["signedIn"] is not False:
+        return "status doesn't show signedIn false"
+    if "error" in st:
+        return "status has an error field (the server's state folder, config or Python)"
+    m = re.search(r"'([^']+)/scripts/onenote\.(?:sh|py)'", str(st.get("signinCommand") or ""))
+    if not m:
+        return "status has no signinCommand with a path"
+    return "" if inside(m.group(1), loaded) else "signinCommand's path isn't inside the loaded folder"
+
+
+def m3_verdict(captures, calls, client, want):
+    """('' or the reason, the payload to keep or None): exactly one capture of the page tool under the client's
+    name, its input (tool_input, or toolArgs as an object or a JSON string) holding want verbatim, and the event
+    log has that call. Retried only when the onenote server got no call at all."""
+    if not calls:
+        return Retry("no call of the onenote server's tools"), None
+    pages = [c for c in calls if c["tool"] == "page"]
+    if not pages:
+        return "no call of %s" % (TOOL_NAMES[client] % "page"), None
+    parsed = [x for x in (as_object(c) for c in captures) if x is not None]
+    name = TOOL_NAMES[client] % "page"
+    mine = [p for p in parsed if p.get("tool_name", p.get("toolName")) == name]
+    if not mine:
+        why = "no PreToolUse for the plugin's MCP tool (gate)"
+        return why + ("; no capture of any tool: the profile hook didn't fire" if not captures else ""), None
+    if len(mine) > 1:
+        return "%d PreToolUse captures of the page call, not exactly one" % len(mine), None
+    payload = mine[0]
+    raw = payload.get("tool_input", payload.get("toolArgs"))
+    got = as_object(raw)
+    if got is None:
+        return "PreToolUse payload has no tool input (gate)", payload
+    if any(got.get(k) != v for k, v in want.items()):
+        return "the captured input doesn't hold %s as given" % ", ".join(want), payload
+    if not any(all((as_object(c["input"]) or {}).get(k) == v for k, v in want.items()) for c in pages):
+        return "the event log has no page call with the captured input", payload
+    return "", payload
+
+
+def short_path(p):
+    """Windows' 8.3 short form of an existing path, or ''."""
+    if os.name != "nt":
+        return ""
+    import ctypes
+    buf = ctypes.create_unicode_buffer(32768)
+    n = ctypes.windll.kernel32.GetShortPathNameW(str(p), buf, len(buf))
+    return buf.value if 0 < n < len(buf) else ""
+
+
+def secret_spellings(paths, users, short=short_path):
+    """Every spelling of the folders and user names a payload must not hold: as given, resolved, the 8.3 short
+    form, and /c/... for a drive path (slashes and case are folded by leftovers). User names under 3 characters
+    are left to the folder checks: they would match ordinary words."""
+    out = set()
+    for p in paths:
+        forms = {str(p), os.path.realpath(str(p)), short(p)}
+        for f in [f for f in forms if f]:
+            out.add(f)
+            m = re.match(r"([A-Za-z]):[\\/](.*)", f)
+            if m:
+                out.add("/%s/%s" % (m.group(1).lower(), m.group(2).replace("\\", "/")))
+    out |= {u for u in users if u and len(u) >= 3}
+    return sorted({x for x in out if x.strip("\\/")}, key=len, reverse=True)
+
+
+def folded(text):
+    """text case-folded with every run of slashes and backslashes one /: so C:\\Users, C:/users and their JSON
+    escapes compare equal."""
+    return re.sub(r"[\\/]+", "/", text.lower())
+
+
+def leftovers(text, secrets):
+    """The secrets still spelled in text, in any of the spellings folded above or as a JSON escape."""
+    hay = folded(text)
+    return [s for s in secrets if any(folded(f) in hay for f in (s, json.dumps(s)[1:-1]))]
+
+
+def placeholder(v):
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, (int, float)):
+        return 0
+    if isinstance(v, str):
+        return "<redacted>"
+    if isinstance(v, dict):
+        return {}
+    if isinstance(v, list):
+        return []
+    return None
+
+
+def redact_payload(payload, secrets):
+    """The payload as JSON text, redacted by allowlist: the event name, the tool name and the tool input kept as
+    captured, every other key kept by name with a fixed placeholder for its value. None when a spelling of a
+    secret is still in it (then no file is written)."""
+    out = {k: (v if k in KEEP else placeholder(v)) for k, v in payload.items()}
+    text = json.dumps(out, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+    return None if leftovers(text, secrets) else text
+
+
+def user_names():
+    names = {os.environ.get("USERNAME", ""), os.environ.get("USER", ""), Path.home().name}
+    try:
+        names.add(getpass.getuser())
+    except (KeyError, OSError, ImportError):
+        pass
+    return names
+
+
+def stamp(v):
+    """An event timestamp in seconds (epoch seconds or milliseconds, or ISO 8601), or None."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return v / 1000.0 if v > 1e11 else float(v)
+    m = re.match(r"(\d{4}-\d\d-\d\d)[T ](\d\d):(\d\d):(\d\d)(\.\d+)?(Z|[+-]\d\d:?\d\d)?$", str(v or ""))
+    if not m:
+        return None
+    day = calendar.timegm(datetime.datetime.strptime(m.group(1), "%Y-%m-%d").timetuple())
+    secs = day + int(m.group(2)) * 3600 + int(m.group(3)) * 60 + int(m.group(4)) + float(m.group(5) or 0)
+    tz = m.group(6)
+    if tz and tz != "Z":
+        off = int(tz[1:3]) * 3600 + int(tz[-2:]) * 60
+        secs -= off if tz[0] == "+" else -off
+    return secs
+
+
+def first_call_seconds(evs, c):
+    """Seconds from the log's first timestamped event to call c's result, or None without timestamps."""
+    start = next((x for x in (stamp(e.get("timestamp")) for e in evs) if x is not None), None)
+    end = stamp(c.get("end"))
+    return None if start is None or end is None else max(0, int(round(end - start)))
+
+
+def config_label(source, loaded):
+    """Copilot's mcpConfigSource for the table, with no path: a file inside the loaded folder as its relative path,
+    a word as itself."""
+    if not source:
+        return "config source not in the log (check /mcp by hand)"
+    s = str(source)
+    if "/" in s or "\\" in s:
+        if not inside(s, loaded):
+            return "config from outside the loaded folder"
+        rel = os.path.relpath(os.path.realpath(s), os.path.realpath(str(loaded)))
+        return "config " + rel.replace("\\", "/")
+    return "config " + re.sub(r"[^\w.:-]", "_", s)[:40]
+
+
+def m1_listed(cell, loaded):
+    """From R2's last log: the server's nine tools listed under the client's names."""
+    if not has_uv(cell):
+        return NO_UV
+    evs = getattr(cell, "neutral_evs", None)
+    return entry(m1_verdict(evs, cell.client)) if evs else "fail: no neutral log (R2 didn't run)"
+
+
+def m2_status(cell, loaded):
+    """The status tool through MCP, signed out, from this install; the first call's time and (Copilot) the config
+    file it loaded the server from go to setup.log and the entry's note."""
+    if not has_uv(cell):
+        return NO_UV
+    if cell.client == "copilot":  # which config file Copilot holds the server from, for the record
+        for args in (("mcp", "list"), ("mcp", "get", MCP_SERVER)):
+            rc, out, err = cell.cli(*args, timeout=120)
+            cell.log(" ".join(args), out + err)
+
+    def probe(n):
+        t0 = time.monotonic()
+        cell.prompt(M2_PROMPT, "M2-%d.jsonl" % n, cell.fresh("M2-%d" % n), mcp=True)
+        wall = int(round(time.monotonic() - t0))
+        calls = mcp_calls(cell.evs)
+        why = m2_verdict(calls, cell.client, loaded)
+        if why:
+            return why
+        hit = next(c for c in calls if c["tool"] == "status" and c["ok"])
+        secs = first_call_seconds(cell.evs, hit)
+        notes = ["first call %d s" % secs if secs is not None else "prompt %d s, wall clock" % wall]
+        if cell.client == "copilot":
+            cell.log("M2 mcpConfigSource", repr(hit["source"]))
+            notes.append(config_label(hit["source"], loaded))
+        cell.log("M2", "; ".join(notes))
+        return Passed("; ".join(notes))
+    return tried(probe)
+
+
+def m3_capture(cell, loaded):
+    """A page call through MCP: exactly one PreToolUse capture of it, holding the call's inputs. The payload goes,
+    allowlist-redacted and checked for leftovers, to <scratch>/M3-<client>-<version>-<route>-payload.json."""
+    if not has_uv(cell):
+        return NO_UV
+    folder = cell.home / "captures"
+    scratch = cell.home.parent
+    secrets = secret_spellings([Path.home(), scratch], user_names())
+
+    def probe(n):
+        for f in folder.glob("*.json"):  # earlier prompts' captures
+            f.unlink()
+        cell.prompt(M3_PROMPT, "M3-%d.jsonl" % n, cell.fresh("M3-%d" % n), mcp=True)
+        caps = [f.read_bytes().decode("utf-8", "replace")
+                for f in sorted(folder.glob("*.json"), key=lambda f: int(f.stem) if f.stem.isdigit() else 0)]
+        why, payload = m3_verdict(caps, mcp_calls(cell.evs), cell.client, M3_WANT)
+        if payload is not None:
+            text = redact_payload(payload, secrets)
+            if text is None:
+                return why + "; payload not clean, not written" if why else "payload not clean"
+            name = "M3-%s-%s-%s-payload.json" % (cell.client, cell.version, cell.route)
+            (scratch / name).write_bytes(text.encode("utf-8"))
+        return why
+    return tried(probe)
+
+
+CHECKS["onenote"] = [("R2", r2_header), ("R1", r1_offered), ("R3", r3_status), ("M1", m1_listed),
+                     ("M2", m2_status), ("M3", m3_capture)]
 VARIANTS["onenote"] = {"F1": ("session_start.py", lambda script: CRASH, "raises", f1_raises)}
 
 
