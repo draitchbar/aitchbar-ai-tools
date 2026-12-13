@@ -17,7 +17,7 @@ A plugin therefore never assumes where it's installed. Hooks find its files thro
 **Why.**
 - **GitHub:** the usual route for anyone, and no clone to keep.
 - **A clone:** lets a change be tried on every machine before it's merged. It's also what wikis need today: wiki-tools' guard refuses every command that names `.claude/plugins/`, so a reader installed from GitHub can't be called from inside a wiki until wiki-tools allows it.
-- **One MCP config (2026-12-13):** one file to change. The live gate showed both clients start the server from it on both install routes (Windows; Linux pending): Copilot CLI reads `.mcp.json` for a plugin without its Agent Plugins schema and expands `${CLAUDE_PLUGIN_ROOT}` in its `args`.
+- **One MCP config (2026-12-13):** one file to change. The live gate showed both clients start the server from it on both install routes (Windows; Linux pending): Copilot CLI reads `.mcp.json` for a plugin without its Agent Plugins schema and expands `${CLAUDE_PLUGIN_ROOT}` in its `args`. Its `"tools": ["*"]` is for Copilot, which requires the key; Claude Code doesn't need it and starts the server with it.
 
 **Turned down.** Supporting one route only: clone-only made GitHub installs second-class, and GitHub-only would break wikis today. A config file per client (2026-12-13): not needed once one file worked, and Copilot's Agent Plugins format, whose `mcp.json` is the documented one, would change how Copilot reads the whole plugin.
 
