@@ -138,7 +138,10 @@ a caller can keep per-page state as hashes:
 - **`section-export`** writes its rows in listing order once the loop ends; if it stops part way (an error or an
   interrupt), the rows of the pages read so far are still written.
 - **`page`** looks its section up in the section list (one more listing of the sections), so one page gives the same row from both
-  commands. If its section isn't in the list, the page is still read but no row is written, and the command fails.
+  commands. If its section isn't in the list, the command fails before the page is read: nothing is fetched or
+  written for it, and no row is added.
+- **Listings per call:** `page --walk` lists the sections once per call, so reading a large section page by page with
+  `--walk` lists them once per page; `section-export --walk` lists them once for the whole section.
 - **Where:** the walk file must not lie in the reader's state folder, and with `out_root` set it must lie below
   `out_root`, as `--out-dir` must; a walk path that exists must be a regular file.
 
@@ -173,11 +176,15 @@ key `onenote`, whose tools are the reader's read commands:
   refused even below out_root, and so is a `walk` that exists but isn't a regular file. Like the reader's other checks,
   this is a guardrail, not a security boundary.
 - **`signinCommand`:** through MCP, `status` adds one field, `signinCommand`: the line for you to run in your own
-  terminal, `py -3 -I -S -X utf8 '<plugin folder>/scripts/onenote.py' signin --device` on Windows (in PowerShell 7,
-  never cmd.exe) and `bash '<plugin folder>/scripts/onenote.sh' signin --device` elsewhere (in bash); `null` when the
+  terminal, `py -3 -I -S -X utf8 '<plugin folder>/scripts/onenote.py' signin <flag>` on Windows (in PowerShell 7,
+  never cmd.exe) and `bash '<plugin folder>/scripts/onenote.sh' signin <flag>` elsewhere (in bash). The flag is
+  `--browser` for a work account (`config.json` names `tenant` and `client_id`; work tenants often block the
+  device-code flow), else `--device`; the config is read on each call, and one that can't be read makes the call an
+  `isError` result. `null` when the
   plugin's folder path holds a quote or a control character, or on Windows isn't on a drive-letter path. The command's own `status` doesn't have it.
-- **Large results:** `pages` and `sections` carry `_meta["anthropic/maxResultSizeChars"]` (500,000), so Claude Code
-  returns a long listing inline instead of saving it to a file.
+- **Large results:** `sections`, `pages`, `recent`, `search` and `section-export` carry
+  `_meta["anthropic/maxResultSizeChars"]` (500,000), so Claude Code returns a long result inline instead of saving it
+  to a file.
 - **Approval:** Copilot CLI asks before it uses an MCP tool, unless the tool is allowed (not live-checked).
 - **Long calls:** a client may time out a long MCP call; read a large section page by page.
 

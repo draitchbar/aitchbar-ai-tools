@@ -136,7 +136,7 @@ def test_tools_list_pinned():
     assert [t["name"] for t in tools] == NAMES
     assert not {"signin", "signout", "refresh", "export-refresh"} & {t["name"] for t in tools}
     assert all(t["annotations"]["readOnlyHint"] is True for t in tools)
-    assert [t["name"] for t in tools if "_meta" in t] == ["sections", "pages"]
+    assert [t["name"] for t in tools if "_meta" in t] == ["sections", "pages", "recent", "search", "section-export"]
     for t in tools:
         assert t["inputSchema"]["additionalProperties"] is False
         for k in ("out_dir", "walk"):
@@ -508,6 +508,31 @@ def test_signin_command_forms():
     for root in ("/c/Users/p", "//server/share/p", "p"):
         assert srv.signin_command(root, True) is None
     assert srv.ROOT == os.path.dirname(os.path.dirname(os.path.abspath(srv.__file__))).replace("\\", "/")
+
+
+def test_signin_command_work_forms():
+    assert (srv.signin_command("C:/Users/Sam Doe/p", True, work=True)
+            == "py -3 -I -S -X utf8 'C:/Users/Sam Doe/p/scripts/onenote.py' signin --browser")
+    assert srv.signin_command("/home/sam/p x", False, work=True) == "bash '/home/sam/p x/scripts/onenote.sh' signin --browser"
+    assert srv.signin_command("/home/o'k/p", False, work=True) is None
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_status_signin_command_follows_config(fake, state, monkeypatch, windows):
+    root = "C:/Users/Sam Doe/p" if windows else "/home/sam/p x"
+    monkeypatch.setattr(srv, "ROOT", root)
+    monkeypatch.setattr(srv, "WINDOWS", windows)
+    personal = json.loads(call("status")[0])["signinCommand"]
+    assert personal == srv.signin_command(root, windows) and personal.endswith(" signin --device")
+    write_config(state, tenant="contoso.example.com", client_id="00000000-0000-4000-8000-000000000001")
+    text, is_err = call("status")
+    assert not is_err, text
+    work = json.loads(text)["signinCommand"]
+    assert work == srv.signin_command(root, windows, work=True) and work.endswith(" signin --browser")
+    assert work.startswith("py -3 " if windows else "bash ")
+    write_config(state, tenant="contoso.example.com")   # read per call: a broken config is the call's error
+    text, is_err = call("status")
+    assert is_err and text.startswith("onenote: ") and "tenant and client_id together" in text
 
 
 def test_status_signin_command_only_in_server_mode(fake, cli):
