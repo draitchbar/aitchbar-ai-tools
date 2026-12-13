@@ -24,6 +24,8 @@ Rules, enforced here on top of the reader's own (onenote.py):
 - status adds signinCommand: the line for the user's own terminal (Windows:
   PowerShell 7, never cmd.exe; elsewhere: bash), or null where the session
   header offers no command.
+- Ctrl-C inside a call ends that call as an isError "interrupted" result
+  and the server keeps serving; outside a call it stops the server.
 
 Started by the plugin's .mcp.json as `uv run --no-config --script
 <root>/scripts/mcp_server.py`, which passes no -I or -X utf8: the server
@@ -110,11 +112,14 @@ def argv_for(name, args):
     schema = BY_NAME[name]["inputSchema"]
     if not isinstance(args, dict):
         raise Bad("arguments must be an object.")
+    args = dict(args)
     props = schema["properties"]
     for k, v in args.items():
         if k not in props:
             raise Bad("unknown argument '%s' for %s." % (k, name))
         p = props[k]
+        if p["type"] == "integer" and isinstance(v, float) and v.is_integer():
+            v = args[k] = int(v)
         if not isinstance(v, JSON_TYPES[p["type"]]) or (p["type"] != "boolean" and isinstance(v, bool)):
             raise Bad("%s must be of type %s." % (k, p["type"]))
         if "minimum" in p and v < p["minimum"]:
@@ -139,6 +144,8 @@ def effective_root(on):
 
 def confine(on, field, value, root):
     """The full path of an out_dir or walk value, refused unless below root."""
+    if not value:
+        raise Bad("%s is required." % field)
     if "\0" in value:
         raise Bad("%s holds a NUL character." % field)
     full = os.path.realpath(os.path.abspath(on.local_form(value)))
@@ -187,7 +194,7 @@ def call_tool(name, args):
     on = reader()
     out, err = _Capture(), _Capture()
     try:
-        argv_for(name, args)
+        argv_for(name, args)   # checks args; the second call builds argv from the confined paths
         if any(k in args for k in CONFINED):
             root = effective_root(on)
             args = dict((k, confine(on, k, v, root) if k in CONFINED else v) for k, v in args.items())
@@ -198,17 +205,17 @@ def call_tool(name, args):
             rc = on.main(argv)
         finally:
             sys.stdout, sys.stderr = saved
+        if rc != 0:
+            return _result(err.text() or "onenote: exit code %s\n" % rc, True)
+        text = out.text()
+        if name == "status":
+            st = json.loads(text)
+            st["signinCommand"] = signin_command(ROOT, WINDOWS)
+            text = json.dumps(st, ensure_ascii=False, separators=(",", ":")) + "\n"
     except (Bad, on.Refused) as e:
         return _result("onenote: %s\n" % e, True)
     except (Exception, SystemExit) as e:  # noqa: BLE001 - the server keeps serving
         return _result("onenote: internal error (%s)\n" % type(e).__name__, True)
-    if rc != 0:
-        return _result(err.text() or "onenote: exit code %s\n" % rc, True)
-    text = out.text()
-    if name == "status":
-        st = json.loads(text)
-        st["signinCommand"] = signin_command(ROOT, WINDOWS)
-        text = json.dumps(st, ensure_ascii=False, separators=(",", ":")) + "\n"
     return _result(text)
 
 
@@ -225,7 +232,7 @@ def handle(msg):
         return None if "result" in msg or "error" in msg else _error(mid, -32600, "Invalid Request")
     if "id" not in msg:
         return None
-    params = msg.get("params") or {}
+    params = {} if msg.get("params") is None else msg["params"]
     if not isinstance(params, dict):
         return _error(mid, -32602, "params must be an object")
     if method == "initialize":
@@ -241,7 +248,7 @@ def handle(msg):
         name = params.get("name")
         if not isinstance(name, str) or name not in BY_NAME:
             return _error(mid, -32602, "Unknown tool: %s" % (name,))
-        result = call_tool(name, params.get("arguments") or {})
+        result = call_tool(name, {} if params.get("arguments") is None else params["arguments"])
     else:
         return _error(mid, -32601, "Method not found: %s" % method)
     return {"jsonrpc": "2.0", "id": mid, "result": result}
@@ -255,7 +262,7 @@ def serve(inp, out):
             continue
         try:
             msg = json.loads(line.decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):
             resp = _error(None, -32700, "Parse error")
         else:
             try:
@@ -263,8 +270,11 @@ def serve(inp, out):
             except Exception:  # noqa: BLE001 - never crash on one message
                 resp = _error(msg.get("id") if isinstance(msg, dict) else None, -32603, "Internal error")
         if resp is not None:
-            out.write((json.dumps(resp, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii"))
-            out.flush()
+            try:
+                out.write((json.dumps(resp, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii"))
+                out.flush()
+            except OSError:   # the client is gone (a broken pipe)
+                return 0
     return 0
 
 

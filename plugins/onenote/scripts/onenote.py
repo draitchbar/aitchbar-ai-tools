@@ -328,7 +328,7 @@ def protect_state_dir():
     if WINDOWS:
         sid = _current_sid()
         r = subprocess.run([_system32("icacls.exe"), d, "/inheritance:r", "/grant:r", "*%s:(OI)(CI)F" % sid],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if r.returncode != 0:
             die("could not restrict permissions on %s: %s" % (d, r.stdout.decode("utf-8", "replace").strip()))
     else:
@@ -343,7 +343,8 @@ def _system32(exe):
 
 
 def _current_sid():
-    r = subprocess.run([_system32("whoami.exe"), "/user", "/fo", "csv", "/nh"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    r = subprocess.run([_system32("whoami.exe"), "/user", "/fo", "csv", "/nh"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL)
     m = re.search(r'"(S-1-[0-9-]+)"', r.stdout.decode("utf-8", "replace"))
     if r.returncode != 0 or not m:
         die("could not find the current user's SID (whoami /user).")

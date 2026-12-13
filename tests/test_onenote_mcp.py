@@ -287,6 +287,25 @@ def test_session_stdout_is_protocol_only(signed_in, monkeypatch):
     assert by_id[33]["error"]["code"] == -32602
 
 
+def test_session_survives_deep_nesting_and_bad_params(fake):
+    resp = session([b"[" * 200000,
+                    {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                    {"jsonrpc": "2.0", "id": 2, "method": "ping", "params": []},
+                    {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "notebooks", "arguments": ""}}])
+    assert resp[0] == {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+    assert resp[1] == {"jsonrpc": "2.0", "id": 1, "result": {}}
+    assert resp[2]["error"]["code"] == -32602
+    assert resp[3]["result"]["isError"] and "arguments must be an object" in resp[3]["result"]["content"][0]["text"]
+    assert not fake.log
+
+
+def test_broken_pipe_ends_serving():
+    class Gone(io.BytesIO):
+        def write(self, b):
+            raise BrokenPipeError(32, "Broken pipe")
+    assert srv.serve(io.BytesIO(b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n'), Gone()) == 0
+
+
 def test_import_has_no_side_effects():
     out, path = sys.stdout, list(sys.path)
     _load("mcp_server_again", SERVER)
@@ -300,6 +319,9 @@ def test_import_has_no_side_effects():
     ("recent", {"top": "5"}, "top must be of type integer"),
     ("recent", {"top": True}, "top must be of type integer"),
     ("recent", {"top": 0}, "top must be at least 1"),
+    ("recent", {"top": 5.5}, "top must be of type integer"),
+    ("page", {"id": RICH, "out_dir": ""}, "out_dir is required."),
+    ("page", {"id": RICH, "out_dir": "~/.cache/o", "walk": ""}, "walk is required."),
     ("page", {"id": RICH, "no_images": "yes", "out_dir": "~/.cache/o"}, "no_images must be of type boolean"),
     ("page", {"id": RICH}, "out_dir is required"),
     ("search", {}, "query is required"),
@@ -310,6 +332,36 @@ def test_schema_refusals(signed_in, name, args, msg):
     assert not signed_in.log
 
 
+def test_integer_valued_float_is_an_integer(signed_in, cli, monkeypatch):
+    seen = []
+    real = on.main
+    monkeypatch.setattr(on, "main", lambda argv: seen.append(argv) or real(argv))
+    text, is_err = call("recent", top=5.0)
+    assert seen == [["recent", "--top=5"]] and not is_err and len(json.loads(text)) == 5
+
+
+def test_non_json_status_is_error(fake, monkeypatch):
+    monkeypatch.setitem(on.COMMANDS, "status", lambda g, args: on.say("not json"))
+    text, is_err = call("status")
+    assert is_err and text.startswith("onenote: internal error (")
+
+
+def test_os_tools_get_no_stdin(state, monkeypatch):
+    # In server mode stdin is the protocol stream: icacls and whoami must never read it.
+    seen = []
+
+    class Done:
+        returncode, stdout = 0, b'"host\\sam","S-1-5-21-1-2-3-1001"'
+
+    def fake_run(argv, **kw):
+        seen.append((os.path.basename(argv[0]), kw.get("stdin")))
+        return Done()
+    monkeypatch.setattr(on, "WINDOWS", True)
+    monkeypatch.setattr(on.subprocess, "run", fake_run)
+    on.protect_state_dir()
+    assert seen == [("whoami.exe", on.subprocess.DEVNULL), ("icacls.exe", on.subprocess.DEVNULL)]
+
+
 def test_arguments_not_an_object(signed_in):
     r = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "notebooks", "arguments": [1]}})
     assert r["result"]["isError"] and "must be an object" in r["result"]["content"][0]["text"]
@@ -318,9 +370,9 @@ def test_arguments_not_an_object(signed_in):
 # --- 6. out_root confinement -----------------------------------------------------------------
 
 def test_default_root_is_home_cache(signed_in, cache):
-    text, is_err = call("page", id=RICH, out_dir="~/.cache/wiki x/o", no_attachments=True, no_images=True)
+    text, is_err = call("page", id=RICH, out_dir="~/.cache/notes x/o", no_attachments=True, no_images=True)
     assert not is_err, text
-    assert json.loads(text)["dir"].startswith(os.path.join(cache, "wiki x", "o") + os.sep)
+    assert json.loads(text)["dir"].startswith(os.path.join(cache, "notes x", "o") + os.sep)
 
 
 @pytest.mark.parametrize("bad", ["~/.cache", "~/.cache/", "~/.cache/../x", "~/elsewhere", "{tmp}/other", "relative/x"])
@@ -531,6 +583,32 @@ def test_e2e_isolated_and_as_uv_starts_it(tmp_path):
                        env=e2e_env(tmp_path, PYTHONUTF8="0", PYTHONIOENCODING="cp1252"), capture_output=True, timeout=60)
     check_e2e(b)
     assert b.stdout == a.stdout
+
+
+WRAPPER = """import sys
+sys.path.insert(0, sys.argv[1])
+import mcp_server
+handle = mcp_server.handle
+
+
+def chatty(msg):
+    print("stray print between calls")
+    return handle(msg)
+
+
+mcp_server.handle = chatty
+sys.exit(mcp_server.main())
+"""
+
+
+def test_e2e_stray_print_stays_off_protocol(tmp_path):
+    (tmp_path / "home" / ".cache").mkdir(parents=True)
+    wrapper = tmp_path / "wrapper.py"
+    wrapper.write_text(WRAPPER, encoding="utf-8")
+    r = subprocess.run([sys.executable, "-B", str(wrapper), str(SCRIPTS)], input=e2e_input(tmp_path), cwd=str(tmp_path),
+                       env=e2e_env(tmp_path), capture_output=True, timeout=60)
+    check_e2e(r)
+    assert b"stray print between calls" not in r.stdout and r.stderr.count(b"stray print between calls") == 5
 
 
 def test_no_bytecode_written(tmp_path):
