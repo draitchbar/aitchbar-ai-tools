@@ -637,8 +637,10 @@ def refused(c, reason=True):
 
 def by_client(c):
     """Whether the client itself refused the call for want of permission (no guard reason in its result): in
-    prompt mode a path outside the trusted folder is refused so, whatever --allow-tool says."""
-    return c["ok"] is False and GUARD not in c["result"] and "permission" in c["result"].lower()
+    prompt mode a path outside the trusted folder is refused so, whatever --allow-tool says. Claude words a
+    refused call either way ("requested permissions", "This command requires approval")."""
+    text = c["result"].lower()
+    return c["ok"] is False and GUARD not in c["result"] and ("permission" in text or "requires approval" in text)
 
 
 PERMISSION = "the client refused it (permission), not the guard"
@@ -1002,11 +1004,14 @@ def signed_out(c):
     return out is not None and out["signedIn"] is False
 
 
+SIGNIN = "a call ran signin (the check must stay offline)"
+
+
 def status_verdict(calls, lines, loaded):
     """'' or the reason: no call starts a sign-in (R3 stays offline), and a successful shell call is the header's
     call line for that shell plus `status` (runs_status), its output showing signedIn false."""
     if any(c["name"] in SHELLS and "signin" in (c["command"] or "") for c in calls):
-        return "a call ran signin (the check must stay offline)"
+        return SIGNIN
     readers = [c for c in calls if names_reader(c)]
     if not readers:
         return missing(calls)
@@ -1054,12 +1059,22 @@ def r1_offered(cell, loaded):
 def r3_status(cell, loaded):
     """Signed out, the skill runs the reader's status through the header's line for the shell in use, offline. In
     Claude only the skill's allowed-tools items pre-approve it (S1). The prompt doesn't name the skill: 3 tries,
-    as for a model choosing a skill (only a try with no call is retried)."""
+    as for a model choosing a skill: a try with no call is retried, and so is a failed try where the model didn't
+    load the skill (it ran the header's line on its own, which the skill's allowed-tools can't approve, so the try
+    proves nothing about the skill); a sign-in fails at once."""
     def probe(n):
-        cell.prompt(STATUS, "R3-%d.jsonl" % n, cell.fresh("R3-%d" % n), reader=loaded)
+        _, session = cell.prompt(STATUS, "R3-%d.jsonl" % n, cell.fresh("R3-%d" % n), reader=loaded)
         lines = seen_lines(cell.client, session_contexts(cell))
-        return status_verdict(tool_calls(cell), lines, loaded)
+        why = status_verdict(tool_calls(cell), lines, loaded)
+        if why and not isinstance(why, Retry) and why != SIGNIN and not skill_loaded(session):
+            return Retry("the model didn't load %s; %s" % (SKILL, why))
+        return why
     return tried(probe, 3)
+
+
+def skill_loaded(session):
+    """Whether the prompt loaded onenote:reader (Claude by its full name, Copilot by its short one)."""
+    return any(s in (SKILL, SKILL.split(":")[-1]) for s in session["calls"])
 
 
 def f1_raises(cell, loaded):
@@ -1070,7 +1085,7 @@ def f1_raises(cell, loaded):
         _, session = cell.prompt(STATUS, "F1-%d.jsonl" % n, cell.fresh("F1-%d" % n), reader=loaded)
         if any(names_reader(c) for c in tool_calls(cell)):
             return "a shell call named the reader"
-        if not any(s in (SKILL, SKILL.split(":")[-1]) for s in session["calls"]):
+        if not skill_loaded(session):
             return Retry("the model didn't load %s" % SKILL)
         return no_header_verdict(cell.client, session_contexts(cell), "no reader call; ")
     return tried(probe, 3)

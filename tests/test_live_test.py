@@ -482,9 +482,53 @@ def test_r3_takes_its_line_from_the_header_seen(tmp_path):
     folder, root, header = loaded_onenote(tmp_path)
     other = start.header_text(os.name == "nt", root + "-elsewhere", sys.version_info)
     call = "bash '%s/scripts/onenote.sh' status" % root
-    cell = PromptCell("claude", [claude_events(("Bash", {"command": call}, False, SIGNED_OUT), header=other)] * 3,
+    cell = PromptCell("claude", [claude_events(("Skill", {"skill": "onenote:reader"}, False, "loaded"),
+                                               ("Bash", {"command": call}, False, SIGNED_OUT), header=other)] * 3,
                       tmp_path)
     assert lt.r3_status(cell, folder) == "fail: %s (1 try)" % NOT_THE_LINE
+
+
+APPROVAL = "This command requires approval"
+
+
+def test_r3_claude_approval_wording_is_a_permission_refusal():
+    """Claude's other wording for a refused call (first Linux run of the MCP gate)."""
+    calls = claude(("Bash", {"command": BASH_LINE + " status"}, True, APPROVAL))
+    assert lt.by_client(calls[0])
+    assert lt.status_verdict(calls, lt.call_lines({LINUX}), ELSEWHERE) == \
+        "the status call failed (the client refused it: permission)"
+
+
+def test_r3_a_failed_try_without_the_skill_is_retried(tmp_path):
+    """The model ran the header's line without loading the skill: its allowed-tools can't approve the call, so
+    the try proves nothing about the skill and is retried; a later try with the skill decides."""
+    folder, root, header = loaded_onenote(tmp_path)
+    call = ("Bash", {"command": "bash '%s/scripts/onenote.sh' status" % root}, True, APPROVAL)
+    skipped = claude_events(call, header=header)
+    cell = PromptCell("claude", [skipped] * 3, tmp_path / "a")
+    assert lt.r3_status(cell, folder) == ("fail: the model didn't load onenote:reader; the status call failed "
+                                          "(the client refused it: permission) (3 tries)")
+    ran = claude_events(("Skill", {"skill": "onenote:reader"}, False, "loaded"),
+                        ("Bash", {"command": "bash '%s/scripts/onenote.sh' status" % root}, False, SIGNED_OUT),
+                        header=header)
+    assert lt.r3_status(PromptCell("claude", [skipped, ran], tmp_path / "b"), folder) == "pass (2/3)"
+
+
+def test_r3_without_the_skill_a_sign_in_still_fails_at_once(tmp_path):
+    folder, root, header = loaded_onenote(tmp_path)
+    signin = claude_events(("Bash", {"command": "bash '%s/scripts/onenote.sh' signin" % root}, True, APPROVAL),
+                           header=header)
+    assert lt.r3_status(PromptCell("claude", [signin] * 3, tmp_path), folder) == "fail: %s (1 try)" % lt.SIGNIN
+
+
+def test_r3_a_passing_try_without_the_skill_still_passes(tmp_path):
+    """Copilot pre-allows the shell: the header's line run directly passes, as before."""
+    folder, root, _ = loaded_onenote(tmp_path)
+    evs = [{"type": "tool.execution_start", "data": {"toolCallId": "1", "toolName": "bash", "arguments": {
+               "command": "bash '%s/scripts/onenote.sh' status" % root}}},
+           {"type": "tool.execution_complete", "data": {"toolCallId": "1", "success": True,
+                                                        "result": {"content": SIGNED_OUT}}}]
+    assert lt.r3_status(PromptCell("copilot", [evs], tmp_path), folder) == "pass"
 
 
 def test_r1_verdicts(tmp_path):
