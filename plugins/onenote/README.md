@@ -4,7 +4,8 @@ Gives Claude Code read-only access to OneNote through Microsoft Graph. The skill
 when you mention OneNote or your notebooks, and wiki source contracts use it as their OneNote reader. Both clients get a session header that tells the skill how to call the reader ([Session header](#session-header)). GitHub Copilot CLI support is being tested and not claimed yet.
 
 What it can do: list notebooks, sections (including section groups) and pages, find pages by title, read a page or a
-whole section as text, and download a page's attachments and images.
+whole section as text, and download a page's attachments and images. The same read commands are also offered as MCP
+tools ([MCP tools](#mcp-tools)).
 
 What it can't do: write anything. Only the `Notes.Read` permission is requested, any token with more is refused, and
 the reader only sends HTTP GET requests to `graph.microsoft.com`.
@@ -28,7 +29,7 @@ format is pinned by tests).
 **[docs/setup.md](docs/setup.md)** walks through the setup on Windows and Linux, with a personal Microsoft account
 or a work account (through your own read-only app registration), and has the troubleshooting table. In short:
 
-- **Prerequisites:** Python 3.9+. Claude Code on Windows also needs Git Bash. Copilot CLI on Windows needs PowerShell 7.3+ and `py` (the python.org launcher); Windows PowerShell 5.1 isn't supported.
+- **Prerequisites:** Python 3.9+. Claude Code on Windows also needs Git Bash. Copilot CLI on Windows needs PowerShell 7.3+ and `py` (the python.org launcher); Windows PowerShell 5.1 isn't supported. The MCP tools also need [uv](docs/setup.md#prerequisites); the skill and the commands don't.
 - **Install:** from GitHub, in Claude Code `/plugin marketplace add draitchbar/aitchbar-ai-tools` then `/plugin install onenote@aitchbar-ai-tools`; in Copilot CLI `copilot plugin marketplace add draitchbar/aitchbar-ai-tools` then `copilot plugin install onenote@aitchbar-ai-tools`. From a clone: [setup step 1](docs/setup.md#1-install-the-plugin). The root [README](../../README.md#install) has the same commands.
 - **Account:** one per machine. A personal account needs no setup. A work account needs an app registration with only
   `Notes.Read`, and a `config.json` naming it.
@@ -84,7 +85,7 @@ copies of the folder and stray reads, not a process running as you. The controls
 
 - the token can only read notes (`Notes.Read`, checked on every use),
 - the reader only sends GET requests, only to `graph.microsoft.com`,
-- the client asks before any command that isn't approved (sign-in always asks; Copilot CLI asks for every call, [setup step 5](docs/setup.md#5-permissions-recommended)),
+- the client asks before any command that isn't approved (sign-in always asks; Copilot CLI asks for every shell call, [setup step 5](docs/setup.md#5-permissions-recommended), and once per MCP tool),
 - you can revoke access at any time (below).
 
 The `deny` rules in [setup step 5](docs/setup.md#5-permissions-recommended), which also pre-approve the read
@@ -102,8 +103,8 @@ All print compact JSON. Times are UTC, `YYYY-MM-DDTHH:MM:SSZ`.
 | `pages --section "<path>"` / `pages --id <id>` `[--top <n>]` | Every page of a section, oldest first, with created and modified times |
 | `recent [--top 20]` | Most recently modified pages |
 | `search --query "<text>"` | Pages whose **title** contains the text (no server-side full-text search) |
-| `page --id <id> --out-dir <dir> [--no-attachments] [--no-images]` | One page: `page.txt`, `page.html`, `files/`, `metadata.json` |
-| `section-export --section "<path>" --out-dir <dir> [--no-attachments] [--no-images]` | Every page of a section |
+| `page --id <id> --out-dir <dir> [--no-attachments] [--no-images] [--walk <file>]` | One page: `page.txt`, `page.html`, `files/`, `metadata.json` |
+| `section-export --section "<path>" --out-dir <dir> [--no-attachments] [--no-images] [--walk <file>]` | Every page of a section |
 | `files --id <id> --out-dir <dir>` | Only a page's attachments and images |
 | `signin --browser [--timeout <s>]` / `signin --device [--start \| --wait]` | Sign in |
 | `signout` | Delete the cached sign-in |
@@ -113,6 +114,34 @@ nothing is skipped as unchanged. `page.txt` keeps the text format of the earlier
 snapshots stay comparable. Attachments and images are only downloaded from OneNote resource links on
 `graph.microsoft.com`; anything else is listed as skipped.
 
+### Walk rows (`--walk <file>`)
+
+With `--walk <file>`, `page` and `section-export` append one row per page to that file, in the reader's own format, so
+a caller can keep per-page state as hashes:
+
+```
+<page id> TAB <section path>/<page id> TAB sha256:<64 hex digits>
+```
+
+- **One line per page**, UTF-8, ending in LF. The file is opened in append mode: rows are added, never rewritten, and
+  its folder is created. It is opened before anything is fetched, so an unwritable file is refused first. The
+  commands print the same JSON with or without `--walk`.
+- **Section path:** the section list's spelling (`Notebook > [Group > …] > Section`, as `sections` prints it, never the
+  argument you passed), with `%` written `%25`, then `/` written `%2F`, then every C0 or C1 control character and
+  U+2028/U+2029 written as its UTF-8 bytes in `%XX` form, so a row stays one line.
+- **Hash:** SHA-256 of the page's `page.txt` text, UTF-8, with every character of a fixed set removed: U+0009 to
+  U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and U+3000. These are the 25
+  code points of Unicode's White_Space property (`NET_WS_CHARS` in `onenote.py`, the set the page text format trims),
+  fixed, so the hash doesn't depend on the Python version. An edit that only moves whitespace keeps the hash.
+- **`unreadable`** in place of the hash: a page that `section-export` lists as failed, or whose `page.txt` can't be
+  read back. A failed page whose id isn't one the reader prints gets no row.
+- **`section-export`** writes its rows in listing order once the loop ends; if it stops part way (an error or an
+  interrupt), the rows of the pages read so far are still written.
+- **`page`** looks its section up in the section list (one more request), so one page gives the same row from both
+  commands. If its section isn't in the list, the page is still read but no row is written, and the command fails.
+- **Where:** the walk file must not lie in the reader's state folder, and with `out_root` set it must lie below
+  `out_root`, as `--out-dir` must.
+
 ### `ONENOTE_ACCESS_TOKEN` (automation)
 
 If this environment variable is set, the reader uses it as the bearer token: no sign-in, no token file, no refresh.
@@ -120,6 +149,51 @@ The token must be a JWT whose `scp` passes the same scope check, issued to the a
 Microsoft Graph as its audience, and requests stay GET-only. A personal account's access token is opaque (not a
 JWT), so it is refused: the variable works with **work accounts only**, and the machine (or CI job) needs the work
 `config.json`. It's meant for a CI job (e.g. GitHub Actions) in which an earlier step redeems a refresh token. The reader never prints it.
+
+## MCP tools
+
+The plugin ships one MCP config, `.mcp.json`, that Claude Code and Copilot CLI both read. It declares one stdio server,
+key `onenote`, whose tools are the reader's read commands:
+
+| Tool | Claude Code name | Copilot CLI name |
+|---|---|---|
+| `status`, `notebooks`, `sections`, `pages`, `recent`, `search`, `page`, `section-export`, `files` | `mcp__plugin_onenote_onenote__<tool>`, e.g. `mcp__plugin_onenote_onenote__section-export` | `onenote-<tool>`, e.g. `onenote-section-export` |
+
+- **Never sign-in:** there is no `signin` or `signout` tool. Sign in yourself in a terminal ([setup step 3](docs/setup.md#3-sign-in)).
+- **Inputs** are the command's options in snake_case: `id`, `section`, `notebook`, `top`, `query`, `out_dir`, `walk`,
+  `no_attachments`, `no_images` (`true` adds the flag). An unknown key or a wrong type is refused.
+- **Results:** a tool's text is exactly what the command prints on stdout. A refusal is an `isError` result with the
+  reader's `onenote: <message>`. The config and the sign-in are read on every call.
+- **Start:** the client starts the server itself, as `uv run --no-config --script <plugin folder>/scripts/mcp_server.py`.
+  [uv](docs/setup.md#prerequisites) is a prerequisite for the MCP tools only: the skill and the commands don't need it.
+  The server is standard-library Python like the reader; uv finds a Python 3.9 or later for it (and downloads one if
+  there is none), and `--no-config` keeps any `uv.toml` or `pyproject.toml` from changing how it starts.
+- **out_root:** `out_dir` and `walk` must lie below out_root: the config's `out_root` ([setup](docs/setup.md#optional-out_root-either-account)),
+  else `~/.cache`, the reader's own default when called through MCP. A path inside the reader's state folder is
+  refused even below out_root, and so is a `walk` that exists but isn't a regular file. Like the reader's other checks,
+  this is a guardrail, not a security boundary.
+- **`signinCommand`:** through MCP, `status` adds one field, `signinCommand`: the line for you to run in your own
+  terminal, `py -3 -I -S -X utf8 '<plugin folder>/scripts/onenote.py' signin --device` on Windows (in PowerShell 7,
+  never cmd.exe) and `bash '<plugin folder>/scripts/onenote.sh' signin --device` elsewhere (in bash); `null` where the
+  [session header](#session-header) would offer no command. The command's own `status` doesn't have it.
+- **Large results:** `pages` and `sections` carry `_meta["anthropic/maxResultSizeChars"]` (500,000), so Claude Code
+  returns a long listing inline instead of saving it to a file.
+- **Approval:** Copilot CLI asks once per MCP tool. Its default MCP call timeout is 30 seconds, so there a large
+  `section-export` may time out: read such a section page by page.
+
+Tested live: the MCP gate in [docs/live-tests.md](../../docs/live-tests.md) (M1-M3: the server listed, `status`
+through MCP, a `PreToolUse` hook that sees the call's inputs) passed on Windows for Claude Code 2.1.346 and for Copilot
+CLI 1.0.117 and 1.0.125, on both install routes. Linux is pending. This doesn't change the table at the top: Copilot CLI
+support is not claimed yet.
+
+## Interface
+
+The reader's public interface ([ADR 5](../../docs/adr.md#5-readers-are-general-with-a-versioned-public-interface)):
+its commands, options, output fields, exit codes and `status` fields; the `page.txt` format (`tests/onenote/*.golden`);
+the MCP tools, as above: the server key `onenote`, the tool names (the command words), their inputs and results, and
+`signinCommand` (`tests/onenote/mcp-tools.json`); and the walk-row format (`tests/onenote/walk-rows.tsv`). Within one
+interface version it only grows. The MCP tools and walk rows are additions to the first version, which has no
+`interface` field.
 
 ## Sign out / revoke
 

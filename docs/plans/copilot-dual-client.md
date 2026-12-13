@@ -88,22 +88,30 @@ and one skill text. The call line differs from wiki-tools' on purpose (A1.3).
    in Claude (Linux and Windows) and in Copilot on Linux; in **Copilot on Windows** wiki-tools marks it not usable
    ("a bash script; Copilot on Windows runs PowerShell", wiki-tools `plugins/wiki/scripts/readers.py` ~121), so a
    Copilot/Windows wiki has **no route** to these readers until route 3. Nothing in A1 claims otherwise.
-3. **Wiki, planned (not built):** `{wiki} sources reader <key> <command>` (wiki-tools
-   `docs/plans/copilot-readers.md`, steps O and P, after J and T). It will start a `.py` entry as
-   `<wiki.py's own interpreter> -I -S -X utf8 <script>` with arguments as a list, or a `.sh` entry through
-   wiki-tools' `run-wrapper.sh` with arguments NUL-separated on stdin; the reader's stdin is empty, its cwd the
-   instance's cache folder, `'@file'` arguments expanded one per line by wiki.py. Every ingest, audit and research
-   run first calls `{wiki} sources select <key> <names>` and probes; a session with no usable reader gets exit 4 "no
-   reader in this session" and nothing changes. The binding format is already fixed and validated in wiki-tools
-   (`contract.py` ~263-271, `reader_checks.py` ~105-124), though it doesn't run yet. Clone bindings keep working in
-   Claude after it.
+3. **A caller binds the installed plugin:**
+   - **onenote (built, 2026-12-13):** a caller binds the plugin's MCP server, key `onenote`; tool names = the command
+     words (Claude Code `mcp__plugin_onenote_onenote__<command>`, Copilot CLI `onenote-<command>`), inputs = the
+     options in snake_case, results = the CLI's output. Read commands only, never sign-in. No script path and no shell
+     call into the plugin folder; works in both clients on both install routes (live gate passed on Windows; Linux
+     pending). The plugin's README, "MCP tools", is the reference.
+   - **proton (planned, not built):** `{wiki} sources reader <key> <command>` (wiki-tools
+     `docs/plans/copilot-readers.md`, steps O and P, after J and T). It will start a `.py` entry as
+     `<wiki.py's own interpreter> -I -S -X utf8 <script>` with arguments as a list, or a `.sh` entry through
+     wiki-tools' `run-wrapper.sh` with arguments NUL-separated on stdin; the reader's stdin is empty, its cwd the
+     instance's cache folder, `'@file'` arguments expanded one per line by wiki.py. Every ingest, audit and research
+     run first calls `{wiki} sources select <key> <names>` and probes; a session with no usable reader gets exit 4 "no
+     reader in this session" and nothing changes. The binding format is already fixed and validated in wiki-tools
+     (`contract.py` ~263-271, `reader_checks.py` ~105-124), though it doesn't run yet. Clone bindings keep working in
+     Claude after it.
 
 Kept unchanged for routes 2 and 3 (ADR 5), pinned by each PR's tests:
 - the launchers `scripts/onenote.sh` and `scripts/drive.sh`: their path in the plugin folder, their command words,
   output and exit codes;
-- the strings a route-3 binding stores in wiki instance files: the plugin names `proton` and `onenote` and the
+- onenote's route 3: the MCP server key `onenote`, its tool names (the command words) and input names, and results
+  equal to the CLI's output (`tests/onenote/mcp-tools.json`);
+- the strings a proton route-3 binding stores in wiki instance files: the plugin name `proton` and the
   marketplace name `aitchbar-ai-tools` (`reader_plugin: <plugin>@<marketplace>`); `reader_script` =
-  `scripts/drive.py`, `scripts/onenote.py` (or the `.sh` launchers): relative, plain names, no part starting with
+  `scripts/drive.py` (or the `.sh` launcher): relative, plain names, no part starting with
   `.`; the command words, which must match `[a-z][a-z0-9-]*` to be `plugin:<command>` items. All of today's fit:
   proton `status list info size download changed`, onenote `status notebooks sections pages recent search page
   files section-export signin signout`. A test pins that every command word matches the pattern;
@@ -119,9 +127,9 @@ Same-session facts (from wiki-tools' review):
 - In a wiki the skill's own call line isn't the route: wiki-tools' guard refuses shell text naming
   `.claude/plugins` or Copilot's own files (wiki-tools `docs/guard.md`, "Copilot CLI's own files", which includes
   `installed-plugins`), so an installed copy's header line is refused there.
-  The skills' "For wiki source contracts" sections say: follow the wiki's binding (today a clone path, later
-  `{wiki} sources reader`); the skill's call line is for direct use. onenote's "Wikis call the reader from the repo
-  clone" stays until wiki-tools ships `sources reader`.
+  proton's "For wiki source contracts" section says: follow the wiki's binding (today a clone path, later
+  `{wiki} sources reader`); the skill's call line is for direct use. onenote's says, caller-neutral: a caller that
+  binds the reader uses the plugin's MCP tools (route 3), never a script path.
 - proton's guard refuses any shell call whose text mentions `proton-drive` (rule 6). A wiki call passes it only if
   neither the launcher path, nor the wiki key, nor an argument contains `proton-drive`; wiki-tools' contract says
   so. A guard test pins it (a launcher call with an argument holding `proton-drive` is refused).
@@ -391,7 +399,7 @@ As built in proton PR 1b (A1.3). One header for both clients.
 - **No `${CLAUDE_PLUGIN_ROOT}` in a skill body**, and no `` !`cmd` ``: Copilot substitutes and runs neither [LIVE].
   The variable stays in `allowed-tools` and `hooks.json`. `tests/test_skill_format.py` fails any body that has it (`PENDING` emptied in the onenote PR).
 - **Wiki source contracts:** the skill's "For wiki source contracts" section says to follow the wiki's own binding
-  (today a clone path, later `{wiki} sources reader`); `{<placeholder>}` is for direct use (A1.2).
+  (today a clone path, later `{wiki} sources reader`; onenote: its MCP tools, A1.2 route 3); `{<placeholder>}` is for direct use (A1.2).
 - One command per call; no `;`, `&&`, pipes or redirection in reader calls.
 - Long runs named neutrally: Claude `run_in_background: true`; Copilot shell `mode: "async"`, keep the `shellId`,
   read with `read_bash`/`read_powershell` (which fire no hook) [LIVE].

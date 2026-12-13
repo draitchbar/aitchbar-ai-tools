@@ -21,7 +21,7 @@ All access is **read-only**: only the `Notes.Read` permission is requested, a to
 
 ## The reader's call
 
-In a wiki, the wiki's own binding gives the call (see "For wiki source contracts" below); this section is for direct use. Below, the reader's call is written `{onenote}`. It is the command after `as:` on the line for the shell tool you are about to use, in the session header that starts `OneNote reader (onenote plugin):` (quoted verbatim), with that line's quoting rule.
+**MCP tools first:** when the onenote MCP tools are in this session's tool list (Claude Code `mcp__plugin_onenote_onenote__<command>`, Copilot CLI `onenote-<command>`), use them: one tool per command, its options as inputs in snake_case (`out_dir`, `no_attachments`, …). The shell call below is for sessions without them. A caller that binds the reader uses those tools too (see "For wiki source contracts" below). Below, the reader's call is written `{onenote}`. It is the command after `as:` on the line for the shell tool you are about to use, in the session header that starts `OneNote reader (onenote plugin):` (quoted verbatim), with that line's quoting rule.
 - On Windows, in Copilot CLI use the PowerShell line, since PowerShell is its only shell. In Claude Code prefer the Bash tool and its line.
 - **Stop** if there is no such header, if the header says "no command offered" for that shell, or if it has no line for that shell. Tell the user why, and point them to the onenote plugin's README, section "Session header", and its setup guide (`docs/setup.md` in the plugin).
 - Never guess a path. Never run the bash line from PowerShell or the other way round. Never build a path from the plugin-root environment variable (CLAUDE_PLUGIN_ROOT) or from this skill's own folder (no `../../scripts/…`): without the header, the only call is none.
@@ -42,6 +42,8 @@ If not signed in, or `working` is false with a sign-in or refresh error:
 4. **Terminal fallback:** if you can't run a command in the background, the background shell is gone, or reading it fails, start no second `--wait`. Ask the user to run, in their own terminal, the line that the header's "Sign-in in the user's own terminal:" line names, in the shell it names: on Windows the PowerShell line in PowerShell 7 (never cmd.exe), even when you use the Bash tool; on Linux the bash line in bash. Follow it with `signin --device`, or, after a refused `--start`, `signin --browser` (it opens their browser and waits). Then run `{onenote} status`.
 
 Sign-in commands always ask for permission; that's intended.
+
+**Through the MCP tools** there is no sign-in tool, and `status` adds `signinCommand`. If not signed in, give the user that line verbatim to run in their own terminal (on Windows in PowerShell 7, never cmd.exe; elsewhere in bash), then call `status` again when they say they have signed in. If it is `null`, point them to the setup guide.
 
 ## Commands (compact JSON on stdout)
 
@@ -69,7 +71,7 @@ Every read is fresh, and `files/` is emptied and refilled on each download.
 ## Rules
 
 - **Text first, files when needed:** use `page … --no-attachments --no-images` to read, look at the `[file: …]` and `[image]` markers in `page.txt`, and ask the user before downloading many or large files with `files`.
-- **Output location:** always pass `--out-dir`. Use this session's scratch folder (your client's scratchpad if it has one, else a new folder under the system's temp folder) unless the user (or a wiki source contract) names a folder. If the machine's config sets `out_root`, the folder must lie below it, and the reader refuses anything else; don't work around it.
+- **Output location:** always pass `--out-dir`. Use this session's scratch folder (your client's scratchpad if it has one, else a new folder under the system's temp folder) unless the user (or a wiki source contract) names a folder. If the machine's config sets `out_root`, the folder must lie below it, and the reader refuses anything else; don't work around it. Through the MCP tools, `out_dir` and `walk` must lie below out_root (the config's, else `~/.cache`), so there use a new folder below it (or one the user names below it); the server refuses anything else.
 - **Long runs:** `section-export` on a big section can exceed the shell tool's timeout. Run it in the background: in Claude Code with `run_in_background: true`; in Copilot CLI with shell `mode: "async"`, keep the `shellId` and read the output with `read_bash` or `read_powershell`.
 - **Full-text search:** none server-side. Export the section(s) as text and search the `page.txt` files.
 - **Secrets:** never read, print or copy anything in the reader's state folder (`~/.config/onenote-graph/` on Linux/macOS, `%LOCALAPPDATA%\onenote-graph\` on Windows), and never print `ONENOTE_ACCESS_TOKEN`.
@@ -79,4 +81,4 @@ Every read is fresh, and `files/` is emptied and refilled on each download.
 
 ## For wiki source contracts
 
-In a wiki, follow the wiki's own binding for the reader, never the session header's lines: today a path in a clone of this repo, later `{wiki} sources reader`. Wikis call the reader from the repo clone: `bash <clone>/plugins/onenote/scripts/onenote.sh <command> …`. Their operations map to `status`, `notebooks`, `sections`, `pages --section`, `page --id … --no-attachments --no-images`, `section-export --section … --no-attachments --no-images` and `files --id`.
+A caller that binds the reader uses the plugin's MCP tools (server `onenote`; Claude Code `mcp__plugin_onenote_onenote__<tool>`, Copilot CLI `onenote-<tool>`), never a script path, and never the session header's lines. The tools take the commands' options as inputs. Operations map to the tools `status`, `notebooks`, `sections`, `pages` (`section`), `page` (`id`, `out_dir`, `no_attachments`, `no_images`), `section-export` (`section`, `out_dir`, `no_attachments`, `no_images`) and `files` (`id`, `out_dir`); `page` and `section-export` also take `walk` for walk rows (the plugin's README).
