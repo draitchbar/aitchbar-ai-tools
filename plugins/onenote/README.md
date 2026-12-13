@@ -189,8 +189,8 @@ key `onenote`, whose tools are the reader's read commands:
 - **Long calls:** a client may time out a long MCP call; read a large section page by page.
 
 Tested live: the MCP gate in [docs/live-tests.md](../../docs/live-tests.md) (M1-M3: the server listed, `status`
-through MCP, a `PreToolUse` hook that sees the call's inputs) passed on Windows for Claude Code 2.1.346 and for Copilot
-CLI 1.0.117 and 1.0.125, on both install routes. Linux is pending. This doesn't change the table at the top: Copilot CLI
+through MCP, a `PreToolUse` hook that sees the call's inputs) passed on Windows (Claude Code 2.1.346) and Linux (Claude
+Code 2.1.345), with Copilot CLI 1.0.117 and 1.0.125 on both, on both install routes. This doesn't change the table at the top: Copilot CLI
 support is not claimed yet.
 
 ## Interface
