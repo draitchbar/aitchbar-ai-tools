@@ -64,7 +64,7 @@ one this reader prints gets no row. If section-export stops part way (an
 error or an interrupt), the rows of the pages read so far are still written.
 page looks its section up in the section list (one more listing), so a
 listing error stops the call. The walk file must not lie in the reader's
-state folder and, with out_root set, must lie below out_root, as --out-dir
+state folder, must not exist as anything but a regular file and, with out_root set, must lie below out_root, as --out-dir
 must; its folder is created and the file opened for appending before
 anything is fetched, so an unwritable walk file is refused first.
 

@@ -140,7 +140,7 @@ a caller can keep per-page state as hashes:
 - **`page`** looks its section up in the section list (one more listing of the sections), so one page gives the same row from both
   commands. If its section isn't in the list, the page is still read but no row is written, and the command fails.
 - **Where:** the walk file must not lie in the reader's state folder, and with `out_root` set it must lie below
-  `out_root`, as `--out-dir` must.
+  `out_root`, as `--out-dir` must; a walk path that exists must be a regular file.
 
 ### `ONENOTE_ACCESS_TOKEN` (automation)
 
@@ -174,8 +174,8 @@ key `onenote`, whose tools are the reader's read commands:
   this is a guardrail, not a security boundary.
 - **`signinCommand`:** through MCP, `status` adds one field, `signinCommand`: the line for you to run in your own
   terminal, `py -3 -I -S -X utf8 '<plugin folder>/scripts/onenote.py' signin --device` on Windows (in PowerShell 7,
-  never cmd.exe) and `bash '<plugin folder>/scripts/onenote.sh' signin --device` elsewhere (in bash); `null` where the
-  [session header](#session-header) would offer no command. The command's own `status` doesn't have it.
+  never cmd.exe) and `bash '<plugin folder>/scripts/onenote.sh' signin --device` elsewhere (in bash); `null` when the
+  plugin's folder path holds a quote or a control character, or on Windows isn't on a drive-letter path. The command's own `status` doesn't have it.
 - **Large results:** `pages` and `sections` carry `_meta["anthropic/maxResultSizeChars"]` (500,000), so Claude Code
   returns a long listing inline instead of saving it to a file.
 - **Approval:** Copilot CLI asks before it uses an MCP tool, unless the tool is allowed (not live-checked).

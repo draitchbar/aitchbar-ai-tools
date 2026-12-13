@@ -236,8 +236,7 @@ On Windows in PowerShell 7 the same call is `py -3 -I -S -X utf8 '<plugin folder
 `notebooks` or `sections` the same way, or ask the agent *"list my OneNote sections"*.
 
 **The MCP server** (needs [uv](#prerequisites)): the client starts it, so check it from the client after a restart.
-- **Claude Code:** `/mcp` lists the plugin's `onenote` server as connected, with its nine tools (or, outside a
-  session, `claude mcp list`).
+- **Claude Code:** `/mcp` lists the plugin's `onenote` server as connected, with its nine tools.
 - **Copilot CLI:** `/mcp` in a session, or `copilot mcp list` (and `copilot mcp get onenote`) in a terminal, shows the
   `onenote` server.
 
