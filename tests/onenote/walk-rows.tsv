@@ -1,0 +1,16 @@
+# Walk rows of the onenote reader, pinned (tests/test_onenote_walk.py).
+# Two fields: a text case (built in the test) and its hash.
+# Three fields: a row of the fake account (page, then section-export).
+page-rich.golden	sha256:82d72018e8e2abceeb8d66f29ea228a26c97b6daea8a3ce80650aa257c0b765b
+spaces	sha256:82d72018e8e2abceeb8d66f29ea228a26c97b6daea8a3ce80650aa257c0b765b
+tabs	sha256:82d72018e8e2abceeb8d66f29ea228a26c97b6daea8a3ce80650aa257c0b765b
+crlf	sha256:82d72018e8e2abceeb8d66f29ea228a26c97b6daea8a3ce80650aa257c0b765b
+blank-lines	sha256:82d72018e8e2abceeb8d66f29ea228a26c97b6daea8a3ce80650aa257c0b765b
+nbsp	sha256:82d72018e8e2abceeb8d66f29ea228a26c97b6daea8a3ce80650aa257c0b765b
+unicode-spaces	sha256:82d72018e8e2abceeb8d66f29ea228a26c97b6daea8a3ce80650aa257c0b765b
+word	sha256:af0e547a9e6be1b71aa1d4a8c2a882ea1ae587809f47db8b97e9a78f7f22c282
+0-rich!1-page	Home > Archive > 2025 > Trips/0-rich!1-page	sha256:82d72018e8e2abceeb8d66f29ea228a26c97b6daea8a3ce80650aa257c0b765b
+0-mode!1-page	Work Notes > Møde/0-mode!1-page	sha256:ce91bbe0a953fb1bfed5b024a6ee1cde2d5b8a0431f86f876cb8860457d4326d
+0-mode2!1-page	Work Notes > Møde/0-mode2!1-page	sha256:eeb6e394685b00b220985f3d0ded1f003adab6ba0702b06d4dd6387aa30435a6
+0-slash1!1-x	Home > A%2FB 50%25/0-slash1!1-x	sha256:692d666d2c155f1a43a1ffa472060eeb255d589462fca8615893eb656dbd5685
+0-slash2!1-x	Home > A%2FB 50%25/0-slash2!1-x	sha256:c1a951db41e32f65f26c1c0faef05f9d89a80af1bde836e1bf8ced1075e2d6b0
