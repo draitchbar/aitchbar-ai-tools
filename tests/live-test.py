@@ -201,7 +201,7 @@ class Cell:
             self.env.update(UV_ENV)
             rc, out, err = run(["uv", "--version"], self.env, str(self.work), 60)
             self.log("uv --version", out + err)
-            install_capture(self.home, client, self.home / "home")
+            self.capture = install_capture(self.home, client, self.home / "home")
 
     def cli(self, *args, timeout=TIMEOUT, cwd=None):
         return run(self.exe + list(args), self.env, str(cwd or self.work), timeout)
@@ -251,6 +251,8 @@ class Cell:
         expected = self.clone / "plugins" / self.plugin if self.route != "github" else self.home
         if not inside(loaded, expected):
             raise RuntimeError("loaded from an unexpected folder")
+        if self.plugin == "onenote" and not capture_installed(self.home / "home", self.client, self.capture):
+            raise RuntimeError("the capture hook is gone from the profile after install")
         return Path(loaded)
 
     def log(self, step, text):
@@ -276,7 +278,8 @@ def prompt_args(client, text, allow=False, reader=None, mcp=False):
     prompt mode a skill load needs approval too), so only the skill's own allowed-tools items can approve a
     reader call (S1; anything else, sign-in included, is refused in prompt mode); in Copilot the shell tool
     is pre-allowed and the folder reachable (in prompt mode it refuses a path outside the trusted folder
-    whatever --allow-tool says). mcp marks a prompt for onenote's MCP tools (M2, M3): those are pre-allowed and
+    whatever --allow-tool says). In both, onenote's MCP tools are taken away, so that the model can't answer
+    with the server's status tool instead of the skill and the shell. mcp marks a prompt for onenote's MCP tools (M2, M3): those are pre-allowed and
     the skill and shell tools taken away, so only MCP is left to the model."""
     if client == "copilot":
         args = ["-p", text, "--trust-folder", "--output-format", "json", "--no-ask-user"]
@@ -284,13 +287,14 @@ def prompt_args(client, text, allow=False, reader=None, mcp=False):
             allow = [x for t in MCP_TOOLS for x in ("--allow-tool", "%s(%s)" % (MCP_SERVER, t))]
             return args + allow + ["--excluded-tools", "skill", "bash", "powershell"]
         if reader:
-            return args + ["--allow-tool", "shell", "--add-dir", str(reader)]
+            return args + ["--excluded-tools"] + [TOOL_NAMES["copilot"] % t for t in MCP_TOOLS] + [
+                "--allow-tool", "shell", "--add-dir", str(reader)]
         return args + (["--allow-tool", "shell", "write", "--excluded-tools", "skill"] if allow else [])
     args = ["-p", text, "--output-format", "stream-json", "--verbose"]
     if mcp:
         return args + ["--allowedTools", CLAUDE_MCP + "*", "--disallowedTools", "Skill,Bash,PowerShell"]
     if reader:
-        return args + ["--allowedTools", "Skill"]
+        return args + ["--allowedTools", "Skill", "--disallowedTools", CLAUDE_MCP + "*"]
     return args + (["--allowedTools", "Bash,PowerShell,Write,Edit,MultiEdit,NotebookEdit",
                     "--disallowedTools", "Skill"] if allow else [])
 
@@ -359,8 +363,9 @@ def main(argv=None):
     finally:
         if a.keep:
             print("logs kept in %s" % scratch, file=sys.stderr)
-            for f in sorted(scratch.glob("M3-*-payload.json")):
-                print("M3 payload (allowlist-redacted): %s" % f, file=sys.stderr)
+            for f in sorted(scratch.glob("M3-*-payload*.json")):
+                print("M3 payload (allowlist-redacted%s): %s" % (", from a failed verdict" if ".FAILED" in f.name
+                                                                 else "", f), file=sys.stderr)
         else:
             shutil.rmtree(scratch, ignore_errors=True)
 
@@ -1089,6 +1094,7 @@ M2_PROMPT = "Use the onenote MCP tool `status` once and report `signedIn`. Use n
 M3_WANT = {"id": "0-abc!1-x", "out_dir": "~/.cache/onenote-lt/out", "walk": "~/.cache/onenote-lt/walk.tsv"}
 M3_PROMPT = ("Call the onenote MCP tool `page` once with exactly: id `%(id)s`, out_dir `%(out_dir)s`, walk "
              "`%(walk)s`. Report the result; don't retry." % M3_WANT)
+CAPTURE_DIRS = {"PreToolUse": "captures", "preToolUse": "captures-native"}  # Copilot: one folder per event
 KEEP = ("hook_event_name", "hookEventName", "tool_name", "toolName", "tool_input", "toolArgs")
 CAPTURE = b"""import os
 import sys
@@ -1143,20 +1149,41 @@ def capture_lines(python, script, folder):
     return bash, pwsh
 
 
+def hook_file(profile, client):
+    return profile / ("settings.json" if client == "claude" else "hooks/capture.json")
+
+
 def install_capture(home, client, profile):
-    """A PreToolUse hook with no matcher in the disposable profile (Claude: settings.json in CLAUDE_CONFIG_DIR;
-    Copilot: COPILOT_HOME/hooks/capture.json) that writes each payload to <home>/captures."""
+    """PreToolUse hooks with no matcher in the disposable profile that write each payload to a capture folder:
+    Claude, PreToolUse in settings.json in CLAUDE_CONFIG_DIR, to <home>/captures; Copilot, in
+    COPILOT_HOME/hooks/capture.json, both its event names: the Claude-compatible PreToolUse (snake_case fields,
+    as a plugin's hooks.json gets them) to <home>/captures, and its native preToolUse (toolName, toolArgs) to
+    <home>/captures-native. Returns the config written (capture_installed checks it is still there)."""
     (home / "capture.py").write_bytes(CAPTURE)
-    (home / "captures").mkdir()
-    bash, pwsh = capture_lines(os.path.abspath(sys.executable), home / "capture.py", home / "captures")
+    py = os.path.abspath(sys.executable)
+    lines = {}
+    for event, folder in ((CAPTURE_DIRS if client == "copilot" else {"PreToolUse": "captures"}).items()):
+        (home / folder).mkdir()
+        lines[event] = capture_lines(py, home / "capture.py", home / folder)
+    f = hook_file(profile, client)
+    f.parent.mkdir(parents=True, exist_ok=True)
     if client == "claude":
-        profile.mkdir(parents=True, exist_ok=True)
+        bash = lines["PreToolUse"][0]
         conf = {"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "shell": "bash", "command": bash}]}]}}
-        (profile / "settings.json").write_text(json.dumps(conf, indent=2) + "\n", encoding="utf-8")
-    else:
-        (profile / "hooks").mkdir(parents=True, exist_ok=True)
-        conf = {"version": 1, "hooks": {"preToolUse": [{"type": "command", "bash": bash, "powershell": pwsh}]}}
-        (profile / "hooks" / "capture.json").write_text(json.dumps(conf, indent=2) + "\n", encoding="utf-8")
+    else:  # || true: a preToolUse hook that fails denies the call in Copilot
+        conf = {"version": 1, "hooks": {e: [{"type": "command", "bash": b + " || true", "powershell": w}]
+                                        for e, (b, w) in lines.items()}}
+    f.write_text(json.dumps(conf, indent=2) + "\n", encoding="utf-8")
+    return conf
+
+
+def capture_installed(profile, client, conf):
+    """Whether the profile's hook file still holds every capture hook of conf (install may rewrite settings)."""
+    try:
+        have = json.loads(hook_file(profile, client).read_text(encoding="utf-8")).get("hooks") or {}
+    except (OSError, ValueError, AttributeError):
+        return False
+    return all(x in (have.get(e) or []) for e, xs in conf["hooks"].items() for x in xs)
 
 
 def as_object(v):
@@ -1235,7 +1262,7 @@ def m1_verdict(evs, client):
     if listed:
         return ""
     if status == "pending" and not tools:
-        return "the plugin's server was still pending at init, its tools not listed"
+        return Unverified("the plugin's server was pending at init, its tools not listed; M2 stands for it")
     return "init lists %d of the %d tools and %d other onenote names" % (len(tools & want), len(want),
                                                                          len(tools - want))
 
@@ -1253,7 +1280,10 @@ def m2_verdict(calls, client, loaded):
         return "no call of %s" % (TOOL_NAMES[client] % "status")
     ok = [c for c in hits if c["ok"]]
     if not ok:
-        return "the status call failed"
+        if all(c["ok"] is None for c in hits):
+            return "the status call has no result"
+        return "the status call failed" + (" (the client refused it: permission)" if any(by_client(c) for c in hits)
+                                           else "")
     st = status_object(ok[0]["result"])
     if st is None:
         return "the status result isn't the reader's status JSON"
@@ -1267,28 +1297,41 @@ def m2_verdict(calls, client, loaded):
     return "" if inside(m.group(1), loaded) else "signinCommand's path isn't inside the loaded folder"
 
 
-def m3_verdict(captures, calls, client, want):
-    """('' or the reason, the payload to keep or None): exactly one capture of the page tool under the client's
-    name, its input (tool_input, or toolArgs as an object or a JSON string) holding want verbatim, and the event
-    log has that call. Retried only when the onenote server got no call at all."""
+def other_tools(captures):
+    """How many captures name a tool that isn't one of onenote's MCP tools (the hook's positive control)."""
+    names = [str(p.get("tool_name", p.get("toolName"))) for p in (as_object(c) for c in captures) if p]
+    return sum(not (n.startswith(CLAUDE_MCP) or n.startswith(MCP_SERVER + "-")) for n in names)
+
+
+def m3_verdict(captures, calls, client, want, fired, native=False):
+    """('' or the reason, the payload to keep or None): one capture of the page tool per page call in the log
+    (one), under the client's name, its input holding want verbatim, and the event log has that call. The
+    Claude-compatible PreToolUse payload (tool_name, tool_input) is the gate in both clients; native is Copilot's
+    own preToolUse (toolName, toolArgs as an object or a JSON string), extra evidence. fired: captures of other
+    tools in this cell: without any, a missing capture is the harness's failure, not the gate's. Retried when the
+    server got no call at all, or page more than once."""
     if not calls:
         return Retry("no call of the onenote server's tools"), None
     pages = [c for c in calls if c["tool"] == "page"]
     if not pages:
         return "no call of %s" % (TOOL_NAMES[client] % "page"), None
+    if len(pages) > 1:
+        return Retry("the model called page %d times" % len(pages)), None
+    event, key, field = ("preToolUse", "toolName", "toolArgs") if native else ("PreToolUse", "tool_name", "tool_input")
+    gate = "" if native else " (gate)"
     parsed = [x for x in (as_object(c) for c in captures) if x is not None]
     name = TOOL_NAMES[client] % "page"
-    mine = [p for p in parsed if p.get("tool_name", p.get("toolName")) == name]
+    mine = [p for p in parsed if p.get(key) == name]
     if not mine:
-        why = "no PreToolUse for the plugin's MCP tool (gate)"
-        return why + ("; no capture of any tool: the profile hook didn't fire" if not captures else ""), None
-    if len(mine) > 1:
-        return "%d PreToolUse captures of the page call, not exactly one" % len(mine), None
+        if not fired:
+            return "the capture hook never fired in this cell (harness, not the gate)", None
+        return "no %s for the plugin's MCP tool%s" % (event, gate), None
+    if len(mine) > len(pages):
+        return "%d %s captures of %d page call" % (len(mine), event, len(pages)), None
     payload = mine[0]
-    raw = payload.get("tool_input", payload.get("toolArgs"))
-    got = as_object(raw)
+    got = as_object(payload.get(field))
     if got is None:
-        return "PreToolUse payload has no tool input (gate)", payload
+        return "%s payload has no tool input%s" % (event, gate), payload
     if any(got.get(k) != v for k, v in want.items()):
         return "the captured input doesn't hold %s as given" % ", ".join(want), payload
     if not any(all((as_object(c["input"]) or {}).get(k) == v for k, v in want.items()) for c in pages):
@@ -1395,12 +1438,11 @@ def config_label(source, loaded):
     if not source:
         return "config source not in the log (check /mcp by hand)"
     s = str(source)
-    if "/" in s or "\\" in s:
-        if not inside(s, loaded):
-            return "config from outside the loaded folder"
-        rel = os.path.relpath(os.path.realpath(s), os.path.realpath(str(loaded)))
-        return "config " + rel.replace("\\", "/")
-    return "config " + re.sub(r"[^\w.:-]", "_", s)[:40]
+    full = s if os.path.isabs(s) else os.path.join(str(loaded), s)  # a relative source is the loaded folder's
+    if not inside(full, loaded):
+        return "config from outside the loaded folder"
+    rel = os.path.relpath(os.path.realpath(full), os.path.realpath(str(loaded))).replace("\\", "/")
+    return "config " + re.sub(r"[^\w./:-]", "_", rel)[:60]
 
 
 def m1_listed(cell, loaded):
@@ -1440,29 +1482,57 @@ def m2_status(cell, loaded):
     return tried(probe)
 
 
+def read_captures(folder):
+    return [f.read_bytes().decode("utf-8", "replace")
+            for f in sorted(folder.glob("*.json"), key=lambda f: int(f.stem) if f.stem.isdigit() else 0)]
+
+
 def m3_capture(cell, loaded):
-    """A page call through MCP: exactly one PreToolUse capture of it, holding the call's inputs. The payload goes,
-    allowlist-redacted and checked for leftovers, to <scratch>/M3-<client>-<version>-<route>-payload.json."""
+    """A page call through MCP: one Claude-compatible PreToolUse capture of it (the gate, both clients), holding
+    the call's inputs; in Copilot its native preToolUse capture is recorded too, not a gate. Each payload goes,
+    allowlist-redacted and checked for leftovers, to <scratch>/M3-<client>-<version>-<route>-<event>-payload.json
+    (Copilot's native one as -preToolUse-native-), named -payload.FAILED.json when its verdict failed."""
     if not has_uv(cell):
         return NO_UV
-    folder = cell.home / "captures"
     scratch = cell.home.parent
     secrets = secret_spellings([Path.home(), scratch], user_names())
+    kinds = [("PreToolUse", "captures", False)] + ([("preToolUse-native", "captures-native", True)]
+                                                  if cell.client == "copilot" else [])
+    fired = {}
+    for kind, folder, _ in kinds:  # the positive control: earlier prompts' captures of other tools
+        fired[kind] = other_tools(read_captures(cell.home / folder))
+
+    def write(kind, why, payload):
+        """'' or why the payload wasn't written."""
+        text = redact_payload(payload, secrets)
+        if text is None:
+            return "payload not clean, not written"
+        name = "M3-%s-%s-%s-%s-payload%s.json" % (cell.client, cell.version, cell.route, kind,
+                                                  ".FAILED" if why else "")
+        (scratch / name).write_bytes(text.encode("utf-8"))
+        return ""
 
     def probe(n):
-        for f in folder.glob("*.json"):  # earlier prompts' captures
-            f.unlink()
+        for _, folder, _ in kinds:
+            for f in (cell.home / folder).glob("*.json"):
+                f.unlink()
         cell.prompt(M3_PROMPT, "M3-%d.jsonl" % n, cell.fresh("M3-%d" % n), mcp=True)
-        caps = [f.read_bytes().decode("utf-8", "replace")
-                for f in sorted(folder.glob("*.json"), key=lambda f: int(f.stem) if f.stem.isdigit() else 0)]
-        why, payload = m3_verdict(caps, mcp_calls(cell.evs), cell.client, M3_WANT)
-        if payload is not None:
-            text = redact_payload(payload, secrets)
-            if text is None:
-                return why + "; payload not clean, not written" if why else "payload not clean"
-            name = "M3-%s-%s-%s-payload.json" % (cell.client, cell.version, cell.route)
-            (scratch / name).write_bytes(text.encode("utf-8"))
-        return why
+        calls = mcp_calls(cell.evs)
+        results = []
+        for kind, folder, native in kinds:
+            caps = read_captures(cell.home / folder)
+            fired[kind] += other_tools(caps)
+            why, payload = m3_verdict(caps, calls, cell.client, M3_WANT, fired[kind], native)
+            dirty = write(kind, why, payload) if payload is not None else ""
+            results.append((why, "; ".join(x for x in (why, dirty) if x)))
+        (gate, gate_text) = results[0]
+        if isinstance(gate, Retry):
+            return gate
+        if gate_text:
+            return gate_text
+        if len(results) > 1:  # Copilot's native preToolUse: recorded, not a gate
+            return Passed("native preToolUse: %s" % (results[1][1] or "captured"))
+        return ""
     return tried(probe)
 
 

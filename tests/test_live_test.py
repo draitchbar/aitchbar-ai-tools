@@ -541,11 +541,15 @@ def test_f1_variant_makes_session_start_raise():
 
 def test_reader_prompts_keep_the_skill(tmp_path):
     """Copilot pre-allows only the shell and reaches the folder; Claude pre-allows nothing, so only the skill's
-    allowed-tools items approve a call (S1)."""
+    allowed-tools items approve a call (S1). Both take onenote's MCP tools away (the model answered R3 with the
+    server's status tool in the first live run), and keep the skill."""
     args = lt.prompt_args("copilot", "x", reader=tmp_path)
-    assert "--excluded-tools" not in args and args[-4:] == ["--allow-tool", "shell", "--add-dir", str(tmp_path)]
+    assert args[-4:] == ["--allow-tool", "shell", "--add-dir", str(tmp_path)]
+    i = args.index("--excluded-tools")
+    assert args[i + 1:-4] == ["onenote-%s" % t for t in lt.MCP_TOOLS] and "skill" not in args
     claude = lt.prompt_args("claude", "x", reader=tmp_path)
-    assert claude == lt.prompt_args("claude", "x") + ["--allowedTools", "Skill"]
+    assert claude == lt.prompt_args("claude", "x") + ["--allowedTools", "Skill", "--disallowedTools",
+                                                      "mcp__plugin_onenote_onenote__*"]
     assert not any("Bash" in a for a in claude)
 
 
@@ -602,8 +606,8 @@ def test_mcp_tools_follow_the_server():
 def test_m1_claude_verdicts():
     assert lt.m1_verdict(claude_init(NINE), "claude") == ""
     assert lt.m1_verdict(claude_init(NINE, "pending"), "claude") == ""  # pending, its tools already listed
-    assert lt.m1_verdict(claude_init([], "pending"), "claude") == \
-        "the plugin's server was still pending at init, its tools not listed"
+    why = lt.m1_verdict(claude_init([], "pending"), "claude")
+    assert isinstance(why, lt.Unverified) and why.endswith("M2 stands for it")
     assert lt.m1_verdict(claude_init(NINE[:-1]), "claude") == "init lists 8 of the 9 tools and 0 other onenote names"
     assert lt.m1_verdict(claude_init(NINE + [lt.CLAUDE_MCP + "signin"]), "claude") == \
         "init lists 9 of the 9 tools and 1 other onenote names"
@@ -645,6 +649,9 @@ def test_m2_failures(tmp_path):
     assert why("not json") == "the status result isn't the reader's status JSON"
     assert why("{}", tool=lt.CLAUDE_MCP + "notebooks") == "no call of " + CLAUDE_STATUS
     assert why("{}", tool=lt.CLAUDE_MCP + "signin") == "a call named signin"
+    assert why(PERMISSION, ok=False) == "the status call failed (the client refused it: permission)"
+    no_result = lt.mcp_calls(claude_mcp((CLAUDE_STATUS, {}, False, "x"))[:1])
+    assert lt.m2_verdict(no_result, "claude", tmp_path) == "the status call has no result"
     retry = lt.m2_verdict(lt.mcp_calls(claude(("ToolSearch", {"query": "onenote"}, False, ""))), "claude", tmp_path)
     assert isinstance(retry, lt.Retry)
 
@@ -665,54 +672,78 @@ def test_first_call_time_and_config_label(tmp_path):
     assert lt.config_label(str(tmp_path / ".github" / "mcp.json"), tmp_path) == "config .github/mcp.json"
     assert lt.config_label(str(tmp_path / "x.json"), tmp_path / ".github") == "config from outside the loaded folder"
     assert lt.config_label("plugin", tmp_path) == "config plugin"
+    assert lt.config_label(".github/mcp.json", tmp_path) == "config .github/mcp.json"  # relative: the loaded folder's
+    assert lt.config_label("../x/.mcp.json", tmp_path) == "config from outside the loaded folder"
     assert lt.config_label(None, tmp_path).startswith("config source not in the log")
 
 
 def claude_capture(**inp):
+    """A Claude-compatible PreToolUse payload (Claude, and Copilot's PascalCase event)."""
+    tool = inp.pop("tool", CLAUDE_PAGE)
     return json.dumps({"session_id": "s-1", "transcript_path": "/home/u/t.jsonl", "cwd": "/home/u/w",
-                       "hook_event_name": "PreToolUse", "tool_name": CLAUDE_PAGE, "tool_input": inp or WANT})
+                       "hook_event_name": "PreToolUse", "tool_name": tool, "tool_use_id": "t-1",
+                       "tool_input": inp or WANT})
 
 
 def copilot_capture(args):
+    """Copilot's native preToolUse payload."""
     return json.dumps({"sessionId": "s-1", "timestamp": 1797156000000, "cwd": "/home/u/w", "toolName": "onenote-page",
                        "toolArgs": args})
 
 
 def test_m3_passes_in_each_client_shape():
     calls = lt.mcp_calls(claude_mcp((CLAUDE_PAGE, WANT, True, "onenote: usage")))
-    why, payload = lt.m3_verdict([claude_capture()], calls, "claude", WANT)
+    why, payload = lt.m3_verdict([claude_capture()], calls, "claude", WANT, 1)
     assert why == "" and payload["tool_input"] == WANT
     calls = lt.mcp_calls(copilot_mcp(("page", WANT, False, "onenote: usage")))
-    for args in (WANT, json.dumps(WANT)):  # toolArgs as an object or a JSON string
-        why, payload = lt.m3_verdict([copilot_capture(args)], calls, "copilot", WANT)
+    why, payload = lt.m3_verdict([claude_capture(tool="onenote-page")], calls, "copilot", WANT, 1)
+    assert why == "" and payload["tool_input"] == WANT  # the gate: Copilot's Claude-compatible PreToolUse
+    for args in (WANT, json.dumps(WANT)):  # native preToolUse: toolArgs as an object or a JSON string
+        why, payload = lt.m3_verdict([copilot_capture(args)], calls, "copilot", WANT, 1, native=True)
         assert why == "" and payload["toolArgs"] == args
+
+
+def test_m3_copilot_gate_needs_the_claude_compatible_payload():
+    """A native preToolUse payload doesn't pass the gate, and a PascalCase one doesn't count as native."""
+    calls = lt.mcp_calls(copilot_mcp(("page", WANT, False, "")))
+    assert lt.m3_verdict([copilot_capture(WANT)], calls, "copilot", WANT, 1) == \
+        ("no PreToolUse for the plugin's MCP tool (gate)", None)
+    assert lt.m3_verdict([claude_capture(tool="onenote-page")], calls, "copilot", WANT, 1, native=True) == \
+        ("no preToolUse for the plugin's MCP tool", None)
+    assert lt.m3_verdict([claude_capture()], calls, "copilot", WANT, 1)[0].startswith("no PreToolUse")
 
 
 def test_m3_gate_failures():
     calls = lt.mcp_calls(claude_mcp((CLAUDE_PAGE, WANT, True, "onenote: usage")))
     other = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "ToolSearch", "tool_input": {}})
-    assert lt.m3_verdict([other], calls, "claude", WANT) == ("no PreToolUse for the plugin's MCP tool (gate)", None)
-    assert lt.m3_verdict([], calls, "claude", WANT)[0] == \
-        "no PreToolUse for the plugin's MCP tool (gate); no capture of any tool: the profile hook didn't fire"
+    assert lt.other_tools([other, claude_capture(), "not json"]) == 1
+    assert lt.m3_verdict([other], calls, "claude", WANT, 1) == ("no PreToolUse for the plugin's MCP tool (gate)", None)
+    assert lt.m3_verdict([], calls, "claude", WANT, 0) == \
+        ("the capture hook never fired in this cell (harness, not the gate)", None)
     bare = json.dumps({"hook_event_name": "PreToolUse", "tool_name": CLAUDE_PAGE})
-    why, payload = lt.m3_verdict([bare], calls, "claude", WANT)
+    why, payload = lt.m3_verdict([bare], calls, "claude", WANT, 1)
     assert why == "PreToolUse payload has no tool input (gate)" and payload is not None
-    assert lt.m3_verdict([claude_capture()] * 2, calls, "claude", WANT)[0] == \
-        "2 PreToolUse captures of the page call, not exactly one"
-    assert lt.m3_verdict([copilot_capture(WANT)], calls, "claude", WANT)[0].startswith("no PreToolUse")
+    assert lt.m3_verdict([claude_capture()] * 2, calls, "claude", WANT, 1)[0] == \
+        "2 PreToolUse captures of 1 page call"
+
+
+def test_m3_two_page_calls_are_retried():
+    calls = lt.mcp_calls(claude_mcp((CLAUDE_PAGE, WANT, True, ""), (CLAUDE_PAGE, WANT, True, "")))
+    why, payload = lt.m3_verdict([claude_capture()] * 2, calls, "claude", WANT, 1)
+    assert isinstance(why, lt.Retry) and why == "the model called page 2 times" and payload is None
 
 
 def test_m3_inputs_and_log_must_match():
     calls = lt.mcp_calls(claude_mcp((CLAUDE_PAGE, WANT, True, "")))
     changed = dict(WANT, out_dir="/home/u/.cache/onenote-lt/out")
-    assert lt.m3_verdict([claude_capture(**changed)], calls, "claude", WANT)[0] == \
+    assert lt.m3_verdict([claude_capture(**changed)], calls, "claude", WANT, 1)[0] == \
         "the captured input doesn't hold id, out_dir, walk as given"
     calls = lt.mcp_calls(claude_mcp((CLAUDE_PAGE, changed, True, "")))
-    assert lt.m3_verdict([claude_capture()], calls, "claude", WANT)[0] == \
+    assert lt.m3_verdict([claude_capture()], calls, "claude", WANT, 1)[0] == \
         "the event log has no page call with the captured input"
     calls = lt.mcp_calls(claude_mcp((CLAUDE_STATUS, {}, False, "")))
-    assert lt.m3_verdict([claude_capture()], calls, "claude", WANT) == ("no call of " + CLAUDE_PAGE, None)
-    why, payload = lt.m3_verdict([claude_capture()], [], "claude", WANT)
+    assert lt.m3_verdict([claude_capture()], calls, "claude", WANT, 1) == ("no call of " + CLAUDE_PAGE, None)
+    why, payload = lt.m3_verdict([claude_capture()], [], "claude", WANT, 1)
     assert isinstance(why, lt.Retry) and payload is None
 
 
@@ -790,19 +821,38 @@ def test_capture_lines_quote_each_shell():
 
 @pytest.mark.parametrize("client", ["claude", "copilot"])
 def test_install_capture_in_the_profile(tmp_path, client):
-    lt.install_capture(tmp_path, client, tmp_path / "home")
+    conf = lt.install_capture(tmp_path, client, tmp_path / "home")
     assert (tmp_path / "capture.py").read_bytes() == lt.CAPTURE and (tmp_path / "captures").is_dir()
+    py = lt.sh_quote(os.path.abspath(sys.executable).replace("\\", "/")) + " '-I' '-S' "
     if client == "claude":
-        conf = json.loads((tmp_path / "home" / "settings.json").read_text(encoding="utf-8"))
-        [group] = conf["hooks"]["PreToolUse"]
+        written = json.loads((tmp_path / "home" / "settings.json").read_text(encoding="utf-8"))
+        [group] = written["hooks"]["PreToolUse"]
         assert "matcher" not in group and group["hooks"][0]["type"] == "command"
-        line = group["hooks"][0]["command"]
+        assert group["hooks"][0]["command"].startswith(py) and not (tmp_path / "captures-native").exists()
     else:
-        conf = json.loads((tmp_path / "home" / "hooks" / "capture.json").read_text(encoding="utf-8"))
-        [hook] = conf["hooks"]["preToolUse"]
-        assert conf["version"] == 1 and "matcher" not in hook and hook["powershell"]
-        line = hook["bash"]
-    assert line.startswith(lt.sh_quote(os.path.abspath(sys.executable).replace("\\", "/")) + " '-I' '-S' ")
+        written = json.loads((tmp_path / "home" / "hooks" / "capture.json").read_text(encoding="utf-8"))
+        assert written["version"] == 1 and sorted(written["hooks"]) == ["PreToolUse", "preToolUse"]
+        for event, folder in lt.CAPTURE_DIRS.items():  # one folder per event, so each payload says its event
+            [hook] = written["hooks"][event]
+            assert "matcher" not in hook and hook["powershell"].endswith("exit 0")
+            assert hook["bash"].startswith(py) and hook["bash"].endswith(" || true")
+            assert lt.sh_quote(str(tmp_path / folder).replace("\\", "/")) in hook["bash"]
+            assert (tmp_path / folder).is_dir()
+    assert written == conf and lt.capture_installed(tmp_path / "home", client, conf)
+
+
+@pytest.mark.parametrize("client", ["claude", "copilot"])
+def test_capture_hook_lost_after_install_is_seen(tmp_path, client):
+    conf = lt.install_capture(tmp_path, client, tmp_path / "home")
+    f = lt.hook_file(tmp_path / "home", client)
+    kept = json.loads(f.read_text(encoding="utf-8"))
+    kept["enabledPlugins"] = {"onenote@aitchbar-ai-tools": True}  # what an install adds: fine
+    f.write_text(json.dumps(kept), encoding="utf-8")
+    assert lt.capture_installed(tmp_path / "home", client, conf)
+    f.write_text(json.dumps({"enabledPlugins": {}}), encoding="utf-8")  # the hooks rewritten away
+    assert not lt.capture_installed(tmp_path / "home", client, conf)
+    f.unlink()
+    assert not lt.capture_installed(tmp_path / "home", client, conf)
 
 
 def test_uv_dirs_without_uv(tmp_path):
@@ -815,7 +865,8 @@ class McpCell:
     def __init__(self, client, tmp_path, logs, path=None):
         self.client, self.version, self.route = client, "current", "clone"
         self.home = tmp_path / "scratch" / "cell"
-        (self.home / "captures").mkdir(parents=True)
+        for folder in lt.CAPTURE_DIRS.values():
+            (self.home / folder).mkdir(parents=True)
         self.logs, self.prompts, self.logged = list(logs), [], []
         self.env = {"PATH": path if path is not None else os.pathsep.join([str(tmp_path / "bin")])}
         (tmp_path / "bin").mkdir(exist_ok=True)
@@ -826,8 +877,9 @@ class McpCell:
     def prompt(self, text, log, cwd=None, allow=False, reader=None, mcp=False):
         self.prompts.append((text, mcp))
         self.evs, caps = self.logs.pop(0)
-        for i, c in enumerate(caps, 1):
-            (self.home / "captures" / ("%d.json" % i)).write_text(c, encoding="utf-8")
+        for folder, texts in (caps.items() if isinstance(caps, dict) else [("captures", caps)]):
+            for i, c in enumerate(texts, 1):
+                (self.home / folder / ("%d.json" % i)).write_text(c, encoding="utf-8")
         return 0, {}
 
     def fresh(self, name):
@@ -873,8 +925,50 @@ def test_m3_writes_the_redacted_payload(tmp_path):
     cell = McpCell("claude", tmp_path, [(claude_mcp((CLAUDE_PAGE, WANT, True, "onenote: usage")), caps)])
     (cell.home / "captures" / "9.json").write_text("{}", encoding="utf-8")  # an earlier prompt's: cleared
     assert lt.m3_capture(cell, tmp_path) == "pass"
-    out = json.loads((cell.home.parent / "M3-claude-current-clone-payload.json").read_text(encoding="utf-8"))
+    out = json.loads((cell.home.parent / "M3-claude-current-clone-PreToolUse-payload.json").read_text(encoding="utf-8"))
     assert out["tool_input"] == WANT and out["cwd"] == "<redacted>"
+    assert not list(cell.home.glob("captures/9.json"))
+
+
+def test_m3_hook_counted_from_earlier_prompts(tmp_path):
+    """Captures of other tools from earlier prompts in the cell show the hook fires: a missing page capture is
+    then the gate's failure; with none at all, the harness's."""
+    logs = [(claude_mcp((CLAUDE_PAGE, WANT, True, "")), [])] * 2
+    cell = McpCell("claude", tmp_path / "a", logs)
+    assert lt.m3_capture(cell, tmp_path) == \
+        "fail: the capture hook never fired in this cell (harness, not the gate) (1 try)"
+    cell = McpCell("claude", tmp_path / "b", logs)
+    (cell.home / "captures" / "1.json").write_text(claude_capture(tool="Skill", skill="onenote:reader"),
+                                                   encoding="utf-8")
+    assert lt.m3_capture(cell, tmp_path) == "fail: no PreToolUse for the plugin's MCP tool (gate) (1 try)"
+
+
+def test_m3_copilot_gate_and_native_evidence(tmp_path):
+    other = json.dumps({"tool_name": "report_intent", "tool_input": {}})
+    pascal = claude_capture(tool="onenote-page")
+    evs = copilot_mcp(("page", WANT, False, "onenote: usage"))
+    cell = McpCell("copilot", tmp_path / "a", [(evs, {"captures": [other, pascal],
+                                                      "captures-native": [copilot_capture(WANT)]})])
+    assert lt.m3_capture(cell, tmp_path) == "pass (native preToolUse: captured)"
+    names = sorted(f.name for f in cell.home.parent.glob("M3-*"))
+    assert names == ["M3-copilot-current-clone-PreToolUse-payload.json",
+                     "M3-copilot-current-clone-preToolUse-native-payload.json"]
+    # the native capture missing is recorded, not a gate; the PascalCase one missing fails
+    cell = McpCell("copilot", tmp_path / "b", [(evs, {"captures": [other, pascal], "captures-native": []})])
+    assert lt.m3_capture(cell, tmp_path) == \
+        "pass (native preToolUse: the capture hook never fired in this cell (harness, not the gate))"
+    cell = McpCell("copilot", tmp_path / "c", [(evs, {"captures": [other],
+                                                      "captures-native": [copilot_capture(WANT)]})])
+    assert lt.m3_capture(cell, tmp_path) == "fail: no PreToolUse for the plugin's MCP tool (gate) (1 try)"
+    assert [f.name for f in (tmp_path / "c" / "scratch").glob("M3-*")] == \
+        ["M3-copilot-current-clone-preToolUse-native-payload.json"]
+
+
+def test_m3_failed_payload_is_named_so(tmp_path):
+    changed = dict(WANT, walk="~/.cache/elsewhere.tsv")
+    cell = McpCell("claude", tmp_path, [(claude_mcp((CLAUDE_PAGE, WANT, True, "")), [claude_capture(**changed)])])
+    assert lt.m3_capture(cell, tmp_path).startswith("fail: the captured input doesn't hold")
+    assert [f.name for f in cell.home.parent.glob("M3-*")] == ["M3-claude-current-clone-PreToolUse-payload.FAILED.json"]
 
 
 def test_m3_unclean_payload_is_not_written(tmp_path):
