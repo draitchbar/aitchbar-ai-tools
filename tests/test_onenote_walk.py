@@ -23,6 +23,7 @@ SCRIPTS = REPO / "plugins" / "onenote" / "scripts"
 FIX = REPO / "tests" / "onenote"
 RICH = "0-rich!1-page"
 TRIPS = "Home > Archive > 2025 > Trips"
+CTL_NAME = "Ctl\x0b\x0c\x85\u2028\u2029\x1c\x1d\x1e end"
 
 
 def _load():
@@ -58,7 +59,9 @@ def state(tmp_path, monkeypatch):
 
 
 def extra_data():
-    """The fake account plus a section "A/B 50%" (Home) with two pages, and a second page in Møde."""
+    """The fake account plus a section "A/B 50%" (Home) with two pages, a section whose
+    name holds control and line-separator characters (Home) with one page, and a
+    second page in Møde."""
     d = build_data()
     d["sections"].append({"id": "s-slash", "displayName": "A/B 50%", "parentNotebook": "nb-home",
                           "parentSectionGroup": None, "lastModifiedDateTime": "2026-04-05T08:00:00Z"})
@@ -69,6 +72,11 @@ def extra_data():
     d["pages"].append({"id": "0-mode2!1-page", "title": "Monthly", "section": "s-mode",
                        "createdDateTime": "2026-02-03T09:00:00Z", "lastModifiedDateTime": "2026-02-03T09:00:00Z",
                        "content": "<html><body><p>Minutes</p></body></html>"})
+    d["sections"].append({"id": "s-ctl", "displayName": CTL_NAME, "parentNotebook": "nb-home",
+                          "parentSectionGroup": None, "lastModifiedDateTime": "2026-04-06T08:00:00Z"})
+    d["pages"].append({"id": "0-ctl!1-x", "title": "Ctl page", "section": "s-ctl",
+                       "createdDateTime": "2026-02-05T09:00:00Z", "lastModifiedDateTime": "2026-02-05T09:00:00Z",
+                       "content": "<html><body><p>Ctl body</p></body></html>"})
     return d
 
 
@@ -177,7 +185,8 @@ def test_whitespace_set():
 
 def test_rows_pinned(signed_in, cli, tmp_path):
     walk = tmp_path / "w" / "walk.tsv"
-    for argv in (["page", "--id", RICH], ["section-export", "--id", "s-mode"], ["section-export", "--id", "s-slash"]):
+    for argv in (["page", "--id", RICH], ["section-export", "--id", "s-mode"], ["section-export", "--id", "s-slash"],
+                 ["section-export", "--id", "s-ctl"]):
         rc, out, err = cli(*argv, "--out-dir", tmp_path / "o", "--walk", walk, "--no-attachments", "--no-images")
         assert rc == 0, err
     assert rows_of(walk) == pinned()[1]
@@ -201,6 +210,20 @@ def test_section_path_escaped(signed_in, cli, tmp_path):
     assert [r.split("\t")[1] for r in rows_of(walk)] == ["Home > A%2FB 50%25/0-slash1!1-x", "Home > A%2FB 50%25/0-slash2!1-x"]
     assert on.walk_path({"path": "N > 100%2F/x"}) == "N > 100%252F%2Fx"
 
+
+@pytest.mark.parametrize("char,escaped", [
+    ("\x00", "%00"), ("\t", "%09"), ("\n", "%0A"), ("\x0b", "%0B"), ("\x0c", "%0C"), ("\r", "%0D"),
+    ("\x1c", "%1C"), ("\x1d", "%1D"), ("\x1e", "%1E"), ("\x1f", "%1F"), ("\x7f", "%7F"), ("\x85", "%C2%85"),
+    ("\x9f", "%C2%9F"), ("\u2028", "%E2%80%A8"), ("\u2029", "%E2%80%A9"),
+])
+def test_section_path_controls_escaped(char, escaped):
+    """Control characters and line separators are written as %XX of their UTF-8 bytes, so a row stays one line."""
+    path = on.walk_path({"path": "N > a" + char + "b%/"})
+    assert path == "N > a" + escaped + "b%25%2F"
+    row = on.walk_row("0-x!1-y", {"path": "N > a" + char + "b"}, "unreadable")
+    assert len(row.splitlines()) == 1 and row.count("\t") == 2
+    for kept in ("\u00a0", "ø", "\u200b", " "):
+        assert on.walk_path({"path": kept}) == kept
 
 def test_rows_appended(signed_in, cli, tmp_path):
     walk = tmp_path / "walk.tsv"
@@ -256,7 +279,7 @@ def test_page_section_not_listed(signed_in, cli, tmp_path, monkeypatch):
     rc, out, err = cli("page", "--id", RICH, "--out-dir", tmp_path / "o", "--walk", walk)
     assert (rc, out) == (1, "")
     assert err == "onenote: page '%s': its section isn't in the section list, so no walk row was written.\n" % RICH
-    assert not walk.exists()
+    assert walk.read_bytes() == b""   # opened before anything was fetched, no row written
 
 
 def test_walk_out_root(signed_in, cli, state, tmp_path):
@@ -295,3 +318,51 @@ def test_usage_shows_walk():
     ]
     assert "Walk rows:" in on.__doc__ and "%25" in on.__doc__ and "unreadable" in on.__doc__
 
+
+def test_unwritable_walk_refused_first(signed_in, cli, tmp_path):
+    (tmp_path / "afile").write_bytes(b"")
+    walk = tmp_path / "afile" / "w.tsv"   # its folder can't be created
+    for argv in (["page", "--id", RICH], ["section-export", "--id", "s-trips"]):
+        rc, out, err = cli(*argv, "--out-dir", tmp_path / "o", "--walk", walk)
+        assert rc == 1 and out == "" and err.startswith("onenote: "), err
+    assert not signed_in.log
+    assert not (tmp_path / "o" / "Kitchen & Møde plan_0rich1page").exists()
+
+
+def test_walk_in_state_folder_refused(signed_in, cli, state, tmp_path):
+    for bad in (state, state / "w.tsv", state / "sub" / "w.tsv"):
+        for argv in (["page", "--id", RICH], ["section-export", "--id", "s-trips"]):
+            rc, out, err = cli(*argv, "--out-dir", tmp_path / "o", "--walk", bad)
+            assert (rc, err) == (1, "onenote: --walk '%s' is inside the reader's state folder.\n" % bad)
+    assert not signed_in.log
+    assert not (state / "w.tsv").exists() and not (state / "sub").exists()
+
+
+def test_rows_kept_when_interrupted(signed_in, cli, tmp_path, monkeypatch):
+    walk = tmp_path / "walk.tsv"
+    real, calls = on.export_page, []
+
+    def export(g, page_id, *a, **kw):
+        calls.append(page_id)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return real(g, page_id, *a, **kw)
+    monkeypatch.setattr(on, "export_page", export)
+    rc, out, err = cli("section-export", "--id", "s-mode", "--out-dir", tmp_path / "o", "--walk", walk)
+    assert (rc, out, err) == (130, "", "onenote: interrupted\n")
+    assert [r.split("\t")[0] for r in rows_of(walk)] == ["0-mode!1-page"]
+    assert rows_of(walk) == [r for r in pinned()[1] if r.startswith("0-mode!1-page\t")]
+
+
+def test_failed_page_bad_id_no_row(signed_in, cli, tmp_path):
+    signed_in.data["pages"].append({"id": "bad id", "title": "Odd", "section": "s-mode",
+                                    "createdDateTime": "2026-01-01T09:00:00Z", "lastModifiedDateTime": "2026-01-01T09:00:00Z",
+                                    "content": "<p>x</p>"})
+    walk = tmp_path / "walk.tsv"
+    rc, out, err = cli("section-export", "--id", "s-mode", "--out-dir", tmp_path / "o", "--walk", walk)
+    assert rc == 0, err
+    j = json.loads(out)
+    assert j["failed"] == 1 and j["pages"][0]["id"] == "bad id" and "error" in j["pages"][0]
+    rows = rows_of(walk)
+    assert [r.split("\t")[0] for r in rows] == ["0-mode!1-page", "0-mode2!1-page"]
+    assert "None" not in walk.read_text(encoding="utf-8") and "bad id" not in walk.read_text(encoding="utf-8")
