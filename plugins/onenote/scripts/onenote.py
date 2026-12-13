@@ -58,18 +58,21 @@ text, UTF-8, with every whitespace character removed: the fixed set
 NET_WS_CHARS (Unicode's White_Space, the set the page text format trims), so
 an edit that only moves whitespace keeps the hash, and the hash doesn't
 depend on the Python version. A page that section-export lists as failed gets
-"unreadable" in place of the hash, and so does a page whose page.txt can't be
-read back although the JSON counts it as done; a failed page whose id isn't
-one this reader prints gets no row. If section-export stops part way (an
-error or an interrupt), the rows of the pages read so far are still written.
-page looks its section up in the section list (one more listing), so a
-listing error stops the call, and checks it before the export: a page whose
-section isn't listed is refused with nothing fetched or written for it. That
-listing is made once per page call, so reading a large section page by page
-with --walk lists the sections once per page; section-export lists them once. The walk file must not lie in the reader's
-state folder, must not exist as anything but a regular file and, with out_root set, must lie below out_root, as --out-dir
-must; its folder is created and the file opened for appending before
-anything is fetched, so an unwritable walk file is refused first.
+"unreadable" in place of the hash, and so, in section-export, does a page
+whose page.txt can't be read back although the JSON counts it as done (in
+page that is an error, with no row); a failed page whose id isn't one this
+reader prints gets no row. If section-export stops part way (an error or an
+interrupt), the rows of the pages read so far are still written. page looks
+its section up in the section list (one more listing), so a listing error
+stops the call, and checks it before the export: a page whose section isn't
+listed is refused with nothing fetched or written for it. That listing is
+made once per page call, so reading a large section page by page with
+--walk lists the sections once per page; section-export lists them once.
+The walk file must not lie in the reader's state folder, must not exist as
+anything but a regular file and, with out_root set, must lie below
+out_root, as --out-dir must; its folder is created and the file opened for
+appending before anything is fetched, so an unwritable walk file is
+refused first.
 
 Standard library only, 3.9+.
 """
