@@ -35,15 +35,15 @@ Run every command exactly as `{onenote} <command> [options]`, one command per ca
 
 `status` prints `{account, source, signedIn, grantedScope, write, notebookCount, working}`. `account` is `personal` or `work` (set on this machine by the user, never by a command). `write` must be `false`.
 
-If not signed in, or `working` is false with a sign-in or refresh error:
+**Through the MCP tools** there is no sign-in tool, and `status` adds `signinCommand`. If not signed in, give the user that line verbatim to run in their own terminal (on Windows in PowerShell 7, never cmd.exe; elsewhere in bash), then call `status` again when they say they have signed in. If it is `null`, point them to the setup guide.
+
+**Through the shell call:** if not signed in, or `working` is false with a sign-in or refresh error:
 1. Run `{onenote} signin --device --start`. It prints a URL and a code and returns at once. Give the user both, verbatim, at once. If `--start` is refused (device code blocked, as work tenants often do), go to step 4 with `signin --browser`, and never start `--wait`.
 2. Start `{onenote} signin --device --wait` in the background (Claude Code: `run_in_background: true`; Copilot CLI: shell `mode: "async"`, keep the `shellId`). Never run `--wait` in the foreground. It finishes when the user has signed in (the code lasts about 15 minutes).
 3. When notified, or told the user signed in, read that background command's output (Copilot CLI: by `shellId` with `read_bash` or `read_powershell`), then run `{onenote} status`.
 4. **Terminal fallback:** if you can't run a command in the background, the background shell is gone, or reading it fails, start no second `--wait`. Ask the user to run, in their own terminal, the line that the header's "Sign-in in the user's own terminal:" line names, in the shell it names: on Windows the PowerShell line in PowerShell 7 (never cmd.exe), even when you use the Bash tool; on Linux the bash line in bash. Follow it with `signin --device`, or, after a refused `--start`, `signin --browser` (it opens their browser and waits). Then run `{onenote} status`.
 
 Sign-in commands always ask for permission; that's intended.
-
-**Through the MCP tools** there is no sign-in tool, and `status` adds `signinCommand`. If not signed in, give the user that line verbatim to run in their own terminal (on Windows in PowerShell 7, never cmd.exe; elsewhere in bash), then call `status` again when they say they have signed in. If it is `null`, point them to the setup guide.
 
 ## Commands (compact JSON on stdout)
 
@@ -71,8 +71,8 @@ Every read is fresh, and `files/` is emptied and refilled on each download.
 ## Rules
 
 - **Text first, files when needed:** use `page … --no-attachments --no-images` to read, look at the `[file: …]` and `[image]` markers in `page.txt`, and ask the user before downloading many or large files with `files`.
-- **Output location:** always pass `--out-dir`. Use this session's scratch folder (your client's scratchpad if it has one, else a new folder under the system's temp folder) unless the user (or a wiki source contract) names a folder. If the machine's config sets `out_root`, the folder must lie below it, and the reader refuses anything else; don't work around it. Through the MCP tools, `out_dir` and `walk` must lie below out_root (the config's, else `~/.cache`), so there use a new folder below it (or one the user names below it); the server refuses anything else.
-- **Long runs:** `section-export` on a big section can exceed the shell tool's timeout. Run it in the background: in Claude Code with `run_in_background: true`; in Copilot CLI with shell `mode: "async"`, keep the `shellId` and read the output with `read_bash` or `read_powershell`.
+- **Output location:** always pass `--out-dir`. Use this session's scratch folder (your client's scratchpad if it has one, else a new folder under the system's temp folder) unless the user (or the caller) names a folder. If the machine's config sets `out_root`, the folder must lie below it, and the reader refuses anything else; don't work around it. Through the MCP tools, `out_dir` and `walk` must lie below out_root (the config's, else `~/.cache`), so there use a new folder below it (or one the user names below it); the server refuses anything else.
+- **Long runs:** `section-export` on a big section can exceed the shell tool's timeout. Run it in the background: in Claude Code with `run_in_background: true`; in Copilot CLI with shell `mode: "async"`, keep the `shellId` and read the output with `read_bash` or `read_powershell`. Through the MCP tools, read a big section page by page.
 - **Full-text search:** none server-side. Export the section(s) as text and search the `page.txt` files.
 - **Secrets:** never read, print or copy anything in the reader's state folder (`~/.config/onenote-graph/` on Linux/macOS, `%LOCALAPPDATA%\onenote-graph\` on Windows), and never print `ONENOTE_ACCESS_TOKEN`.
 - **What's visible:** only notebooks the account owns; notebooks shared *with* the user aren't returned by Graph. Ink isn't exported; embedded videos appear as links.

@@ -92,8 +92,8 @@ and one skill text. The call line differs from wiki-tools' on purpose (A1.3).
    - **onenote (built, 2026-12-13):** a caller binds the plugin's MCP server, key `onenote`; tool names = the command
      words (Claude Code `mcp__plugin_onenote_onenote__<command>`, Copilot CLI `onenote-<command>`), inputs = the
      options in snake_case, results = the CLI's output. Read commands only, never sign-in. No script path and no shell
-     call into the plugin folder; works in both clients on both install routes (live gate passed on Windows; Linux
-     pending). The plugin's README, "MCP tools", is the reference.
+     call into the plugin folder; the server starts and answers `status` in both clients on both install routes
+     (live gate M1-M3, Windows; Linux pending). The plugin's README, "MCP tools", is the reference.
    - **proton (planned, not built):** `{wiki} sources reader <key> <command>` (wiki-tools
      `docs/plans/copilot-readers.md`, steps O and P, after J and T). It will start a `.py` entry as
      `<wiki.py's own interpreter> -I -S -X utf8 <script>` with arguments as a list, or a `.sh` entry through

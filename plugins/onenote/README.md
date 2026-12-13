@@ -85,7 +85,7 @@ copies of the folder and stray reads, not a process running as you. The controls
 
 - the token can only read notes (`Notes.Read`, checked on every use),
 - the reader only sends GET requests, only to `graph.microsoft.com`,
-- the client asks before any command that isn't approved (sign-in always asks; Copilot CLI asks for every shell call, [setup step 5](docs/setup.md#5-permissions-recommended), and once per MCP tool),
+- the client asks before any command that isn't approved (sign-in always asks; Copilot CLI asks for every shell call, [setup step 5](docs/setup.md#5-permissions-recommended), and before it uses an MCP tool unless the tool is allowed),
 - you can revoke access at any time (below).
 
 The `deny` rules in [setup step 5](docs/setup.md#5-permissions-recommended), which also pre-approve the read
@@ -127,17 +127,17 @@ a caller can keep per-page state as hashes:
   its folder is created. It is opened before anything is fetched, so an unwritable file is refused first. The
   commands print the same JSON with or without `--walk`.
 - **Section path:** the section list's spelling (`Notebook > [Group > …] > Section`, as `sections` prints it, never the
-  argument you passed), with `%` written `%25`, then `/` written `%2F`, then every C0 or C1 control character and
-  U+2028/U+2029 written as its UTF-8 bytes in `%XX` form, so a row stays one line.
+  argument you passed), with `%` written `%25`, then `/` written `%2F`, then every C0 control character, U+007F, every C1 control
+  character and U+2028/U+2029 written as its UTF-8 bytes in `%XX` form, so a row stays one line.
 - **Hash:** SHA-256 of the page's `page.txt` text, UTF-8, with every character of a fixed set removed: U+0009 to
   U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and U+3000. These are the 25
   code points of Unicode's White_Space property (`NET_WS_CHARS` in `onenote.py`, the set the page text format trims),
   fixed, so the hash doesn't depend on the Python version. An edit that only moves whitespace keeps the hash.
-- **`unreadable`** in place of the hash: a page that `section-export` lists as failed, or whose `page.txt` can't be
+- **`unreadable`** in place of the hash: in `section-export`, a page listed as failed, or whose `page.txt` can't be
   read back. A failed page whose id isn't one the reader prints gets no row.
 - **`section-export`** writes its rows in listing order once the loop ends; if it stops part way (an error or an
   interrupt), the rows of the pages read so far are still written.
-- **`page`** looks its section up in the section list (one more request), so one page gives the same row from both
+- **`page`** looks its section up in the section list (one more listing of the sections), so one page gives the same row from both
   commands. If its section isn't in the list, the page is still read but no row is written, and the command fails.
 - **Where:** the walk file must not lie in the reader's state folder, and with `out_root` set it must lie below
   `out_root`, as `--out-dir` must.
@@ -178,8 +178,8 @@ key `onenote`, whose tools are the reader's read commands:
   [session header](#session-header) would offer no command. The command's own `status` doesn't have it.
 - **Large results:** `pages` and `sections` carry `_meta["anthropic/maxResultSizeChars"]` (500,000), so Claude Code
   returns a long listing inline instead of saving it to a file.
-- **Approval:** Copilot CLI asks once per MCP tool. Its default MCP call timeout is 30 seconds, so there a large
-  `section-export` may time out: read such a section page by page.
+- **Approval:** Copilot CLI asks before it uses an MCP tool, unless the tool is allowed (not live-checked).
+- **Long calls:** a client may time out a long MCP call; read a large section page by page.
 
 Tested live: the MCP gate in [docs/live-tests.md](../../docs/live-tests.md) (M1-M3: the server listed, `status`
 through MCP, a `PreToolUse` hook that sees the call's inputs) passed on Windows for Claude Code 2.1.346 and for Copilot

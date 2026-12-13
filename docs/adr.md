@@ -12,9 +12,7 @@ Each entry: the decision, why, the alternatives turned down, and what it costs.
 - **From a local clone:** the clone added as a directory marketplace, updated with `git pull`.
 - **In Copilot CLI:** from GitHub, `copilot plugin marketplace add draitchbar/aitchbar-ai-tools`, then `copilot plugin install <plugin>@aitchbar-ai-tools` (installed under `~/.copilot/installed-plugins/`); from a clone, `copilot plugin marketplace add <clone path>`, which loads the plugin live from the clone.
 
-A plugin therefore never assumes where it's installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, and scripts relative to themselves; a reader skill gets its call line from the plugin's own SessionStart header, in both clients (entry 13). Its README gives both routes.
-
-**MCP config (2026-12-13).** A plugin that offers MCP tools ships **one** `.mcp.json` at its root, which both clients read. The plugin root is passed in `args` through `${CLAUDE_PLUGIN_ROOT}`, never in `command`. So far `onenote` ships one (entry 13).
+A plugin therefore never assumes where it's installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, and scripts relative to themselves; a reader skill gets its call line from the plugin's own SessionStart header, in both clients (entry 13). Its README gives both routes. Since 2026-12-13, a plugin that offers MCP tools ships **one** `.mcp.json` at its root, which both clients read, with the plugin root passed in `args` through `${CLAUDE_PLUGIN_ROOT}`, never in `command`; so far `onenote` ships one (entry 13).
 
 **Why.**
 - **GitHub:** the usual route for anyone, and no clone to keep.
@@ -58,7 +56,7 @@ A plugin therefore never assumes where it's installed. Hooks find its files thro
 - A version gate inside each reader for the direct launch: a refusal outside the supported interface, for no write risk.
 - For the MCP server (2026-12-13): `python3` or `py -3` as its command (no one name for both OSes in one config); the `.sh` launcher (it needs bash, which Copilot CLI on Windows doesn't assume); the `mcp` SDK (a dependency).
 
-**Cost.** CI runs the latest Python 3 only, plus PowerShell 7 on Windows (since 2026-12-05), so nothing checks the stated 3.9 minimum; that was accepted. Starting the launcher costs about 0.1–0.3 s per call on Windows. The MCP tools need uv, one more prerequisite, and its first start may download a Python (network, a slow first start). Under uv the server runs without `-I`, so `PYTHONPATH` and the user site apply to it.
+**Cost.** CI runs the latest Python 3 only, plus PowerShell 7 on Windows (since 2026-12-05), so nothing checks the stated 3.9 minimum; that was accepted. Starting the launcher costs about 0.1–0.3 s per call on Windows. The MCP tools need uv, one more prerequisite, and its first start may download a Python (network, a slow first start). Under uv the server runs without `-I`, so `PYTHONPATH` applies to it and the user site may.
 
 ## 4. Readers are read-only through guardrails, not a security boundary
 *2026-11-07 (Proton), 2026-11-29 (OneNote), 2026-12-04 (Google).*
@@ -220,9 +218,9 @@ The conventions are shared as documentation and tests, not code (entry 2).
 
 **Why.** The owner uses both. MCP (2026-12-13) gives a caller and a model the same named tools in both clients and on both OSes, with no shell call into a plugin folder and no quoting rule, and each client's `PreToolUse` hook sees a call's inputs.
 
-**Turned down** (2026-12-13). MCP as the only route: it would make uv a prerequisite for every use and drop the skill's route that works today.
+**Turned down.** (2026-12-13) MCP as the only route: it would make uv a prerequisite for every use and drop the skill's route that works today.
 
-**Cost.** Copilot lets a call through when a hook times out, so a guard must stay fast. Not met yet: `proton`'s reader has no PowerShell line on Windows (its guard and session header run on both OSes). Copilot support is untested until a live run on Copilot. `misc` meets this since 2026-12-06, live-checked on Copilot 1.0.117 and 1.0.121 (Windows, Linux), both routes. The MCP route (2026-12-13) needs uv (entry 3), and Copilot asks once per MCP tool; its live gate passed on Windows (Claude Code 2.1.346, Copilot 1.0.117 and 1.0.125, both routes), Linux pending.
+**Cost.** Copilot lets a call through when a hook times out, so a guard must stay fast. Not met yet: `proton`'s reader has no PowerShell line on Windows (its guard and session header run on both OSes). Copilot support is untested until a live run on Copilot. `misc` meets this since 2026-12-06, live-checked on Copilot 1.0.117 and 1.0.121 (Windows, Linux), both routes. The MCP route (2026-12-13) needs uv (entry 3); its live gate passed on Windows (Claude Code 2.1.346, Copilot 1.0.117 and 1.0.125, both routes), Linux pending.
 
 ## 14. Two coding agents, one set of rules
 *2026-12-05.*

@@ -112,6 +112,9 @@ def test_skill_sign_in_steps():
                  "on Windows the PowerShell line in PowerShell 7 (never cmd.exe), even when you use the Bash tool"):
         assert step in b
     assert b.index("--device --start") < b.index("--device --wait") < b.index("Terminal fallback")
+    # Through the MCP tools: no sign-in tool; the user runs status's signinCommand.
+    assert "**Through the MCP tools** there is no sign-in tool, and `status` adds `signinCommand`." in b
+    assert b.index("there is no sign-in tool") < b.index("**Through the shell call:**") < b.index("--device --start")
 
 
 def test_skill_has_wiki_section():

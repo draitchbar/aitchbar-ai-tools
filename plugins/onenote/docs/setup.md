@@ -77,7 +77,7 @@ Four routes: Claude Code or Copilot CLI, from GitHub or from a clone. Restart th
 
 In Claude Code, choose **user scope** so every project can use it, then run `/reload-plugins`.
 
-**From a clone** (to try a change, or when a wiki calls the reader from the clone). Clone it somewhere permanent;
+**From a clone** (to try a change, or for a caller that calls the clone's launcher by path). Clone it somewhere permanent;
 the commands below use `~/src/aitchbar-ai-tools` (in Git Bash, `~` is your Windows user folder).
 
 ```bash
@@ -175,10 +175,10 @@ Add `out_root` to `config.json` (create the file with just this key for a person
 in one folder:
 
 ```json
-{ "out_root": "/home/<you>/.cache/wiki-sources" }
+{ "out_root": "/home/<you>/.cache/onenote" }
 ```
 
-On Windows write it with forward slashes, e.g. `"C:/Users/<you>/.cache/wiki-sources"`. Every `--out-dir` must then
+On Windows write it with forward slashes, e.g. `"C:/Users/<you>/.cache/onenote"`. Every `--out-dir` must then
 resolve to a folder below it (symbolic links resolved), or the command is refused before anything is fetched. So must
 a `--walk` file.
 
@@ -247,8 +247,8 @@ new terminal.
 ## 5. Permissions (recommended)
 
 **Claude Code.** While the skill is in use, its read commands are pre-approved by the skill itself, and sign-in and sign-out always
-ask. To keep Claude away from the token folder, and to pre-approve the read commands for wikis (which call the reader
-from the clone), add this to your Claude Code user settings: `~/.claude/settings.json` on Linux,
+ask. To keep Claude away from the token folder, and to pre-approve the read commands for a caller that calls the
+clone's launcher by path, add this to your Claude Code user settings: `~/.claude/settings.json` on Linux,
 `%USERPROFILE%\.claude\settings.json` on Windows. Merge it into any `permissions` you already have:
 
 ```json
@@ -275,7 +275,7 @@ from the clone), add this to your Claude Code user settings: `~/.claude/settings
 }
 ```
 
-These rules are for wikis, which call the clone's launcher unquoted. With a GitHub install, the skill's own `allowed-tools` pre-approve the reads while the skill is in use. Don't allowlist `signin` or `signout`. The deny rules guard against accidents; they aren't a security boundary (see
+These rules are for a caller that calls the clone's launcher by path, unquoted; a caller that binds the MCP tools needs none of these rules. With a GitHub install, the skill's own `allowed-tools` pre-approve the reads while the skill is in use. Don't allowlist `signin` or `signout`. The deny rules guard against accidents; they aren't a security boundary (see
 the README's threat model).
 
 **Copilot CLI** asks before each call; answering "yes" approves that one call. Per Copilot's documentation (to be confirmed in the live run), its session approval and
