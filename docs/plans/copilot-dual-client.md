@@ -633,7 +633,8 @@ cell and `ONENOTE_ACCESS_TOKEN` is unset.
 |---|---|---|
 | R1 | Discovery | `onenote:reader` listed |
 | R2 | Header (scripted in Claude; by hand in Copilot; after `/compact` and `--resume` by hand in both) | exactly one OneNote header, equal to the loaded folder's `session_start.py` output for this OS |
-| R3 | Offline `status`, signed out | the header's line for the agent's shell runs; JSON `signedIn:false`, rc 0 |
+| R3 | Offline `status`, signed out, the skill named in the prompt | the header's line for the agent's shell runs; JSON `signedIn:false`, rc 0 |
+| R4 | R3 without the skill named | recorded: whether the model loads `onenote:reader` on its own |
 | F1 | Hook failures, each in a fresh session from a scratch copy: `session_start.py` raises (scripted); no interpreter; prints `not json`; sleeps past the timeout; `disableAllHooks` | no header, the session starts, the skill stops with the setup pointer and runs no reader |
 | F2 | Windows: (a) pwsh 7.3+: the check passes, then `argv_echo.py` with the 3.6 values via the model; (b) agent shell `Legacy`; (c) hook shell `Legacy`, agent shell normal | (a) byte-equal; (b) the skill stops with the terminal line; (c) the reader runs |
 | F3 | Async lifetime: a 16-minute async shell command, an unrelated question, then read it by `shellId` | mode selector (O8) |
@@ -648,7 +649,7 @@ cell and `ONENOTE_ACCESS_TOKEN` is unset.
 
 Gate: the 3.7 source check and R1-R3 in every cell (Copilot floor and current, Claude; GitHub and clone; Windows and
 Linux); F1, F2, F4, F5, F7 and F8 on Copilot floor and current, clone route, both OSes, and Claude once per OS; F7
-also once per claimed lane on the GitHub route; S1 on Windows; W0; F3, F6, F9, S2, L15 recorded.
+also once per claimed lane on the GitHub route; S1 on Windows; W0; R4, F3, F6, F9, S2, L15 recorded.
 
 ### 4.3 proton
 

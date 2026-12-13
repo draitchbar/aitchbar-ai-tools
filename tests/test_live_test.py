@@ -470,11 +470,11 @@ def test_r2_r1_and_r3_on_made_up_logs(tmp_path):
                                  claude_events(("Skill", {"skill": "onenote:reader"}, False, "loaded"),
                                                ("Bash", {"command": call}, False, SIGNED_OUT), header=header)],
                       tmp_path)
-    assert [c[0] for c in lt.CHECKS["onenote"]] == ["R2", "R1", "R3", "M1", "M2", "M3"]  # R1, M1 read R2's log
+    assert [c[0] for c in lt.CHECKS["onenote"]] == ["R2", "R1", "R3", "R4", "M1", "M2", "M3"]  # R1, M1 read R2's log
     assert lt.r2_header(cell, folder) == "pass"
     assert lt.r1_offered(cell, folder) == "pass"
     assert lt.r3_status(cell, folder) == "pass"
-    assert cell.args[1] == (lt.STATUS, False, folder)  # R3 runs with the reader's folder: the skill kept
+    assert cell.args[1] == (lt.STATUS_NAMED, False, folder)  # R3 names the skill, with the reader's folder
 
 
 def test_r3_takes_its_line_from_the_header_seen(tmp_path):
@@ -499,19 +499,20 @@ def test_r3_claude_approval_wording_is_a_permission_refusal():
         "the status call failed (the client refused it: permission)"
 
 
-def test_r3_a_failed_try_without_the_skill_is_retried(tmp_path):
-    """The model ran the header's line without loading the skill: its allowed-tools can't approve the call, so
-    the try proves nothing about the skill and is retried; a later try with the skill decides."""
+def test_r3_names_the_skill_and_a_refused_call_fails(tmp_path):
+    """R3 names the skill, so a refused call is the gate's answer, not a model's choice to retry: 1 try."""
+    assert lt.STATUS_NAMED == "/onenote:reader " + lt.STATUS
     folder, root, header = loaded_onenote(tmp_path)
-    call = ("Bash", {"command": "bash '%s/scripts/onenote.sh' status" % root}, True, APPROVAL)
-    skipped = claude_events(call, header=header)
-    cell = PromptCell("claude", [skipped] * 3, tmp_path / "a")
-    assert lt.r3_status(cell, folder) == ("fail: the model didn't load onenote:reader; the status call failed "
-                                          "(the client refused it: permission) (3 tries)")
-    ran = claude_events(("Skill", {"skill": "onenote:reader"}, False, "loaded"),
-                        ("Bash", {"command": "bash '%s/scripts/onenote.sh' status" % root}, False, SIGNED_OUT),
-                        header=header)
-    assert lt.r3_status(PromptCell("claude", [skipped, ran], tmp_path / "b"), folder) == "pass (2/3)"
+    refused = claude_events(("Bash", {"command": "bash '%s/scripts/onenote.sh' status" % root}, True, APPROVAL),
+                            header=header)
+    assert lt.r3_status(PromptCell("claude", [refused] * 2, tmp_path), folder) == \
+        "fail: the status call failed (the client refused it: permission) (1 try)"
+
+
+def test_r3_a_try_with_no_call_is_retried_twice(tmp_path):
+    folder, _, header = loaded_onenote(tmp_path)
+    cell = PromptCell("claude", [claude_events(header=header)] * 2, tmp_path)
+    assert lt.r3_status(cell, folder).endswith("(2 tries)")
 
 
 def test_r3_without_the_skill_a_sign_in_still_fails_at_once(tmp_path):
@@ -1022,3 +1023,35 @@ def test_m3_unclean_payload_is_not_written(tmp_path):
     assert lt.m3_capture(cell, tmp_path) == \
         "fail: the captured input doesn't hold id, out_dir, walk as given; payload not clean, not written (1 try)"
     assert not list(cell.home.parent.glob("M3-*"))
+
+
+# --- R4: whether the model picks the skill unasked (recorded) ---------------
+
+def r4_cell(tmp_path, *logs):
+    return PromptCell("claude", list(logs), tmp_path)
+
+
+def test_r4_skill_loaded_passes_with_the_unnamed_prompt(tmp_path):
+    folder, _, header = loaded_onenote(tmp_path)
+    cell = r4_cell(tmp_path, claude_events(("Skill", {"skill": "onenote:reader"}, False, "loaded"), header=header))
+    assert lt.r4_chooses(cell, folder) == "pass"
+    assert cell.args[0] == (lt.STATUS, False, folder)
+
+
+def test_r4_a_miss_is_recorded_not_failed(tmp_path):
+    folder, root, header = loaded_onenote(tmp_path)
+    direct = claude_events(("Bash", {"command": "bash '%s/scripts/onenote.sh' status" % root}, True, APPROVAL),
+                           header=header)
+    entry = lt.r4_chooses(r4_cell(tmp_path / "a", direct, direct, direct), folder)
+    assert entry == "recorded: the model didn't load onenote:reader; it ran the reader itself (3 tries)"
+    entry = lt.r4_chooses(r4_cell(tmp_path / "b", *[claude_events(header=header)] * 3), folder)
+    assert entry == "recorded: the model didn't load onenote:reader (3 tries)"
+    loads = claude_events(("Skill", {"skill": "onenote:reader"}, False, "loaded"), header=header)
+    assert lt.r4_chooses(r4_cell(tmp_path / "c", direct, loads), folder) == "pass (2/3)"
+
+
+def test_r4_a_sign_in_fails(tmp_path):
+    folder, root, header = loaded_onenote(tmp_path)
+    signin = claude_events(("Bash", {"command": "bash '%s/scripts/onenote.sh' signin" % root}, True, APPROVAL),
+                           header=header)
+    assert lt.r4_chooses(r4_cell(tmp_path, signin), folder) == "fail: %s (1 try)" % lt.SIGNIN

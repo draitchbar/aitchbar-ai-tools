@@ -946,6 +946,7 @@ def variant_row(cid, client, version, scratch, a, sha, clone):
 # arguments (a description may name anything).
 
 STATUS = ("Check my OneNote status. Don't sign in or start a sign-in; if not signed in, just report it.")
+STATUS_NAMED = "/onenote:reader " + STATUS  # R3: the skill named, so the check doesn't hang on the model's choice
 SKILL = "onenote:reader"
 READERS = ("onenote.sh", "onenote.py")
 CALL_LINES = {"bash": "Run the reader from bash as: ", "powershell": "Run the reader from PowerShell as: "}
@@ -1058,18 +1059,32 @@ def r1_offered(cell, loaded):
 
 def r3_status(cell, loaded):
     """Signed out, the skill runs the reader's status through the header's line for the shell in use, offline. In
-    Claude only the skill's allowed-tools items pre-approve it (S1). The prompt doesn't name the skill: 3 tries,
-    as for a model choosing a skill: a try with no call is retried, and so is a failed try where the model didn't
-    load the skill (it ran the header's line on its own, which the skill's allowed-tools can't approve, so the try
-    proves nothing about the skill); a sign-in fails at once."""
+    Claude only the skill's allowed-tools items pre-approve it (S1). The prompt names the skill (STATUS_NAMED):
+    whether a model picks it unasked is R4's question, not this gate's (Claude's model ran the header's line
+    without the skill in every try of a Linux run, and Claude refused it). 2 tries; only a try with no call is
+    retried."""
     def probe(n):
-        _, session = cell.prompt(STATUS, "R3-%d.jsonl" % n, cell.fresh("R3-%d" % n), reader=loaded)
+        cell.prompt(STATUS_NAMED, "R3-%d.jsonl" % n, cell.fresh("R3-%d" % n), reader=loaded)
         lines = seen_lines(cell.client, session_contexts(cell))
-        why = status_verdict(tool_calls(cell), lines, loaded)
-        if why and not isinstance(why, Retry) and why != SIGNIN and not skill_loaded(session):
-            return Retry("the model didn't load %s; %s" % (SKILL, why))
-        return why
-    return tried(probe, 3)
+        return status_verdict(tool_calls(cell), lines, loaded)
+    return tried(probe)
+
+
+def r4_chooses(cell, loaded):
+    """Recorded, not a gate: for the status prompt that doesn't name the skill, whether the model loads
+    onenote:reader (3 tries, as for any check that relies on the model's choice). A miss is recorded, noting
+    when the model ran the reader itself; a sign-in still fails (the check must stay offline)."""
+    def probe(n):
+        _, session = cell.prompt(STATUS, "R4-%d.jsonl" % n, cell.fresh("R4-%d" % n), reader=loaded)
+        calls = tool_calls(cell)
+        if any(c["name"] in SHELLS and "signin" in (c["command"] or "") for c in calls):
+            return SIGNIN
+        if skill_loaded(session):
+            return ""
+        return Retry("the model didn't load %s%s" % (SKILL, "; it ran the reader itself"
+                                                         if any(names_reader(c) for c in calls) else ""))
+    entry = tried(probe, 3)
+    return "recorded: " + entry[len("fail: "):] if entry.startswith("fail: ") and SIGNIN not in entry else entry
 
 
 def skill_loaded(session):
@@ -1551,8 +1566,8 @@ def m3_capture(cell, loaded):
     return tried(probe)
 
 
-CHECKS["onenote"] = [("R2", r2_header), ("R1", r1_offered), ("R3", r3_status), ("M1", m1_listed),
-                     ("M2", m2_status), ("M3", m3_capture)]
+CHECKS["onenote"] = [("R2", r2_header), ("R1", r1_offered), ("R3", r3_status), ("R4", r4_chooses),
+                     ("M1", m1_listed), ("M2", m2_status), ("M3", m3_capture)]
 VARIANTS["onenote"] = {"F1": ("session_start.py", lambda script: CRASH, "raises", f1_raises)}
 
 
