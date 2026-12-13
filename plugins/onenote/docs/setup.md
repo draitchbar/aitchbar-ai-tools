@@ -52,6 +52,14 @@ Claude nor a wiki can switch it.
 - **Copilot CLI:** 1.0.117 or later. On Linux, bash. On Windows, **PowerShell 7.3 or later** with the default
   argument passing (`$PSNativeCommandArgumentPassing` is `Windows` or `Standard`, not `Legacy`); Windows PowerShell
   5.1 isn't supported. Copilot CLI has only PowerShell there.
+- **uv, for the MCP tools only** ([README](../README.md#mcp-tools)). The skill and the commands don't need it. The
+  client starts the plugin's MCP server itself, through uv, at the start of a session; uv finds a Python 3.9 or later
+  for it, and downloads one the first time if it finds none. Install it as uv's
+  [installation guide](https://docs.astral.sh/uv/getting-started/installation/) says, then reopen the terminal and the
+  client, and check `uv --version`:
+  - Windows, in PowerShell: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`, or
+    `winget install --id=astral-sh.uv -e`.
+  - Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`.
 - **git**, to clone this repo (only for the clone routes).
 - For a work account: permission to register an app in your tenant, or an admin who does it for you.
 
@@ -69,7 +77,7 @@ Four routes: Claude Code or Copilot CLI, from GitHub or from a clone. Restart th
 
 In Claude Code, choose **user scope** so every project can use it, then run `/reload-plugins`.
 
-**From a clone** (to try a change, or when a wiki calls the reader from the clone). Clone it somewhere permanent;
+**From a clone** (to try a change, or for a caller that calls the clone's launcher by path). Clone it somewhere permanent;
 the commands below use `~/src/aitchbar-ai-tools` (in Git Bash, `~` is your Windows user folder).
 
 ```bash
@@ -167,11 +175,15 @@ Add `out_root` to `config.json` (create the file with just this key for a person
 in one folder:
 
 ```json
-{ "out_root": "/home/<you>/.cache/wiki-sources" }
+{ "out_root": "/home/<you>/.cache/onenote" }
 ```
 
-On Windows write it with forward slashes, e.g. `"C:/Users/<you>/.cache/wiki-sources"`. Every `--out-dir` must then
-resolve to a folder below it (symbolic links resolved), or the command is refused before anything is fetched.
+On Windows write it with forward slashes, e.g. `"C:/Users/<you>/.cache/onenote"`. Every `--out-dir` must then
+resolve to a folder below it (symbolic links resolved), or the command is refused before anything is fetched. So must
+a `--walk` file.
+
+Through the MCP tools, `out_dir` and `walk` must always lie below out_root: this `out_root`, or, when it isn't set,
+`~/.cache` (`%USERPROFILE%\.cache` on Windows).
 
 ## 3. Sign in
 
@@ -223,11 +235,20 @@ A working setup prints something like:
 On Windows in PowerShell 7 the same call is `py -3 -I -S -X utf8 '<plugin folder>/scripts/onenote.py' status`. Then try
 `notebooks` or `sections` the same way, or ask the agent *"list my OneNote sections"*.
 
+**The MCP server** (needs [uv](#prerequisites)): the client starts it, so check it from the client after a restart.
+- **Claude Code:** `/mcp` lists the plugin's `onenote` server as connected, with its nine tools (or, outside a
+  session, `claude mcp list`).
+- **Copilot CLI:** `/mcp` in a session, or `copilot mcp list` (and `copilot mcp get onenote`) in a terminal, shows the
+  `onenote` server.
+
+Then ask *"check my OneNote status with the onenote MCP tool"*. If the server doesn't start, check `uv --version` in a
+new terminal.
+
 ## 5. Permissions (recommended)
 
 **Claude Code.** While the skill is in use, its read commands are pre-approved by the skill itself, and sign-in and sign-out always
-ask. To keep Claude away from the token folder, and to pre-approve the read commands for wikis (which call the reader
-from the clone), add this to your Claude Code user settings: `~/.claude/settings.json` on Linux,
+ask. To keep Claude away from the token folder, and to pre-approve the read commands for a caller that calls the
+clone's launcher by path, add this to your Claude Code user settings: `~/.claude/settings.json` on Linux,
 `%USERPROFILE%\.claude\settings.json` on Windows. Merge it into any `permissions` you already have:
 
 ```json
@@ -254,7 +275,7 @@ from the clone), add this to your Claude Code user settings: `~/.claude/settings
 }
 ```
 
-These rules are for wikis, which call the clone's launcher unquoted. With a GitHub install, the skill's own `allowed-tools` pre-approve the reads while the skill is in use. Don't allowlist `signin` or `signout`. The deny rules guard against accidents; they aren't a security boundary (see
+These rules are for a caller that calls the clone's launcher by path, unquoted; a caller that binds the MCP tools needs none of these rules. With a GitHub install, the skill's own `allowed-tools` pre-approve the reads while the skill is in use. Don't allowlist `signin` or `signout`. The deny rules guard against accidents; they aren't a security boundary (see
 the README's threat model).
 
 **Copilot CLI** asks before each call; answering "yes" approves that one call. Per Copilot's documentation (to be confirmed in the live run), its session approval and
@@ -297,7 +318,7 @@ Until you sign in again, the reader refuses the old sign-in ("the cached sign-in
 | Browser sign-in times out | Finish the sign-in within 5 minutes, or use `--timeout 600`. If the browser can't reach `http://localhost`, use `--device` |
 | "…config.json: …" | Fix the file as the message says: `tenant` and `client_id` together, valid ids, `out_root` absolute |
 | "the cached sign-in is for another account" | You changed `config.json`. Sign in again |
-| "must be below …" | `out_root` is set; use an `--out-dir` below it |
+| "must be below …" | `out_root` is set (through the MCP tools, without it: `~/.cache`); use an `--out-dir` (`out_dir`, `walk`) below it |
 | "can't decrypt" (Windows) | The token was encrypted by another Windows user or on another machine. Sign in again |
 | "Could not restrict permissions" (Windows) | `icacls` failed on `%LOCALAPPDATA%\onenote-graph`. Check that the folder belongs to you |
 | A notebook is missing | Only notebooks the account owns are visible. Notebooks shared from someone else's OneDrive aren't returned by Microsoft Graph |

@@ -51,7 +51,7 @@ per page to it (UTF-8, LF), the reader's own format:
   <page id> TAB <section path>/<page id> TAB sha256:<hex>
 The section path is the section list's spelling (Notebook > [Group > ...] >
 Section, as sections prints it, never the caller's input), with "%" written
-"%25" and then "/" written "%2F", and then every C0 or C1 control character
+"%25" and then "/" written "%2F", and then every C0, DEL or C1 control character
 and U+2028/U+2029 written as its UTF-8 bytes in %XX form, so a row stays one
 line however a consumer splits lines. The hash is SHA-256 of the page's page.txt
 text, UTF-8, with every whitespace character removed: the fixed set
