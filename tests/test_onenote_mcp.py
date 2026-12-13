@@ -429,7 +429,22 @@ def test_main_gets_full_paths(signed_in, cache, monkeypatch):
     text, is_err = call("page", id=RICH, out_dir="~/.cache/./o", walk="~/.cache/w.tsv", no_images=True)
     assert seen == [["page", "--id=" + RICH, "--out-dir=" + os.path.join(cache, "o"), "--walk=" + os.path.join(cache, "w.tsv"),
                      "--no-images"]]
-    assert is_err and "unrecognized arguments: --walk=" in text   # --walk is the CLI's from T3 on
+    assert not is_err, text
+    with open(os.path.join(cache, "w.tsv"), "rb") as f:
+        assert f.read().decode("utf-8").startswith(RICH + "\tHome > Archive > 2025 > Trips/" + RICH + "\tsha256:")
+
+
+def test_walk_through_mcp(signed_in, cli, cache):
+    """A walk under the root gets the CLI's rows, and the result is the CLI's stdout."""
+    text, is_err = call("section-export", id="s-trips", out_dir="~/.cache/o", walk="~/.cache/w/walk.tsv")
+    rc, out, err = cli("section-export", "--id", "s-trips", "--out-dir", os.path.join(cache, "o"),
+                       "--walk", os.path.join(cache, "w", "cli.tsv"))
+    assert (text, is_err) == (out, False) and rc == 0, err
+    with open(os.path.join(cache, "w", "walk.tsv"), "rb") as a, open(os.path.join(cache, "w", "cli.tsv"), "rb") as b:
+        rows = a.read()
+        assert rows == b.read()
+    assert rows.decode("utf-8") == "%s\tHome > Archive > 2025 > Trips/%s\t%s\n" % (
+        RICH, RICH, on.walk_hash((FIX / "page-rich.golden").read_bytes().decode("utf-8")))
 
 
 def test_config_out_root_replaces_default(signed_in, state, tmp_path):
