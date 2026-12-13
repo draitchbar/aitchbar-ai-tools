@@ -328,7 +328,7 @@ def protect_state_dir():
     if WINDOWS:
         sid = _current_sid()
         r = subprocess.run([_system32("icacls.exe"), d, "/inheritance:r", "/grant:r", "*%s:(OI)(CI)F" % sid],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if r.returncode != 0:
             die("could not restrict permissions on %s: %s" % (d, r.stdout.decode("utf-8", "replace").strip()))
     else:
@@ -343,7 +343,8 @@ def _system32(exe):
 
 
 def _current_sid():
-    r = subprocess.run([_system32("whoami.exe"), "/user", "/fo", "csv", "/nh"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    r = subprocess.run([_system32("whoami.exe"), "/user", "/fo", "csv", "/nh"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL)
     m = re.search(r'"(S-1-[0-9-]+)"', r.stdout.decode("utf-8", "replace"))
     if r.returncode != 0 or not m:
         die("could not find the current user's SID (whoami /user).")
@@ -691,6 +692,11 @@ def local_form(p):
     return p
 
 
+def below(full, root):
+    """Whether the full path FULL lies strictly below the full path ROOT."""
+    return os.path.normcase(full).startswith(os.path.normcase(root.rstrip("\\/")) + os.sep)
+
+
 def resolve_out_dir(d, cfg):
     """The full path of an output folder; with out_root set, it must lie below out_root."""
     if not d:
@@ -698,8 +704,7 @@ def resolve_out_dir(d, cfg):
     full = os.path.realpath(os.path.abspath(local_form(d)))
     if cfg.out_root:
         root = os.path.realpath(os.path.abspath(cfg.out_root))
-        a, b = os.path.normcase(full), os.path.normcase(root.rstrip("\\/"))
-        if not a.startswith(b + os.sep):
+        if not below(full, root):
             die("--out-dir '%s' must be below %s (out_root in %s)." % (d, root, config_path()))
     return full
 
