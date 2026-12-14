@@ -41,10 +41,38 @@ accounts only (a personal account's token is opaque, and refused).
 
 Page text is the earlier reader's format, ported byte for byte (html_to_text
 and page_text; .NET's regex, whitespace and HtmlDecode rules are reproduced
-here), pinned by tests/onenote/page-rich.golden: wikis diff fresh text
+here), pinned by tests/onenote/page-rich.golden: callers diff fresh text
 against snapshots of it. Every read is fresh; nothing is skipped as
 unchanged (Graph keeps a personal account's modified time at the created
 time after edits).
+
+Walk rows: page and section-export take --walk <file> and append one line
+per page to it (UTF-8, LF), the reader's own format:
+  <page id> TAB <section path>/<page id> TAB sha256:<hex>
+The section path is the section list's spelling (Notebook > [Group > ...] >
+Section, as sections prints it, never the caller's input), with "%" written
+"%25" and then "/" written "%2F", and then every C0, DEL or C1 control character
+and U+2028/U+2029 written as its UTF-8 bytes in %XX form, so a row stays one
+line however a consumer splits lines. The hash is SHA-256 of the page's page.txt
+text, UTF-8, with every whitespace character removed: the fixed set
+NET_WS_CHARS (Unicode's White_Space, the set the page text format trims), so
+an edit that only moves whitespace keeps the hash, and the hash doesn't
+depend on the Python version. A page that section-export lists as failed gets
+"unreadable" in place of the hash, and so, in section-export, does a page
+whose page.txt can't be read back although the JSON counts it as done (in
+page that is an error, with no row); a failed page whose id isn't one this
+reader prints gets no row. If section-export stops part way (an error or an
+interrupt), the rows of the pages read so far are still written. page looks
+its section up in the section list (one more listing), so a listing error
+stops the call, and checks it before the export: a page whose section isn't
+listed is refused with nothing fetched or written for it. That listing is
+made once per page call, so reading a large section page by page with
+--walk lists the sections once per page; section-export lists them once.
+The walk file must not lie in the reader's state folder, must not exist as
+anything but a regular file and, with out_root set, must lie below
+out_root, as --out-dir must; its folder is created and the file opened for
+appending before anything is fetched, so an unwritable walk file is
+refused first.
 
 Standard library only, 3.9+.
 """
@@ -102,8 +130,8 @@ USAGE = """usage: onenote.sh <command> [options]
   pages (--section "<path>" | --id <sectionId>) [--top <n>]
   recent [--top <n>]
   search --query "<text>" [--top <n>]
-  page --id <pageId> --out-dir <dir> [--no-attachments] [--no-images]
-  section-export (--section "<path>" | --id <sectionId>) --out-dir <dir> [--no-attachments] [--no-images]
+  page --id <pageId> --out-dir <dir> [--no-attachments] [--no-images] [--walk <file>]
+  section-export (--section "<path>" | --id <sectionId>) --out-dir <dir> [--no-attachments] [--no-images] [--walk <file>]
   files --id <pageId> --out-dir <dir>
   signin --browser [--timeout <seconds>]
   signin --device [--start | --wait]
@@ -328,7 +356,7 @@ def protect_state_dir():
     if WINDOWS:
         sid = _current_sid()
         r = subprocess.run([_system32("icacls.exe"), d, "/inheritance:r", "/grant:r", "*%s:(OI)(CI)F" % sid],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if r.returncode != 0:
             die("could not restrict permissions on %s: %s" % (d, r.stdout.decode("utf-8", "replace").strip()))
     else:
@@ -343,7 +371,8 @@ def _system32(exe):
 
 
 def _current_sid():
-    r = subprocess.run([_system32("whoami.exe"), "/user", "/fo", "csv", "/nh"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    r = subprocess.run([_system32("whoami.exe"), "/user", "/fo", "csv", "/nh"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL)
     m = re.search(r'"(S-1-[0-9-]+)"', r.stdout.decode("utf-8", "replace"))
     if r.returncode != 0 or not m:
         die("could not find the current user's SID (whoami /user).")
@@ -691,6 +720,11 @@ def local_form(p):
     return p
 
 
+def below(full, root):
+    """Whether the full path FULL lies strictly below the full path ROOT."""
+    return os.path.normcase(full).startswith(os.path.normcase(root.rstrip("\\/")) + os.sep)
+
+
 def resolve_out_dir(d, cfg):
     """The full path of an output folder; with out_root set, it must lie below out_root."""
     if not d:
@@ -698,9 +732,28 @@ def resolve_out_dir(d, cfg):
     full = os.path.realpath(os.path.abspath(local_form(d)))
     if cfg.out_root:
         root = os.path.realpath(os.path.abspath(cfg.out_root))
-        a, b = os.path.normcase(full), os.path.normcase(root.rstrip("\\/"))
-        if not a.startswith(b + os.sep):
+        if not below(full, root):
             die("--out-dir '%s' must be below %s (out_root in %s)." % (d, root, config_path()))
+    return full
+
+
+def resolve_walk(f, cfg):
+    """The full path of a --walk file (None without --walk); with out_root
+    set, it must lie below out_root, as --out-dir must."""
+    if f is None:
+        return None
+    if not f:
+        die("--walk needs a file.")
+    full = os.path.realpath(os.path.abspath(local_form(f)))
+    if cfg.out_root:
+        root = os.path.realpath(os.path.abspath(cfg.out_root))
+        if not below(full, root):
+            die("--walk '%s' must be below %s (out_root in %s)." % (f, root, config_path()))
+    state = os.path.realpath(os.path.abspath(state_dir()))
+    if os.path.normcase(full) == os.path.normcase(state) or below(full, state):
+        die("--walk '%s' is inside the reader's state folder." % f)
+    if os.path.exists(full) and not os.path.isfile(full):
+        die("--walk '%s' exists and isn't a regular file." % f)
     return full
 
 
@@ -727,6 +780,39 @@ def safe_name(name, max_len=80):
 def write_text(path, text):
     with open(path, "wb") as f:
         f.write(text.encode("utf-8"))
+
+
+# --- walk rows (format: the module docstring) -----------------------------------------
+
+WALK_DROP = {ord(c): None for c in NET_WS_CHARS}
+
+
+def walk_hash(text):
+    """sha256:<hex> of the text with every whitespace character (NET_WS_CHARS) removed, UTF-8."""
+    return "sha256:" + hashlib.sha256(text.translate(WALK_DROP).encode("utf-8")).hexdigest()
+
+
+def walk_file_hash(path):
+    with open(path, "rb") as f:
+        return walk_hash(f.read().decode("utf-8"))
+
+
+def walk_path(sec):
+    """The section's path from the section list: "%", "/", control characters and U+2028/U+2029 escaped."""
+    s = sec["path"].replace("%", "%25").replace("/", "%2F")
+    return re.sub("[\x00-\x1f\x7f-\x9f\u2028\u2029]", lambda m: "".join("%%%02X" % b for b in m.group().encode("utf-8")), s)
+
+
+def walk_row(page_id, sec, digest):
+    return "%s\t%s/%s\t%s\n" % (page_id, walk_path(sec), page_id, digest)
+
+
+def open_walk(path):
+    """The walk file opened for appending, its folder created (None without --walk)."""
+    if path is None:
+        return None
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return open(path, "ab")
 
 
 # --- sections ------------------------------------------------------------------------
@@ -896,12 +982,15 @@ def save_page_files(g, html_text, files_dir, attachments, images):
     return files, repl
 
 
+def page_meta(g, page_id):
+    return g.get("me/onenote/pages/%s" % page_id + query([("$select", PAGE_SELECT + ",links"), ("$expand", PAGE_EXPAND)]))
+
+
 def export_page(g, page_id, base_dir, known=None, sec=None, attachments=True, images=True, files_only=False):
     """Fetches a page fresh into <base_dir>/<title>_<id>/: page.txt, page.html,
     files/, metadata.json. files_only: only (re)download files/."""
     check_id(page_id, "page")
-    meta = known if known is not None else g.get("me/onenote/pages/%s" % page_id + query([
-        ("$select", PAGE_SELECT + ",links"), ("$expand", PAGE_EXPAND)]))
+    meta = known if known is not None else page_meta(g, page_id)
     title = one_line(meta.get("title"))
     id_part = re.sub(r"[^A-Za-z0-9]", "", page_id)[:12]
     d = os.path.join(base_dir, "%s_%s" % (safe_name(title, 60), id_part))
@@ -1160,8 +1249,22 @@ def _out_dir(args, cfg):
 
 def cmd_page(g, args):
     check_id(args.id or "", "page")
-    d = _out_dir(args, g.cfg)
-    emit(export_page(g, args.id, d, attachments=not args.no_attachments, images=not args.no_images))
+    resolve_out_dir(args.out_dir, g.cfg)
+    walk = resolve_walk(args.walk, g.cfg)   # refused before anything is fetched
+    if walk is None:
+        d = _out_dir(args, g.cfg)
+        emit(export_page(g, args.id, d, attachments=not args.no_attachments, images=not args.no_images))
+        return
+    with open_walk(walk) as wf:
+        meta = page_meta(g, args.id)
+        sec_id = (meta.get("parentSection") or {}).get("id")
+        hits = [s for s in section_table(g) if sec_id and s["id"] == sec_id]
+        if not hits:   # checked before the export: nothing is fetched or written for the page
+            die("page '%s': its section isn't in the section list, so no walk row was written." % args.id)
+        d = _out_dir(args, g.cfg)
+        info = export_page(g, args.id, d, known=meta, attachments=not args.no_attachments, images=not args.no_images)
+        wf.write(walk_row(args.id, hits[0], walk_file_hash(info["text"])).encode("utf-8"))
+    emit(info)
 
 
 def cmd_files(g, args):
@@ -1172,20 +1275,40 @@ def cmd_files(g, args):
 
 def cmd_section_export(g, args):
     resolve_out_dir(args.out_dir, g.cfg)   # refused before anything is fetched
+    wf = open_walk(resolve_walk(args.walk, g.cfg))   # refused before anything is fetched
+    try:
+        _section_export(g, args, wf)
+    finally:
+        if wf is not None:
+            wf.close()
+
+
+def _section_export(g, args, wf):
     sec = resolve_section(g, args)
     d = _out_dir(args, g.cfg)
     pages = section_pages(g, sec["id"], PAGE_SELECT + ",links")
-    results, failed = [], 0
-    for p in pages:
-        try:
-            i = export_page(g, p["id"], d, known=p, sec=sec, attachments=not args.no_attachments, images=not args.no_images)
-            results.append({"id": p["id"], "title": i["title"], "created": i["created"], "dir": i["dir"], "text": i["text"],
-                            "files": sum(1 for f in i["files"] if "path" in f),
-                            "unavailable": sum(1 for f in i["files"] if "unavailable" in f),
-                            "errors": sum(1 for f in i["files"] if "error" in f)})
-        except (Refused, OSError) as e:
-            failed += 1
-            results.append({"id": p.get("id"), "title": one_line(p.get("title")), "error": str(e)})
+    results, failed, rows = [], 0, []
+    try:
+        for p in pages:
+            try:
+                i = export_page(g, p["id"], d, known=p, sec=sec, attachments=not args.no_attachments, images=not args.no_images)
+                if wf is not None:
+                    try:
+                        rows.append(walk_row(p["id"], sec, walk_file_hash(i["text"])))
+                    except OSError:
+                        rows.append(walk_row(p["id"], sec, "unreadable"))
+                results.append({"id": p["id"], "title": i["title"], "created": i["created"], "dir": i["dir"], "text": i["text"],
+                                "files": sum(1 for f in i["files"] if "path" in f),
+                                "unavailable": sum(1 for f in i["files"] if "unavailable" in f),
+                                "errors": sum(1 for f in i["files"] if "error" in f)})
+            except (Refused, OSError) as e:
+                failed += 1
+                results.append({"id": p.get("id"), "title": one_line(p.get("title")), "error": str(e)})
+                if wf is not None and ID_RE.match(p.get("id") or ""):
+                    rows.append(walk_row(p["id"], sec, "unreadable"))
+    finally:
+        if wf is not None:
+            wf.write("".join(rows).encode("utf-8"))   # also the rows read so far when the loop stops
     emit({"outDir": d, "section": sec["path"], "pageCount": len(pages), "failed": failed, "pages": results})
 
 
@@ -1249,6 +1372,7 @@ def parse(argv):
         if name != "files":
             c.add_argument("--no-attachments", action="store_true")
             c.add_argument("--no-images", action="store_true")
+            c.add_argument("--walk")
     sub.choices["files"].add_argument("--id")
     c = cmd("signin")
     c.add_argument("--browser", action="store_true")

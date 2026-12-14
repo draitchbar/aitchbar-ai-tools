@@ -112,14 +112,17 @@ def test_skill_sign_in_steps():
                  "on Windows the PowerShell line in PowerShell 7 (never cmd.exe), even when you use the Bash tool"):
         assert step in b
     assert b.index("--device --start") < b.index("--device --wait") < b.index("Terminal fallback")
+    # Through the MCP tools: no sign-in tool; the user runs status's signinCommand.
+    assert "**Through the MCP tools** there is no sign-in tool, and `status` adds `signinCommand`." in b
+    assert b.index("there is no sign-in tool") < b.index("**Through the shell call:**") < b.index("--device --start")
 
 
-def test_skill_has_wiki_section():
+def test_skill_has_caller_section():
     b = body()
-    assert "## For wiki source contracts" in b
-    assert "`{wiki} sources reader`" in b and "never the session header's lines" in b
-    # Scoped before the header lookup and its Stop rule, so a wiki session reads it first.
-    scope = "In a wiki, the wiki's own binding gives the call"
+    assert "## For callers that bind the reader" in b
+    assert "uses the plugin's MCP tools" in b and "never a script path" in b and "never the session header's lines" in b
+    # Scoped before the header lookup and its Stop rule, so a session with the MCP tools reads it first.
+    scope = "when the onenote MCP tools are in this session's tool list"
     assert b.index("## The reader's call") < b.index(scope) < b.index("**Stop**")
 
 

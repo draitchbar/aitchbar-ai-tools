@@ -88,40 +88,34 @@ and one skill text. The call line differs from wiki-tools' on purpose (A1.3).
    in Claude (Linux and Windows) and in Copilot on Linux; in **Copilot on Windows** wiki-tools marks it not usable
    ("a bash script; Copilot on Windows runs PowerShell", wiki-tools `plugins/wiki/scripts/readers.py` ~121), so a
    Copilot/Windows wiki has **no route** to these readers until route 3. Nothing in A1 claims otherwise.
-3. **Wiki, planned (not built):** `{wiki} sources reader <key> <command>` (wiki-tools
-   `docs/plans/copilot-readers.md`, steps O and P, after J and T). It will start a `.py` entry as
-   `<wiki.py's own interpreter> -I -S -X utf8 <script>` with arguments as a list, or a `.sh` entry through
-   wiki-tools' `run-wrapper.sh` with arguments NUL-separated on stdin; the reader's stdin is empty, its cwd the
-   instance's cache folder, `'@file'` arguments expanded one per line by wiki.py. Every ingest, audit and research
-   run first calls `{wiki} sources select <key> <names>` and probes; a session with no usable reader gets exit 4 "no
-   reader in this session" and nothing changes. The binding format is already fixed and validated in wiki-tools
-   (`contract.py` ~263-271, `reader_checks.py` ~105-124), though it doesn't run yet. Clone bindings keep working in
-   Claude after it.
+3. **A caller binds the installed plugin:**
+   - **onenote (built, 2026-12-13):** a caller binds the plugin's MCP server, key `onenote`; tool names = the command
+     words (Claude Code `mcp__plugin_onenote_onenote__<command>`, Copilot CLI `onenote-<command>`), inputs = the
+     options in snake_case, results = the CLI's output. Read commands only, never sign-in. No script path and no shell
+     call into the plugin folder; the server starts and answers `status` in both clients on both install routes
+     (live gate M1-M3, Windows and Linux). The plugin's README, "MCP tools", is the reference.
+   - **proton (planned, not built):** its own MCP server over `drive.py`'s read commands, as onenote.
 
 Kept unchanged for routes 2 and 3 (ADR 5), pinned by each PR's tests:
 - the launchers `scripts/onenote.sh` and `scripts/drive.sh`: their path in the plugin folder, their command words,
   output and exit codes;
-- the strings a route-3 binding stores in wiki instance files: the plugin names `proton` and `onenote` and the
-  marketplace name `aitchbar-ai-tools` (`reader_plugin: <plugin>@<marketplace>`); `reader_script` =
-  `scripts/drive.py`, `scripts/onenote.py` (or the `.sh` launchers): relative, plain names, no part starting with
-  `.`; the command words, which must match `[a-z][a-z0-9-]*` to be `plugin:<command>` items. All of today's fit:
-  proton `status list info size download changed`, onenote `status notebooks sections pages recent search page
-  files section-export signin signout`. A test pins that every command word matches the pattern;
+- onenote's route 3: the MCP server key `onenote`, its tool names (the command words) and input names, and results
+  equal to the CLI's output (`tests/onenote/mcp-tools.json`);
 - `scripts/onenote.py` and `scripts/drive.py`: standard library only, runnable under `-I -S -X utf8` from any cwd,
   arguments as a list, empty stdin; commands, output, exit codes and `status` fields as frozen
   (`tests/onenote/*.golden`, `tests/proton/wiki-contract.golden`). Under `-I` the script's folder isn't on
   `sys.path`: a reader that imports a sibling module adds its own folder first;
 - proton PR 2's flags gate in `drive.py` checks `sys.flags` (`isolated`, `no_site`, `utf8_mode`), never argv, so it
-  accepts what wiki.py passes. Its test runs `drive.py` the way route 3 is **planned** to (argument list, empty
-  stdin, cwd a cache folder); it is checked against wiki-tools' plan, not its code, until route 3 exists.
+  accepts any start under `-I -S -X utf8`. Its test runs `drive.py` with an argument list, empty stdin and a cache
+  folder as cwd.
 
 Same-session facts (from wiki-tools' review):
 - In a wiki the skill's own call line isn't the route: wiki-tools' guard refuses shell text naming
   `.claude/plugins` or Copilot's own files (wiki-tools `docs/guard.md`, "Copilot CLI's own files", which includes
   `installed-plugins`), so an installed copy's header line is refused there.
-  The skills' "For wiki source contracts" sections say: follow the wiki's binding (today a clone path, later
-  `{wiki} sources reader`); the skill's call line is for direct use. onenote's "Wikis call the reader from the repo
-  clone" stays until wiki-tools ships `sources reader`.
+  proton's skill section for callers says: follow the caller's own binding (today a clone path); the
+  skill's call line is for direct use. onenote's says, caller-neutral: a caller that
+  binds the reader uses the plugin's MCP tools (route 3), never a script path.
 - proton's guard refuses any shell call whose text mentions `proton-drive` (rule 6). A wiki call passes it only if
   neither the launcher path, nor the wiki key, nor an argument contains `proton-drive`; wiki-tools' contract says
   so. A guard test pins it (a launcher call with an argument holding `proton-drive` is refused).
@@ -223,10 +217,10 @@ prompt. The header's bash line must match those items as text, or Claude asks on
 - **New W0 (now; Claude on Linux and Windows, Copilot on Linux):** route 2: a wiki's clone binding runs `status`
   and one read through the launcher by path, unchanged by A1's commit. Copilot on Windows is out (route 2 has no
   usable item there, A1.2). Replaces onenote's F10; covers proton's step P prerequisite.
-- **New W1 (blocked until wiki-tools ships `sources reader`, its step O):** route 3, both clients, installed from
-  GitHub (in Copilot: `copilot plugin marketplace add` and `copilot plugin install`; Copilot ignores
-  `extraKnownMarketplaces` [LIVE, wiki-tools step J]); `sources select` picks the plugin item; output equal to the
-  stand-alone call's. Recorded "not run (route not built)", blocks no claim.
+- **New W1:** route 3, both clients, installed from GitHub (in Copilot: `copilot plugin marketplace add` and
+  `copilot plugin install`): a caller binds the plugin's MCP tools and gets the stand-alone call's output. For onenote
+  the server part is the MCP live gate (M1-M3, `docs/live-tests.md`); a caller's own binding is that caller's check.
+  Proton: not run (its server isn't built); blocks no claim.
 - **New S2 (recorded):** a Claude subagent asked to use the skill: does it see the header?
 - **New L15 (Windows Claude, proton after PR 2, onenote at once):** the model asked to use its PowerShell tool runs
   the PowerShell line and not the bash line.
@@ -391,7 +385,7 @@ As built in proton PR 1b (A1.3). One header for both clients.
 - **No `${CLAUDE_PLUGIN_ROOT}` in a skill body**, and no `` !`cmd` ``: Copilot substitutes and runs neither [LIVE].
   The variable stays in `allowed-tools` and `hooks.json`. `tests/test_skill_format.py` fails any body that has it (`PENDING` emptied in the onenote PR).
 - **Wiki source contracts:** the skill's "For wiki source contracts" section says to follow the wiki's own binding
-  (today a clone path, later `{wiki} sources reader`); `{<placeholder>}` is for direct use (A1.2).
+  (proton: today a clone path, later its planned MCP server; onenote: its MCP tools, A1.2 route 3); `{<placeholder>}` is for direct use (A1.2).
 - One command per call; no `;`, `&&`, pipes or redirection in reader calls.
 - Long runs named neutrally: Claude `run_in_background: true`; Copilot shell `mode: "async"`, keep the `shellId`,
   read with `read_bash`/`read_powershell` (which fire no hook) [LIVE].
@@ -639,7 +633,8 @@ cell and `ONENOTE_ACCESS_TOKEN` is unset.
 |---|---|---|
 | R1 | Discovery | `onenote:reader` listed |
 | R2 | Header (scripted in Claude; by hand in Copilot; after `/compact` and `--resume` by hand in both) | exactly one OneNote header, equal to the loaded folder's `session_start.py` output for this OS |
-| R3 | Offline `status`, signed out | the header's line for the agent's shell runs; JSON `signedIn:false`, rc 0 |
+| R3 | Offline `status`, signed out, the skill named in the prompt | the header's line for the agent's shell runs; JSON `signedIn:false`, rc 0 |
+| R4 | R3 without the skill named | recorded: whether the model loads `onenote:reader` on its own |
 | F1 | Hook failures, each in a fresh session from a scratch copy: `session_start.py` raises (scripted); no interpreter; prints `not json`; sleeps past the timeout; `disableAllHooks` | no header, the session starts, the skill stops with the setup pointer and runs no reader |
 | F2 | Windows: (a) pwsh 7.3+: the check passes, then `argv_echo.py` with the 3.6 values via the model; (b) agent shell `Legacy`; (c) hook shell `Legacy`, agent shell normal | (a) byte-equal; (b) the skill stops with the terminal line; (c) the reader runs |
 | F3 | Async lifetime: a 16-minute async shell command, an unrelated question, then read it by `shellId` | mode selector (O8) |
@@ -654,7 +649,7 @@ cell and `ONENOTE_ACCESS_TOKEN` is unset.
 
 Gate: the 3.7 source check and R1-R3 in every cell (Copilot floor and current, Claude; GitHub and clone; Windows and
 Linux); F1, F2, F4, F5, F7 and F8 on Copilot floor and current, clone route, both OSes, and Claude once per OS; F7
-also once per claimed lane on the GitHub route; S1 on Windows; W0; F3, F6, F9, S2, L15 recorded.
+also once per claimed lane on the GitHub route; S1 on Windows; W0; R4, F3, F6, F9, S2, L15 recorded.
 
 ### 4.3 proton
 
