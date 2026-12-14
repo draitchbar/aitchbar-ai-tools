@@ -429,7 +429,7 @@ def test_export_prints_only_the_new_token(signed_in, cli, state, work):
             (now + timedelta(days=days, seconds=-5)).strftime("%Y-%m-%d") in err
     assert "valid up to about" in err.lower() and "re-seed by" in err and VAR in err and "fake-refresh" not in err
     if work:
-        assert "federated" in err and "mysignins.microsoft.com" in err
+        assert "federated" in err and "sign out of all your sessions" in err and "ends this machine's sign-in" in err
     else:
         assert "doesn't document" in err and "account.live.com/consent/Manage" in err and "mysignins" not in err
     tok = json.loads(on.read_secret(str(state / "token.json")))

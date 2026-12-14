@@ -1438,16 +1438,20 @@ def cmd_export_refresh(cfg, args):
     resp = refresh_grant(cfg, tok.get("refresh_token") or "", sign_in_hint())
     save_token(resp, cfg, tok.get("refresh_token"))
     if not resp.get("refresh_token"):
-        die("the sign-in service returned no new refresh token, so there is nothing to export.")
+        die("the sign-in service returned no new refresh token, so there is nothing to export (this machine's "
+            "sign-in was refreshed and still works).")
     now = datetime.now(timezone.utc)
     life = ("less with federated sign-in" if cfg.account == "work"
             else "Microsoft doesn't document a personal account's limit")
+    revoke = ("To revoke it: sign out of all your sessions (takes minutes); that also ends this machine's sign-in."
+              if cfg.account == "work" else "To revoke it: remove \"Microsoft Graph Command Line Tools\" at "
+              "https://account.live.com/consent/Manage, or use Sign out everywhere (up to 24 hours).")
     say(resp["refresh_token"])
     say("That is a new OneNote refresh token for this sign-in (read-only, Notes.Read). Paste it into the cloud "
         "environment's secret, or %s there; anyone who has it can read your notes. Valid up to about %s (%s; a "
-        "password change ends it); re-seed by %s. This machine's sign-in keeps working. %s" % (
+        "password change ends it); re-seed by %s. This machine's sign-in should keep working. %s" % (
             REFRESH_VAR, (now + timedelta(days=90)).strftime("%Y-%m-%d"), life,
-            (now + timedelta(days=80)).strftime("%Y-%m-%d"), revoke_hint(cfg)), sys.stderr)
+            (now + timedelta(days=80)).strftime("%Y-%m-%d"), revoke), sys.stderr)
 
 
 class _Parser(argparse.ArgumentParser):

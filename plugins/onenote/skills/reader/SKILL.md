@@ -35,6 +35,8 @@ Run every command exactly as `{onenote} <command> [options]`, one command per ca
 
 `status` prints `{account, source, signedIn, grantedScope, write, notebookCount, working}`. `account` is `personal` or `work` (set on this machine by the user, never by a command). `write` must be `false`.
 
+**Refresh mode:** if `source` is `ONENOTE_REFRESH_TOKEN`, never sign in or give a sign-in line, whatever `status` says: signing in there would write a token file that replaces the refresh mode. Show the error and tell the user that `ONENOTE_REFRESH_TOKEN` may have expired or been revoked, to re-seed it with `export-refresh` in their own terminal (the plugin's README, "Cloud environments").
+
 **Through the MCP tools** there is no sign-in tool, and `status` adds `signinCommand`. If not signed in, give the user that line verbatim to run in their own terminal (on Windows in PowerShell 7, never cmd.exe; elsewhere in bash), then call `status` again when they say they have signed in. If it is `null`, point them to the setup guide.
 
 **Through the shell call:** if not signed in, or `working` is false with a sign-in or refresh error:

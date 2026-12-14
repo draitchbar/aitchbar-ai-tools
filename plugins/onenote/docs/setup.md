@@ -314,6 +314,7 @@ Until you sign in again, the reader refuses the old sign-in ("the cached sign-in
 | The reader can't reach Microsoft inside the agent, but works in your terminal | The client's sandbox blocks the network. Allow `graph.microsoft.com` and `login.microsoftonline.com` (sign-in and token refresh) for the shell tool, or turn the sandbox off for the reader's calls |
 | Copilot CLI asks for every reader call | That is intended ([step 5](#5-permissions-recommended)) |
 | `status` shows `signedIn: false`, or `working: false` with a refresh error | Sign in again ([step 3](#3-sign-in)). Refresh tokens expire after long inactivity |
+| `status` shows `source: ONENOTE_REFRESH_TOKEN` and `working: false` | The refresh token expired or was revoked. Don't sign in there: run `export-refresh` in your own terminal and replace the value ([README](../README.md#cloud-environments)) |
 | "refusing token: expected only Notes.Read" | The app was granted more than `Notes.Read`. Personal: remove the app at <https://account.live.com/consent/Manage> and sign in again. Work: remove the extra permissions (e.g. `User.Read`) from the app registration |
 | Device code refused, or "AADSTS…" mentioning Conditional Access (work) | Use `signin --browser` in a terminal |
 | "AADSTS65001" or a consent prompt you can't accept (work) | Consent to `Notes.Read` hasn't been granted. Ask an admin to grant it on the app registration |
