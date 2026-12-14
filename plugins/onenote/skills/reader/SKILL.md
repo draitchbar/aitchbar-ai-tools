@@ -74,9 +74,10 @@ Every read is fresh, and `files/` is emptied and refilled on each download.
 - **Output location:** always pass `--out-dir`. Use this session's scratch folder (your client's scratchpad if it has one, else a new folder under the system's temp folder) unless the user (or the caller) names a folder. If the machine's config sets `out_root`, the folder must lie below it, and the reader refuses anything else; don't work around it. Through the MCP tools, `out_dir` and `walk` must lie below out_root (the config's, else `~/.cache`), so there use a new folder below it (or one the user names below it); the server refuses anything else.
 - **Long runs:** `section-export` on a big section can exceed the shell tool's timeout. Run it in the background: in Claude Code with `run_in_background: true`; in Copilot CLI with shell `mode: "async"`, keep the `shellId` and read the output with `read_bash` or `read_powershell`. Through the MCP tools, read a big section page by page.
 - **Full-text search:** none server-side. Export the section(s) as text and search the `page.txt` files.
-- **Secrets:** never read, print or copy anything in the reader's state folder (`~/.config/onenote-graph/` on Linux/macOS, `%LOCALAPPDATA%\onenote-graph\` on Windows), and never print `ONENOTE_ACCESS_TOKEN`.
+- **Secrets:** never read, print or copy anything in the reader's state folder (`~/.config/onenote-graph/` on Linux/macOS, `%LOCALAPPDATA%\onenote-graph\` on Windows), and never print `ONENOTE_ACCESS_TOKEN` or `ONENOTE_REFRESH_TOKEN`.
 - **What's visible:** only notebooks the account owns; notebooks shared *with* the user aren't returned by Graph. Ink isn't exported; embedded videos appear as links.
 - **When it refuses** (scope, out_root, unknown section, a non-Graph link), stop and show the user its message. Don't work around it.
+- **`export-refresh` is the user's, never yours:** it prints a refresh token (a secret) for the user to paste into a cloud environment's secret. Like `signin`, it is run only in the user's own terminal. Never run it, never ask the user for its output, and never print `ONENOTE_REFRESH_TOKEN`; if the user wants cloud use, point them to the plugin README's "Cloud environments".
 - **Sign out:** `{onenote} signout`, which prints how to revoke access too.
 
 ## For callers that bind the reader

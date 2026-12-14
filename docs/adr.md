@@ -111,12 +111,12 @@ wiki-tools is one caller, not a special case.
 **Decision.** One read-only OneNote reader, `plugins/onenote`, in standard-library Python. It replaced the earlier PowerShell reader here and a personal Graph-SDK reader.
 - **Format:** `page.txt` keeps the earlier reader's format byte for byte. The goldens were rendered by that reader and are never regenerated from `onenote.py`.
 - **Accounts:** one per machine, a personal one or a work one through the user's own app registration.
-- **Tokens:** encrypted with DPAPI on Windows, a `600` file in a `700` folder on Linux.
+- **Tokens:** encrypted with DPAPI on Windows, a `600` file in a `700` folder on Linux. *Since 2026-12-14:* in a cloud environment with no token file, `ONENOTE_REFRESH_TOKEN` selects a refresh mode: `network-secret` lets the environment's secret proxy supply the refresh token, any other value is the token. The access token is kept in memory only and nothing is written. `export-refresh`, refused inside Claude Code and Copilot and never an MCP tool, is the one command that prints a token, for the user to paste into that secret. The refresh mode, its variable and `export-refresh` are additions to the first interface version (entry 5).
 - **Requests:** GET-only to `graph.microsoft.com`, with a check on every hop; attachments only from Graph's OneNote resource links.
 
 **Why.** It was two readers for one job, with PowerShell tying them to Windows.
 
-**Cost.** Reproducing .NET's text rules in Python, pinned by the goldens. On Linux the token is unencrypted and relies on disk encryption.
+**Cost.** Reproducing .NET's text rules in Python, pinned by the goldens. On Linux the token is unencrypted and relies on disk encryption. *Since 2026-12-14:* a refresh token is usable inside that environment for up to 90 days (less with federated sign-in; a password change ends it), and any process there can redeem it. Revoking it: a work account, by signing out of all sessions (the user's revokeSignInSessions; minutes); a personal account, by removing the app at account.live.com/consent/Manage or Sign out everywhere (up to 24 hours). An access token already issued lasts about an hour more.
 
 ## 7. Proton: the official CLI behind the reader
 *2026-11-07, replacing a 2026-11-01 choice of a third-party MCP server.*
