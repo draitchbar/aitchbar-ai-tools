@@ -266,13 +266,14 @@ Whatever the environment calls these settings:
 
 ### The risk, and revoking
 
-A refresh token is usable inside that environment until it expires (a work account: up to 90 days, less with federated
-sign-in; Microsoft doesn't document a personal account's limit; a password change ends it), and any process there can redeem it. With the fallback value, it also sits in a variable that the environment's
-users and the model can read. The token can only read notes (`Notes.Read`; anything broader is refused). An access token
+A refresh token is usable inside that environment until it expires, and any process there can redeem it. A work account:
+up to 90 days for an app registered as a public client (Mobile and desktop applications, as [setup](docs/setup.md)
+registers it; a single-page-app registration gets 24 hours), less with federated sign-in. Microsoft doesn't document a
+personal account's limit. A password change ends it. With the fallback value, it also sits in a variable that the
+environment's users and the model can read. The token can only read notes (`Notes.Read`; anything broader is refused). An access token
 already issued lasts about an hour more.
 
-- **Work account:** sign out of all sessions (the user's `revokeSignInSessions`; takes effect in minutes), or the
-  app's sessions at <https://mysignins.microsoft.com>.
+- **Work account:** sign out of all sessions (the user's `revokeSignInSessions`; takes effect in minutes).
 - **Personal account:** remove **"Microsoft Graph Command Line Tools"** at <https://account.live.com/consent/Manage>, or
   use Sign out everywhere (up to 24 hours).
 
