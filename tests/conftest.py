@@ -53,6 +53,15 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "checks(*names): the bash runner's check names this test replaces")
 
 
+@pytest.fixture(autouse=True)
+def _no_session_vars(monkeypatch):
+    """No test inherits these from the session running pytest: the onenote
+    reader's refresh mode and export-refresh's refusal depend on them. A test
+    that needs one sets it."""
+    for k in ("ONENOTE_REFRESH_TOKEN", "CLAUDECODE", "COPILOT_CLI", "CLAUDE_PLUGIN_ROOT"):
+        monkeypatch.delenv(k, raising=False)
+
+
 def case(name, *values):
     """One parametrized case named after its bash check. The name goes in a
     marker, unescaped (pytest escapes backslashes in ids)."""

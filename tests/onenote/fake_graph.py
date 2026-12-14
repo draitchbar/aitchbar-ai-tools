@@ -4,7 +4,11 @@ FakeGraph.request replaces onenote.http_request (the reader's only network
 call), so nothing reaches the network or a real account. It serves a small
 invented OneNote account (build_data) as Graph does, including its quirk:
 a section's pages come without @odata.nextLink when $top is set. Every
-request is logged (method, url, headers, form).
+request is logged (method, url, headers, form), and each token request's form
+as the reader sent it in token_forms. It accepts every refresh token it has
+issued; rotate=True issues a new one with each answer. proxy_secret (off by
+default) stands in for a cloud environment's secret proxy: it fills a token
+request's refresh_token when the field is absent or equals proxy_placeholder.
 """
 
 import base64
@@ -73,6 +77,12 @@ class FakeGraph:
         self.browser = "ok"     # what the fake browser answers: ok, bad-state, error, none
         self.browser_host = "127.0.0.1"   # where it sends the answer (localhost may mean ::1 here)
         self.n_tokens = 0
+        self.token_forms = []
+        self.issued = set()
+        self.rotate = False
+        self.proxy_secret = None
+        self.proxy_placeholder = None
+        self.omit = ()          # fields left out of token answers
         self._browser_thread = None
 
     # -- the reader's http_request ------------------------------------------------
@@ -87,7 +97,12 @@ class FakeGraph:
         if url.startswith("https://login.microsoftonline.com/"):
             if method != "POST":
                 self.error(405)
-            return self.login(url, form or {})
+            form = dict(form or {})
+            if url.endswith("/token"):
+                self.token_forms.append(dict(form))
+            if self.proxy_secret is not None and form.get("refresh_token") in (None, self.proxy_placeholder):
+                form["refresh_token"] = self.proxy_secret
+            return self.login(url, form)
         if method != "GET":
             self.error(405)
         body = self.graph(url)
@@ -117,14 +132,16 @@ class FakeGraph:
             if form.get("code") != "fake-auth-code" or h != self.challenge:
                 self.error(400, {"error": "invalid_grant", "error_description": "fake: bad code or verifier"})
         elif grant == "refresh_token":
-            if form.get("refresh_token") != t["refresh_token"]:
+            if form.get("refresh_token") not in self.issued | {t["refresh_token"]}:
                 self.error(400, {"error": "invalid_grant", "error_description": "fake: bad refresh token"})
         elif grant != "urn:ietf:params:oauth:grant-type:device_code":
             self.error(400, {"error": "unsupported_grant_type"})
         self.n_tokens += 1
-        return 200, {}, json.dumps({"token_type": "Bearer", "scope": t["scope"], "expires_in": t["expires_in"],
-                                    "access_token": "%s-%d" % (t["access_token"], self.n_tokens),
-                                    "refresh_token": t["refresh_token"]}).encode()
+        rt = "%s-%d" % (t["refresh_token"], self.n_tokens) if self.rotate else t["refresh_token"]
+        self.issued.add(rt)
+        answer = {"token_type": "Bearer", "scope": t["scope"], "expires_in": t["expires_in"],
+                  "access_token": "%s-%d" % (t["access_token"], self.n_tokens), "refresh_token": rt}
+        return 200, {}, json.dumps({k: v for k, v in answer.items() if k not in self.omit}).encode()
 
     # -- Graph ---------------------------------------------------------------------------
 

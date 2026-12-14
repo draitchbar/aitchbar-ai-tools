@@ -549,15 +549,19 @@ def test_status_signin_command_only_in_server_mode(fake, cli):
     assert "signinCommand" in srv.INSTRUCTIONS and "out_root" in srv.INSTRUCTIONS and "~/.cache" in srv.INSTRUCTIONS
 
 
-# --- 9. ONENOTE_REFRESH_TOKEN is ignored ---------------------------------------------------------
+# --- 9. ONENOTE_REFRESH_TOKEN (refresh mode: tests/test_onenote_refresh.py) ----------------------
 
-def test_refresh_token_variable_ignored(fake, cli, monkeypatch):
-    monkeypatch.setenv("ONENOTE_REFRESH_TOKEN", "fake-refresh-from-env")
+def test_refresh_token_variable_refused_value(fake, cli, monkeypatch, state):
+    monkeypatch.setenv("ONENOTE_REFRESH_TOKEN", "fake-refresh-from-env")   # not a token the fake issued
     rc, out, err = cli("status")
-    assert rc == 0 and json.loads(out)["signedIn"] is False
-    assert json.loads(call("status")[0])["signedIn"] is False
-    assert call("notebooks")[1] is True
-    assert not fake.log
+    assert rc == 0 and json.loads(out)["signedIn"] is True and json.loads(out)["working"] is False
+    st = json.loads(call("status")[0])
+    assert st["signedIn"] is True and st["working"] is False
+    text, is_err = call("notebooks")
+    assert is_err is True and "token refresh failed" in text
+    assert "fake-refresh-from-env" not in out + text + json.dumps(st)
+    assert set(fake.urls()) == {"https://login.microsoftonline.com/consumers/oauth2/v2.0/token"}
+    assert not state.exists()
 
 
 # --- 10. protocol versions --------------------------------------------------------------------
