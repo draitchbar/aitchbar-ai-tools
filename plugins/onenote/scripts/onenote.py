@@ -606,17 +606,24 @@ def login_error(e):
     return str(e)
 
 
-def refresh_grant(cfg, refresh_token, hint, secret=None):
+def refresh_error(e):
+    """Only the OAuth error code, the HTTP status or the exception's class: no text that could echo a token."""
+    if isinstance(e, HttpError):
+        err = _json_body(e.body).get("error")
+        return err if isinstance(err, str) and re.fullmatch(r"[a-z_]{1,64}", err) else "HTTP %d" % e.status
+    return type(e).__name__
+
+
+def refresh_grant(cfg, refresh_token, hint, quiet=False):
     """The refresh grant's answer (refresh_token None: the field left out). A
-    failure dies with HINT; SECRET is masked in the error."""
+    failure dies with HINT; quiet: with refresh_error's code only."""
     fields = {"client_id": cfg.client_id, "grant_type": "refresh_token", "scope": REQUEST_SCOPE}
     if refresh_token is not None:
         fields["refresh_token"] = refresh_token
     try:
         return post_login(cfg.auth_base + "/token", fields)
     except (HttpError, OSError, ValueError) as e:
-        err = login_error(e)
-        die("token refresh failed (%s). %s" % (err.replace(secret, "<%s>" % REFRESH_VAR) if secret else err, hint))
+        die("token refresh failed (%s). %s" % (refresh_error(e) if quiet else login_error(e), hint))
 
 
 def refresh_mode():
@@ -663,13 +670,19 @@ class Graph:
         hint = ("%s may have expired or been revoked: run export-refresh in your own terminal, on a machine signed in "
                 "to this account, and update it; and check that %s names the account's tenant and client_id (none "
                 "for a personal account)." % (REFRESH_VAR, config_path()))
-        resp = refresh_grant(self.cfg, NETWORK_SECRET_FIELD if mode == NETWORK_SECRET else v, hint, v)
+        resp = refresh_grant(self.cfg, NETWORK_SECRET_FIELD if mode == NETWORK_SECRET else v, hint, quiet=True)
         self.scope = resp.get("scope")
         assert_read_only(self.scope, self.cfg)
         if not resp.get("access_token"):
             die("the sign-in service returned no access token. " + hint)
+        try:
+            life = int(resp.get("expires_in") or 0)
+        except (TypeError, ValueError):
+            life = 0
+        if life <= 0:
+            die("the sign-in service returned no token lifetime (expires_in). " + hint)
         self._mem_token = resp["access_token"]
-        self._mem_expires = time.time() + int(resp.get("expires_in") or 0) - 120
+        self._mem_expires = time.time() + max(life - 120, life // 2)
 
     def get(self, url, out_file=None):
         """GET a Graph URL (absolute, or relative to v1.0): its JSON, or with
@@ -1234,6 +1247,7 @@ def revoke_hint(cfg):
 def cmd_status(g, args):
     cfg = g.cfg
     out = {"account": cfg.account}
+    failed = None
     try:
         if os.environ.get("ONENOTE_ACCESS_TOKEN"):
             out["source"] = "ONENOTE_ACCESS_TOKEN"
@@ -1243,10 +1257,11 @@ def cmd_status(g, args):
             out.update(source=REFRESH_VAR, refreshMode=refresh_mode(), signedIn=True)
             try:
                 g.access_token()
-            except Refused:
+            except Refused as e:
                 if g.scope is None:
                     raise
-            scope = g.scope   # also when the scope check refused it
+                failed = e   # refused after the scope was known: report the scope, no Graph call
+            scope = g.scope
         else:
             out["source"] = "token file"
             out["signedIn"] = os.path.exists(token_path())
@@ -1258,6 +1273,8 @@ def cmd_status(g, args):
             out["write"] = bool(w)
             if w:
                 out["writeScopes"] = w
+            if failed:
+                raise failed
             out["notebookCount"] = len(g.collection("me/onenote/notebooks?$select=id"))
             out["working"] = True
         else:
@@ -1407,7 +1424,7 @@ def cmd_signout(cfg, args):
         if os.path.exists(p):
             os.remove(p)
     say("Signed out (cached token deleted). " + revoke_hint(cfg))
-    if os.environ.get(REFRESH_VAR, "").strip():
+    if refresh_mode():
         say("Note: %s is set, so the reader now uses it (refresh mode)." % REFRESH_VAR, sys.stderr)
 
 

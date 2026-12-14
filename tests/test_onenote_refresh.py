@@ -9,6 +9,7 @@ import io
 import json
 import os
 import sys
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -254,14 +255,34 @@ def test_wrong_account_file_blocks_refresh_mode(signed_in, cli, state, monkeypat
     assert not signed_in.log
 
 
-def test_access_token_wins(literal, cli, state, monkeypatch):
-    work_config(state)
+def env_jwt():
     enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()  # noqa: E731
     claims = {"scp": "Notes.Read", "aud": "https://graph.microsoft.com", "tid": TENANT, "appid": APP}
-    monkeypatch.setenv("ONENOTE_ACCESS_TOKEN", "%s.%s.c2ln" % (enc({"alg": "RS256"}), enc(claims)))
+    return "%s.%s.c2ln" % (enc({"alg": "RS256"}), enc(claims))
+
+
+def test_access_token_wins(literal, cli, state, monkeypatch):
+    work_config(state)
+    monkeypatch.setenv("ONENOTE_ACCESS_TOKEN", env_jwt())
     rc, out, err = cli("status")
     assert rc == 0 and json.loads(out)["source"] == "ONENOTE_ACCESS_TOKEN", err
-    assert literal.token_forms == []
+    rc, out, err = cli("notebooks")
+    assert rc == 0, err
+    assert {r["headers"]["Authorization"] for r in literal.log} == {"Bearer " + env_jwt()}
+    assert literal.token_forms == [] and not posts(literal)
+
+
+def test_access_token_wins_over_all(signed_in, cli, state, monkeypatch):
+    os.remove(str(state / "token.json"))
+    work_config(state)
+    assert cli("signin", "--device")[0] == 0   # a work account's token file
+    signed_in.log.clear()
+    signed_in.issued.add(LEAK)
+    monkeypatch.setenv(VAR, LEAK)
+    monkeypatch.setenv("ONENOTE_ACCESS_TOKEN", env_jwt())
+    assert json.loads(cli("status")[1])["source"] == "ONENOTE_ACCESS_TOKEN"
+    assert cli("notebooks")[0] == 0
+    assert {r["headers"]["Authorization"] for r in signed_in.log} == {"Bearer " + env_jwt()} and not posts(signed_in)
 
 
 @pytest.mark.parametrize("value", ["", "  "])
@@ -290,6 +311,23 @@ def test_status_write_scope(literal, cli):
     st = json.loads(cli("status")[1])
     assert st["grantedScope"] == "Notes.ReadWrite offline_access" and st["write"] is True
     assert st["writeScopes"] == ["Notes.ReadWrite"] and st["working"] is False and "refusing token" in st["error"]
+    assert len(posts(literal)) == 1 and literal.urls("GET") == []
+
+
+def test_status_no_access_token(literal, cli):
+    literal.omit = ("access_token",)
+    st = json.loads(cli("status")[1])
+    assert st["grantedScope"] == "Notes.Read offline_access" and st["write"] is False and st["working"] is False
+    assert "returned no access token" in st["error"] and "notebookCount" not in st
+    assert len(posts(literal)) == 1 and literal.urls("GET") == []
+
+
+@pytest.mark.parametrize("life", [None, 0, "soon"])
+def test_no_token_lifetime_refused(literal, cli, life):
+    literal.data["token"]["expires_in"] = life
+    rc, out, err = cli("notebooks")
+    assert rc == 1 and "returned no token lifetime (expires_in)" in err and "export-refresh" in err, err
+    assert len(posts(literal)) == 1 and literal.urls("GET") == []
 
 
 def test_status_failed_refresh(fake, cli, monkeypatch):
@@ -399,6 +437,22 @@ def test_export_prints_only_the_new_token(signed_in, cli, state, work):
     assert cli("notebooks")[0] == 0   # the stored sign-in still works
 
 
+def test_export_ignores_blank_variable(signed_in, cli, monkeypatch):
+    monkeypatch.setenv(VAR, " \t ")
+    rc, out, err = cli("export-refresh")
+    assert rc == 0 and out == "fake-refresh-token\n", err
+
+
+def test_export_store_fails(signed_in, cli, monkeypatch):
+    def broken(path, text):
+        raise OSError(28, "No space left on device", path)
+    monkeypatch.setattr(on, "write_secret", broken)
+    signed_in.rotate = True
+    rc, out, err = cli("export-refresh")
+    assert rc == 1 and out == "" and "No space left on device" in err, err
+    assert "fake-refresh-token-" not in err
+
+
 def test_export_needs_a_new_refresh_token(signed_in, cli):
     signed_in.omit = ("refresh_token",)
     rc, out, err = cli("export-refresh")
@@ -433,6 +487,15 @@ def test_signin_and_signout_notes(fake, cli, monkeypatch):
     assert rc == 0 and "ONENOTE_REFRESH_TOKEN is set, so the reader now uses it" in err, err
 
 
+def test_signout_note_only_when_refresh_mode_applies(fake, cli, state, monkeypatch):
+    work_config(state)
+    assert cli("signin", "--device")[0] == 0
+    monkeypatch.setenv(VAR, "network-secret")
+    monkeypatch.setenv("ONENOTE_ACCESS_TOKEN", env_jwt())
+    rc, out, err = cli("signout")
+    assert rc == 0 and "now uses it" not in err, err
+
+
 # --- the MCP server -----------------------------------------------------------------------------------
 
 def _mcp(monkeypatch):
@@ -451,3 +514,42 @@ def test_mcp_tool_call_in_refresh_mode(secret, state, monkeypatch):
     assert len(secret.token_forms) == 2 and not state.parent.exists()   # one refresh per call; no token file
     tools = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
     assert "export-refresh" not in {t["name"] for t in tools}
+
+
+# --- error text in the refresh mode: the code only ---------------------------------------------------
+
+AWKWARD = "FAKE+leak/rt=0123456789abcdef+/="   # quote_plus changes every one of +, / and =
+
+
+def runs_of(value, n=8):
+    return {value[i:i + n] for i in range(len(value) - n + 1)}
+
+
+@pytest.mark.parametrize("value", [LEAK, AWKWARD])
+def test_error_text_never_holds_the_token(fake, cli, monkeypatch, value):
+    monkeypatch.setenv(VAR, value)
+    texts = []
+    fake.fail.append({"match": "/token", "status": 400, "times": 2,
+                      "body": {"error": "invalid_grant", "error_description": "d" * 290 + value}})
+    texts += cli("notebooks")[1:] + cli("status")[1:]
+    fake.fail.append({"match": "/token", "status": 400, "times": 1,
+                      "body": {"error": "refresh_token=" + value, "error_description": "x"}})
+    texts += cli("notebooks")[1:]
+
+    def echo(*a, **k):
+        raise OSError("proxy rejected body: refresh_token=%s&scope=x" % urllib.parse.quote_plus(value))
+    monkeypatch.setattr(on, "http_request", echo)
+    texts += cli("notebooks")[1:] + cli("status")[1:]
+    joined = "\n".join(texts)
+    assert "token refresh failed (invalid_grant)" in joined and "token refresh failed (HTTP 400)" in joined
+    assert "token refresh failed (OSError)" in joined
+    for needle in runs_of(value) | runs_of(urllib.parse.quote_plus(value)):
+        assert needle not in joined, needle
+
+
+def test_file_route_401_refreshes_once(signed_in, cli):
+    signed_in.fail += [{"match": "me/onenote/notebooks", "status": 401},
+                       {"match": "me/onenote/notebooks", "status": 503, "times": 2}]
+    rc, out, err = cli("notebooks")
+    assert rc == 0, err
+    assert [r["method"] for r in signed_in.log] == ["GET", "POST", "GET", "GET", "GET"]

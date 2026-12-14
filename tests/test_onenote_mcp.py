@@ -60,7 +60,6 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.delenv("ONENOTE_ACCESS_TOKEN", raising=False)
-    monkeypatch.delenv("ONENOTE_REFRESH_TOKEN", raising=False)
     monkeypatch.setattr(on, "sleep", lambda s: None)
     monkeypatch.chdir(tmp_path)
     return st / "onenote-graph"

@@ -100,8 +100,8 @@ class FakeGraph:
             form = dict(form or {})
             if url.endswith("/token"):
                 self.token_forms.append(dict(form))
-            if self.proxy_secret is not None and form.get("refresh_token") in (None, self.proxy_placeholder):
-                form["refresh_token"] = self.proxy_secret
+                if self.proxy_secret is not None and form.get("refresh_token") in (None, self.proxy_placeholder):
+                    form["refresh_token"] = self.proxy_secret
             return self.login(url, form)
         if method != "GET":
             self.error(405)
