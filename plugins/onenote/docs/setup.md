@@ -268,18 +268,23 @@ clone's launcher by path, add this to your Claude Code user settings: `~/.claude
       "Read(~/.config/onenote-graph/**)",
       "Edit(~/.config/onenote-graph/**)",
       "Read(~/AppData/Local/onenote-graph/**)",
-      "Edit(~/AppData/Local/onenote-graph/**)"
+      "Edit(~/AppData/Local/onenote-graph/**)",
+      "Bash(bash */plugins/onenote/scripts/onenote.sh export-refresh*)"
     ]
   }
 }
 ```
 
-These rules are for a caller that calls the clone's launcher by path, unquoted; a caller that binds the MCP tools needs none of these rules. With a GitHub install, the skill's own `allowed-tools` pre-approve the reads while the skill is in use. Don't allowlist `signin` or `signout`. The deny rules guard against accidents; they aren't a security boundary (see
+These rules are for a caller that calls the clone's launcher by path, unquoted; a caller that binds the MCP tools needs none of these rules. With a GitHub install, the skill's own `allowed-tools` pre-approve the reads while the skill is in use. Don't allowlist `signin`, `signout` or `export-refresh` (it prints a secret: the deny rule above refuses it, and it is yours to run in your own terminal). The deny rules guard against accidents; they aren't a security boundary (see
 the README's threat model).
 
 **Copilot CLI** asks before each call; answering "yes" approves that one call. Per Copilot's documentation (to be confirmed in the live run), its session approval and
 `--allow-tool` approve by tool or command prefix, not by the plugin's path, so they would approve any `py` or `bash`
 command: don't approve those broadly. Approve the reader's calls one at a time.
+
+## Cloud environments
+
+To run the reader where nothing is signed in (a cloud environment), see the README's [Cloud environments](../README.md#cloud-environments): a refresh token from `export-refresh` goes into the environment's secret, and the reader redeems it in memory.
 
 ## Switching accounts
 

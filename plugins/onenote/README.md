@@ -75,7 +75,7 @@ The refresh token is cached in `token.json` in the state folder:
 | Windows | `%LOCALAPPDATA%\onenote-graph\token.json` | Encrypted with DPAPI for your Windows user; the folder's inherited permissions are removed and only your user has access |
 | Linux / macOS | `~/.config/onenote-graph/token.json` (or under `$XDG_CONFIG_HOME`) | Folder `700`, file `600`. **Not encrypted**: it relies on your disk encryption |
 
-It's never printed, never stored in the plugin folder, and never in any git repository. `%LOCALAPPDATA%` doesn't
+It's never printed (except by `export-refresh`, [below](#cloud-environments)), never stored in the plugin folder, and never in any git repository. `%LOCALAPPDATA%` doesn't
 roam between Windows machines, so each machine signs in separately. A plaintext token file from the earlier
 PowerShell reader is encrypted the first time it's used.
 
@@ -97,7 +97,7 @@ All print compact JSON. Times are UTC, `YYYY-MM-DDTHH:MM:SSZ`.
 
 | Command | Purpose |
 |---|---|
-| `status` | Account kind, signed in?, granted scopes, `write` (must be `false`), notebook count |
+| `status` | Account kind, `source` of the token, signed in?, granted scopes, `write` (must be `false`), notebook count. `source` is `token file`, `ONENOTE_ACCESS_TOKEN`, `ONENOTE_REFRESH_TOKEN (network-secret)` or `ONENOTE_REFRESH_TOKEN`; in a refresh mode `refreshMode` is `network-secret` or `value` ([Cloud environments](#cloud-environments)) |
 | `notebooks` | All notebooks |
 | `sections [--notebook <id>]` | Sections with their path (`Notebook > Group > … > Section`) and modified time |
 | `pages --section "<path>"` / `pages --id <id>` `[--top <n>]` | Every page of a section, oldest first, with created and modified times |
@@ -108,6 +108,7 @@ All print compact JSON. Times are UTC, `YYYY-MM-DDTHH:MM:SSZ`.
 | `files --id <id> --out-dir <dir>` | Only a page's attachments and images |
 | `signin --browser [--timeout <s>]` / `signin --device [--start \| --wait]` | Sign in |
 | `signout` | Delete the cached sign-in |
+| `export-refresh` | In your own terminal only: print this sign-in's new refresh token (a secret) for a cloud environment ([Cloud environments](#cloud-environments)) |
 
 Every read is fresh: Graph keeps a personal account's page modified time at the created time even after edits, so
 nothing is skipped as unchanged. `page.txt` keeps the text format of the earlier reader (pinned by a test), so
@@ -204,6 +205,78 @@ the MCP tools, as above: the server key `onenote`, the tool names (the command w
 `signinCommand` (`tests/onenote/mcp-tools.json`); and the walk-row format (`tests/onenote/walk-rows.tsv`). Within one
 interface version it only grows. The MCP tools and walk rows are additions to the first version, which has no
 `interface` field.
+
+## Cloud environments
+
+For an environment with no sign-in of its own, such as a cloud environment that runs this plugin, the reader can redeem a
+refresh token from the environment, for as long as it stays valid. Nothing is written to disk: the access token lives in
+the reader's memory only, and the response's new refresh token is dropped.
+
+**Not yet live-checked:** the `network-secret` route (the environment's secret proxy supplying the token) has not been
+run in a real cloud environment (ADR 15: nothing is claimed before a live run). The automated tests cover it against a
+fake Graph.
+
+### The two modes
+
+Set `ONENOTE_REFRESH_TOKEN`. It counts only when `ONENOTE_ACCESS_TOKEN` is unset and there is no token file (a machine
+with a local sign-in never silently takes this mode; a stale token file blocks it with the usual error).
+
+- **`ONENOTE_REFRESH_TOKEN=network-secret`:** the reader sends the refresh request without a `refresh_token` field, and
+  the environment's secret proxy fills it in on the way out. The token itself is never in the environment's variables.
+- **Any other value:** the value is the refresh token (printable ASCII, no spaces). This is the fallback when the
+  environment has no secret proxy. The value is readable by the environment's users and by the model, so prefer
+  `network-secret`.
+
+`status` shows the mode: `"source": "ONENOTE_REFRESH_TOKEN (network-secret)"` or `"ONENOTE_REFRESH_TOKEN"`, with
+`refreshMode` `network-secret` or `value`. The reader asks the token endpoint once per command (again after the access
+token expires or after a 401), and through the MCP tools once per tool call, since each call builds its own reader.
+
+### Get the token: `export-refresh`
+
+On a machine where you are signed in, in your own terminal (never through the agent):
+
+```bash
+bash '<plugin folder>/scripts/onenote.sh' export-refresh | clip        # Windows: in PowerShell 7 use py -3 -I -S -X utf8 '<plugin folder>/scripts/onenote.py' export-refresh | Set-Clipboard
+bash '<plugin folder>/scripts/onenote.sh' export-refresh | xclip -selection clipboard    # Linux
+```
+
+It refreshes this sign-in, stores the result as usual, and prints **only the new refresh token** on stdout, so it
+pipes to a clipboard and never shows on screen. On stderr it says what the token is, when it is valid up to (about 90
+days; less with federated sign-in; a password change ends it; Microsoft doesn't document a personal account's limit),
+when to re-seed, and how to revoke it. This machine's sign-in keeps working.
+
+It is not an MCP tool. It refuses to run when `CLAUDECODE`, `COPILOT_CLI` or `CLAUDE_PLUGIN_ROOT` is set, and when
+`ONENOTE_ACCESS_TOKEN` or `ONENOTE_REFRESH_TOKEN` is set. The client check is a guardrail, not a boundary (a process can
+unset a variable): `CLAUDECODE` was seen set in Claude Code's shell, and `COPILOT_CLI` in the shell tool of Copilot
+CLI on Windows (Linux not checked).
+
+### Set up the environment
+
+Whatever the environment calls these settings:
+
+1. **Setup script:** clone this repository at a pinned commit, and for a work account write
+   `~/.config/onenote-graph/config.json` with the tenant and client id ([setup](docs/setup.md#2-choose-the-account)):
+   `{"account": "work", "tenant": "<tenant>", "client_id": "<client id>"}`. A personal account needs no
+   `config.json`.
+2. **Variable:** `ONENOTE_REFRESH_TOKEN=network-secret` (or the token itself, the fallback above).
+3. **Network:** allow `graph.microsoft.com` (the reads) and `login.microsoftonline.com` (the token request).
+4. **Secret** (for `network-secret`, if the environment offers secrets filled in by a proxy; see its own documentation):
+   type Body parameter, host `login.microsoftonline.com`, name `refresh_token`, value from `export-refresh`.
+
+### The risk, and revoking
+
+A refresh token is usable inside that environment for up to 90 days (less with federated sign-in; a password change ends
+it), and any process there can redeem it. With the fallback value, it also sits in a variable that the environment's
+users and the model can read. The token can only read notes (`Notes.Read`; anything broader is refused). An access token
+already issued lasts about an hour more.
+
+- **Work account:** sign out of all sessions (the user's `revokeSignInSessions`; takes effect in minutes), or the
+  app's sessions at <https://mysignins.microsoft.com>.
+- **Personal account:** remove **"Microsoft Graph Command Line Tools"** at <https://account.live.com/consent/Manage>, or
+  use Sign out everywhere (up to 24 hours).
+
+Revoking ends your local sign-in too (sign in again with `signin`). Re-seed about every 80 days: run `export-refresh`
+again and replace the secret. When the token has expired or been revoked, `status` shows `working: false` with an error.
 
 ## Sign out / revoke
 
