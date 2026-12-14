@@ -256,7 +256,7 @@ Whatever the environment calls these settings:
 
 1. **Setup script:** clone this repository at a pinned commit, and for a work account write
    `~/.config/onenote-graph/config.json` with the tenant and client id ([setup](docs/setup.md#2-choose-the-account)):
-   `{"account": "work", "tenant": "<tenant>", "client_id": "<client id>"}`. A personal account needs no
+   `{"tenant": "<tenant>", "client_id": "<client id>"}`. A personal account needs no
    `config.json`.
 2. **Variable:** `ONENOTE_REFRESH_TOKEN=network-secret` (or the token itself, the fallback above).
 3. **Network:** allow `graph.microsoft.com` (the reads) and `login.microsoftonline.com` (the token request).
