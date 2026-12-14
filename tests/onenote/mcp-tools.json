@@ -129,7 +129,7 @@
   },
   {
     "name": "page",
-    "description": "Read one page (its id in id) into <out_dir>/<title>_<id>/: page.txt (read it first), page.html, files/, metadata.json.",
+    "description": "Read one page (pass its id as id) into <out_dir>/<title>_<id>/: page.txt (read it first), page.html, files/, metadata.json.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -211,7 +211,7 @@
   },
   {
     "name": "files",
-    "description": "Download only a page's attachments and images (its id in id) into <out_dir>/<title>_<id>/files/.",
+    "description": "Download only a page's attachments and images (pass its id as id) into <out_dir>/<title>_<id>/files/.",
     "inputSchema": {
       "type": "object",
       "properties": {

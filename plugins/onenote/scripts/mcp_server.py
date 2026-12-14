@@ -87,13 +87,13 @@ TOOLS = [
     _tool("recent", "Most recently modified pages across notebooks (default 20).", {"top": TOP}, big=True),
     _tool("search", "Pages whose title contains the text (case-insensitive; not full-text; default 50).",
           {"query": _p("string", "The text to find in page titles."), "top": TOP}, ["query"], big=True),
-    _tool("page", "Read one page (its id in id) into <out_dir>/<title>_<id>/: page.txt (read it first), page.html, files/, metadata.json.",
+    _tool("page", "Read one page (pass its id as id) into <out_dir>/<title>_<id>/: page.txt (read it first), page.html, files/, metadata.json.",
           {"id": PAGE_ID, "out_dir": OUT_DIR, "walk": WALK, "no_attachments": NO_ATT, "no_images": NO_IMG},
           ["id", "out_dir"]),
     _tool("section-export", "Read every page of a section into out_dir, one folder per page as page does.",
           {"section": SECTION, "id": SECTION_ID, "out_dir": OUT_DIR, "walk": WALK, "no_attachments": NO_ATT,
            "no_images": NO_IMG}, ["out_dir"], big=True),
-    _tool("files", "Download only a page's attachments and images (its id in id) into <out_dir>/<title>_<id>/files/.",
+    _tool("files", "Download only a page's attachments and images (pass its id as id) into <out_dir>/<title>_<id>/files/.",
           {"id": PAGE_ID, "out_dir": OUT_DIR}, ["id", "out_dir"]),
 ]
 BY_NAME = {t["name"]: t for t in TOOLS}

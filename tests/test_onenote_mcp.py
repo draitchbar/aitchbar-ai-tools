@@ -139,7 +139,7 @@ def test_tools_list_pinned():
     assert [t["name"] for t in tools if "_meta" in t] == ["sections", "pages", "recent", "search", "section-export"]
     for t in tools:   # a page id goes in id: Copilot first sent it as page (wiki-tools #238)
         if t["name"] in ("page", "files"):
-            assert "(its id in id)" in t["description"]
+            assert "(pass its id as id)" in t["description"]
             assert "named id, not page" in t["inputSchema"]["properties"]["id"]["description"]
     for t in tools:
         assert t["inputSchema"]["additionalProperties"] is False
