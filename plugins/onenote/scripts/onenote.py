@@ -19,7 +19,7 @@ Read-only rules, enforced here:
 - From the caller, only page, section and notebook ids (checked against
   ID_RE, and not "." or "..") go into a URL. Attachments and images are fetched only from OneNote resource
   links on graph.microsoft.com (RESOURCE_RE).
-- Tokens are never printed.
+- Tokens are never printed, except by export-refresh.
 
 One account per machine. Without config.json: a personal Microsoft account,
 signed in as the public "Microsoft Graph Command Line Tools" app at
@@ -38,6 +38,19 @@ ONENOTE_ACCESS_TOKEN, when set, is the bearer token: no sign-in, token file
 or refresh. It must be a JWT whose scp passes the scope check, issued to the
 configured work app (appid/azp) in its tenant (tid) for Graph (aud): work
 accounts only (a personal account's token is opaque, and refused).
+
+Refresh mode, for an environment with no sign-in of its own (a cloud
+environment): with no ONENOTE_ACCESS_TOKEN and no token file (one that exists
+is used, or refused, as always), ONENOTE_REFRESH_TOKEN selects it. The value
+"network-secret" sends the refresh grant without a refresh_token field
+(NETWORK_SECRET_FIELD), for the environment's secret proxy to fill in; any
+other value is the refresh token itself (printable ASCII, no spaces). A run
+redeems it at the configured tenant and client_id once (again on expiry or a
+401), keeps only the access token and its expiry in memory, drops the
+response's new refresh token and writes nothing. The scope check applies to the answer. export-refresh, which
+refuses to run inside Claude Code or Copilot CLI (CLAUDECODE, COPILOT_CLI,
+CLAUDE_PLUGIN_ROOT: a guardrail), refreshes this machine's sign-in and prints
+the new refresh token on stdout, the one command that prints a token.
 
 Page text is the earlier reader's format, ported byte for byte (html_to_text
 and page_text; .NET's regex, whitespace and HtmlDecode rules are reproduced
@@ -112,6 +125,11 @@ ID_RE = re.compile(r"^[A-Za-z0-9!._-]{1,400}$")
 RESOURCE_RE = re.compile(r"^https://graph\.microsoft\.com/v1\.0/[^?#]*/onenote/resources/[A-Za-z0-9!._-]+/(\$value|content)$")
 GUID_RE = re.compile(r"^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$")
 TENANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
+REFRESH_VAR = "ONENOTE_REFRESH_TOKEN"
+NETWORK_SECRET = "network-secret"
+# The refresh_token field sent in network-secret mode: None omits it (the proxy adds it), a string is a placeholder it replaces.
+NETWORK_SECRET_FIELD = None
+CLIENT_VARS = ("CLAUDECODE", "COPILOT_CLI", "CLAUDE_PLUGIN_ROOT")
 WRITE_SCOPE_RE = re.compile(r"(ReadWrite|Write|Create|Manage|Send|Delete)")
 MAX_RETRY_WAIT = 30   # seconds; longer Retry-After waits fail instead
 DPAPI_PREFIX = "dpapi:v1:"
@@ -136,6 +154,7 @@ USAGE = """usage: onenote.sh <command> [options]
   signin --browser [--timeout <seconds>]
   signin --device [--start | --wait]
   signout
+  export-refresh   (in your own terminal: prints this sign-in's new refresh token)
 A section path is "Notebook > [Group > ...] > Section", matched case-insensitively."""
 
 
@@ -587,12 +606,42 @@ def login_error(e):
     return str(e)
 
 
+def refresh_error(e):
+    """Only the OAuth error code, the HTTP status or the exception's class: no text that could echo a token."""
+    if isinstance(e, HttpError):
+        err = _json_body(e.body).get("error")
+        return err if isinstance(err, str) and re.fullmatch(r"[a-z_]{1,64}", err) else "HTTP %d" % e.status
+    return type(e).__name__
+
+
+def refresh_grant(cfg, refresh_token, hint, quiet=False):
+    """The refresh grant's answer (refresh_token None: the field left out). A
+    failure dies with HINT; quiet: with refresh_error's code only."""
+    fields = {"client_id": cfg.client_id, "grant_type": "refresh_token", "scope": REQUEST_SCOPE}
+    if refresh_token is not None:
+        fields["refresh_token"] = refresh_token
+    try:
+        return post_login(cfg.auth_base + "/token", fields)
+    except (HttpError, OSError, ValueError) as e:
+        die("token refresh failed (%s). %s" % (refresh_error(e) if quiet else login_error(e), hint))
+
+
+def refresh_mode():
+    """"network-secret" or "value" when ONENOTE_REFRESH_TOKEN is used: no
+    ONENOTE_ACCESS_TOKEN and no token file. Otherwise None."""
+    v = os.environ.get(REFRESH_VAR, "").strip()
+    if not v or os.environ.get("ONENOTE_ACCESS_TOKEN") or os.path.exists(token_path()):
+        return None
+    return "network-secret" if v == NETWORK_SECRET else "value"
+
+
 class Graph:
     """GET-only access to graph.microsoft.com with the configured account."""
 
     def __init__(self, cfg):
         self.cfg = cfg
         self._env_checked = False
+        self._mem_token, self._mem_expires, self.scope = None, 0, None   # refresh mode: memory only
 
     def access_token(self, force_refresh=False):
         if os.environ.get("ONENOTE_ACCESS_TOKEN"):
@@ -600,24 +649,47 @@ class Graph:
                 check_env_token(self.cfg)
                 self._env_checked = True
             return os.environ["ONENOTE_ACCESS_TOKEN"]
+        mode = refresh_mode()
+        if mode:
+            if force_refresh or not self._mem_token or time.time() >= self._mem_expires:
+                self._env_refresh(mode)
+            return self._mem_token
         tok = read_token(self.cfg)
         if not force_refresh and time.time() < int(tok.get("expires_at") or 0):
             return tok["access_token"]
-        try:
-            resp = post_login(self.cfg.auth_base + "/token", {
-                "client_id": self.cfg.client_id, "grant_type": "refresh_token",
-                "refresh_token": tok.get("refresh_token") or "", "scope": REQUEST_SCOPE})
-        except (HttpError, OSError) as e:
-            die("token refresh failed (%s). %s" % (login_error(e), sign_in_hint()))
+        resp = refresh_grant(self.cfg, tok.get("refresh_token") or "", sign_in_hint())
         save_token(resp, self.cfg, tok.get("refresh_token"))
         return resp.get("access_token")
+
+    def _env_refresh(self, mode):
+        """Redeems ONENOTE_REFRESH_TOKEN; keeps the access token in memory, nothing else."""
+        self._mem_token = None
+        v = os.environ[REFRESH_VAR].strip()
+        if not re.fullmatch(r"[!-~]+", v):
+            die("%s must be printable ASCII without spaces (its value is not shown)." % REFRESH_VAR)
+        hint = ("%s may have expired or been revoked: run export-refresh in your own terminal, on a machine signed in "
+                "to this account, and update it; and check that %s names the account's tenant and client_id (none "
+                "for a personal account)." % (REFRESH_VAR, config_path()))
+        resp = refresh_grant(self.cfg, NETWORK_SECRET_FIELD if mode == NETWORK_SECRET else v, hint, quiet=True)
+        self.scope = resp.get("scope")
+        assert_read_only(self.scope, self.cfg)
+        if not resp.get("access_token"):
+            die("the sign-in service returned no access token. " + hint)
+        try:
+            life = int(resp.get("expires_in") or 0)
+        except (TypeError, ValueError):
+            life = 0
+        if life <= 0:
+            die("the sign-in service returned no token lifetime (expires_in). " + hint)
+        self._mem_token = resp["access_token"]
+        self._mem_expires = time.time() + max(life - 120, life // 2)
 
     def get(self, url, out_file=None):
         """GET a Graph URL (absolute, or relative to v1.0): its JSON, or with
         OUT_FILE the body saved there (returns the byte count)."""
         if not re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", url):
             url = GRAPH + "/" + url.lstrip("/")
-        refreshed = False
+        refreshed = force = False
         attempt = 0
         redirects = 0
         while True:
@@ -625,7 +697,8 @@ class Graph:
             u = urllib.parse.urlsplit(url)
             if u.scheme != "https" or u.hostname != GRAPH_HOST or u.port not in (None, 443):
                 die("refusing to send the token outside https://%s/: %s" % (GRAPH_HOST, url))
-            headers = {"Authorization": "Bearer " + self.access_token(refreshed), "Accept": "*/*" if out_file else "application/json"}
+            headers = {"Authorization": "Bearer " + self.access_token(force), "Accept": "*/*" if out_file else "application/json"}
+            force = False   # one forced refresh per 401, not on every later retry
             try:
                 _, _, body = http_request("GET", url, headers)
             except HttpError as e:
@@ -653,7 +726,7 @@ class Graph:
             if status == 401 and os.environ.get("ONENOTE_ACCESS_TOKEN"):
                 die("Graph rejected ONENOTE_ACCESS_TOKEN (HTTP 401); it may have expired.")
             if status == 401 and not refreshed:
-                refreshed = True
+                refreshed = force = True
                 continue
             if status in (0, 429, 500, 502, 503, 504) and attempt < 4:
                 wait = retry_wait(err, attempt)
@@ -1174,11 +1247,21 @@ def revoke_hint(cfg):
 def cmd_status(g, args):
     cfg = g.cfg
     out = {"account": cfg.account}
+    failed = None
     try:
         if os.environ.get("ONENOTE_ACCESS_TOKEN"):
             out["source"] = "ONENOTE_ACCESS_TOKEN"
             out["signedIn"] = True
             scope = env_token_claims()["scp"]
+        elif refresh_mode():
+            out.update(source=REFRESH_VAR, refreshMode=refresh_mode(), signedIn=True)
+            try:
+                g.access_token()
+            except Refused as e:
+                if g.scope is None:
+                    raise
+                failed = e   # refused after the scope was known: report the scope, no Graph call
+            scope = g.scope
         else:
             out["source"] = "token file"
             out["signedIn"] = os.path.exists(token_path())
@@ -1190,6 +1273,8 @@ def cmd_status(g, args):
             out["write"] = bool(w)
             if w:
                 out["writeScopes"] = w
+            if failed:
+                raise failed
             out["notebookCount"] = len(g.collection("me/onenote/notebooks?$select=id"))
             out["working"] = True
         else:
@@ -1315,6 +1400,8 @@ def _section_export(g, args, wf):
 def cmd_signin(cfg, args):
     if os.environ.get("ONENOTE_ACCESS_TOKEN"):
         say("Note: ONENOTE_ACCESS_TOKEN is set, so the reader uses it and ignores this sign-in.", sys.stderr)
+    elif os.environ.get(REFRESH_VAR, "").strip():
+        say("Note: %s is set; this sign-in's token file takes precedence over it." % REFRESH_VAR, sys.stderr)
     if args.browser == args.device:
         die("give signin --browser or signin --device.")
     if args.browser:
@@ -1337,6 +1424,34 @@ def cmd_signout(cfg, args):
         if os.path.exists(p):
             os.remove(p)
     say("Signed out (cached token deleted). " + revoke_hint(cfg))
+    if refresh_mode():
+        say("Note: %s is set, so the reader now uses it (refresh mode)." % REFRESH_VAR, sys.stderr)
+
+
+def cmd_export_refresh(cfg, args):
+    """Refreshes this machine's sign-in, stores it, and prints the new refresh token (stdout only)."""
+    if any(os.environ.get(k) for k in CLIENT_VARS):
+        die("export-refresh prints a token; run it in your own terminal, not inside Claude Code or Copilot CLI.")
+    if os.environ.get("ONENOTE_ACCESS_TOKEN") or os.environ.get(REFRESH_VAR, "").strip():
+        die("export-refresh exports this machine's own sign-in; unset ONENOTE_ACCESS_TOKEN and %s first." % REFRESH_VAR)
+    tok = read_token(cfg)
+    resp = refresh_grant(cfg, tok.get("refresh_token") or "", sign_in_hint())
+    save_token(resp, cfg, tok.get("refresh_token"))
+    if not resp.get("refresh_token"):
+        die("the sign-in service returned no new refresh token, so there is nothing to export (this machine's "
+            "sign-in was refreshed and still works).")
+    now = datetime.now(timezone.utc)
+    life = ("less with federated sign-in" if cfg.account == "work"
+            else "Microsoft doesn't document a personal account's limit")
+    revoke = ("To revoke it: sign out of all your sessions (takes minutes); that also ends this machine's sign-in."
+              if cfg.account == "work" else "To revoke it: remove \"Microsoft Graph Command Line Tools\" at "
+              "https://account.live.com/consent/Manage, or use Sign out everywhere (up to 24 hours).")
+    say(resp["refresh_token"])
+    say("That is a new OneNote refresh token for this sign-in (read-only, Notes.Read). Paste it into the cloud "
+        "environment's secret, or %s there; anyone who has it can read your notes. Valid up to about %s (%s; a "
+        "password change ends it); re-seed by %s. This machine's sign-in should keep working. %s" % (
+            REFRESH_VAR, (now + timedelta(days=90)).strftime("%Y-%m-%d"), life,
+            (now + timedelta(days=80)).strftime("%Y-%m-%d"), revoke), sys.stderr)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -1381,6 +1496,7 @@ def parse(argv):
     c.add_argument("--wait", action="store_true")
     c.add_argument("--timeout", type=int, default=300)
     cmd("signout")
+    cmd("export-refresh")
     a = p.parse_args(argv)
     if not a.command:
         die("no command.\n" + USAGE)
@@ -1406,6 +1522,8 @@ def main(argv=None):
             cmd_signin(cfg, args)
         elif args.command == "signout":
             cmd_signout(cfg, args)
+        elif args.command == "export-refresh":
+            cmd_export_refresh(cfg, args)
         else:
             COMMANDS[args.command](Graph(cfg), args)
         return 0

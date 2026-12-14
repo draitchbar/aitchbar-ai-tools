@@ -103,6 +103,12 @@ def test_skill_maps_launcher_names():
     assert "give them the sign-in terminal line as in step 4 of the sign-in below, not the line for your shell" in body()
 
 
+def test_skill_refresh_mode_never_signs_in():
+    b = body()
+    assert "if `source` is `ONENOTE_REFRESH_TOKEN`, never sign in" in b and "export-refresh" in b
+    assert b.index("**Refresh mode:**") < b.index("**Through the MCP tools**") < b.index("**Through the shell call:**")
+
+
 def test_skill_sign_in_steps():
     b = body()
     for step in ("{onenote} signin --device --start", "{onenote} signin --device --wait", "run_in_background: true",

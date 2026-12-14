@@ -268,18 +268,23 @@ clone's launcher by path, add this to your Claude Code user settings: `~/.claude
       "Read(~/.config/onenote-graph/**)",
       "Edit(~/.config/onenote-graph/**)",
       "Read(~/AppData/Local/onenote-graph/**)",
-      "Edit(~/AppData/Local/onenote-graph/**)"
+      "Edit(~/AppData/Local/onenote-graph/**)",
+      "Bash(bash */plugins/onenote/scripts/onenote.sh export-refresh*)"
     ]
   }
 }
 ```
 
-These rules are for a caller that calls the clone's launcher by path, unquoted; a caller that binds the MCP tools needs none of these rules. With a GitHub install, the skill's own `allowed-tools` pre-approve the reads while the skill is in use. Don't allowlist `signin` or `signout`. The deny rules guard against accidents; they aren't a security boundary (see
+These rules are for a caller that calls the clone's launcher by path, unquoted; a caller that binds the MCP tools needs none of these rules. With a GitHub install, the skill's own `allowed-tools` pre-approve the reads while the skill is in use. Don't allowlist `signin`, `signout` or `export-refresh` (it prints a secret: the deny rule above refuses it, and it is yours to run in your own terminal). The deny rules guard against accidents; they aren't a security boundary (see
 the README's threat model).
 
 **Copilot CLI** asks before each call; answering "yes" approves that one call. Per Copilot's documentation (to be confirmed in the live run), its session approval and
 `--allow-tool` approve by tool or command prefix, not by the plugin's path, so they would approve any `py` or `bash`
 command: don't approve those broadly. Approve the reader's calls one at a time.
+
+## Cloud environments
+
+To run the reader where nothing is signed in (a cloud environment), see the README's [Cloud environments](../README.md#cloud-environments): a refresh token from `export-refresh` goes into the environment's secret, and the reader redeems it in memory.
 
 ## Switching accounts
 
@@ -309,6 +314,7 @@ Until you sign in again, the reader refuses the old sign-in ("the cached sign-in
 | The reader can't reach Microsoft inside the agent, but works in your terminal | The client's sandbox blocks the network. Allow `graph.microsoft.com` and `login.microsoftonline.com` (sign-in and token refresh) for the shell tool, or turn the sandbox off for the reader's calls |
 | Copilot CLI asks for every reader call | That is intended ([step 5](#5-permissions-recommended)) |
 | `status` shows `signedIn: false`, or `working: false` with a refresh error | Sign in again ([step 3](#3-sign-in)). Refresh tokens expire after long inactivity |
+| `status` shows `source: ONENOTE_REFRESH_TOKEN` and `working: false` | The refresh token expired or was revoked. Don't sign in there: run `export-refresh` in your own terminal and replace the value ([README](../README.md#cloud-environments)) |
 | "refusing token: expected only Notes.Read" | The app was granted more than `Notes.Read`. Personal: remove the app at <https://account.live.com/consent/Manage> and sign in again. Work: remove the extra permissions (e.g. `User.Read`) from the app registration |
 | Device code refused, or "AADSTS…" mentioning Conditional Access (work) | Use `signin --browser` in a terminal |
 | "AADSTS65001" or a consent prompt you can't accept (work) | Consent to `Notes.Read` hasn't been granted. Ask an admin to grant it on the app registration |
