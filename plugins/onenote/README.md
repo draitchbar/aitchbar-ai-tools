@@ -193,6 +193,9 @@ through MCP, a `PreToolUse` hook that sees the call's inputs) passed on Windows 
 Code 2.1.345), with Copilot CLI 1.0.117 and 1.0.125 on both, on both install routes. This doesn't change the table at the top: Copilot CLI
 support is not claimed yet.
 
+Walk rows, tested live on Windows (2026-12-13 and 14): 33 untouched pages in 3 sections of a work account, read a day
+apart, gave the same hash for every page, and `--walk` wrote those hashes. Linux is not checked yet.
+
 ## Interface
 
 The reader's public interface ([ADR 5](../../docs/adr.md#5-readers-are-general-with-a-versioned-public-interface)):
