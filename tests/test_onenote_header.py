@@ -495,7 +495,7 @@ def test_command_words():
     (sub,) = [a for a in got[0]._actions if isinstance(a, argparse._SubParsersAction)]
     words = set(sub.choices)
     assert words == {"status", "notebooks", "sections", "pages", "recent", "search", "page", "files",
-                     "section-export", "signin", "signout"}
+                     "section-export", "signin", "signout", "export-refresh"}
     assert all(re.fullmatch(r"[a-z][a-z0-9-]*", w) for w in words)
 
 
