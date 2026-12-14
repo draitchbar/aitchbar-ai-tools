@@ -117,9 +117,9 @@ def test_skill_sign_in_steps():
     assert b.index("there is no sign-in tool") < b.index("**Through the shell call:**") < b.index("--device --start")
 
 
-def test_skill_has_wiki_section():
+def test_skill_has_caller_section():
     b = body()
-    assert "## For wiki source contracts" in b
+    assert "## For callers that bind the reader" in b
     assert "uses the plugin's MCP tools" in b and "never a script path" in b and "never the session header's lines" in b
     # Scoped before the header lookup and its Stop rule, so a session with the MCP tools reads it first.
     scope = "when the onenote MCP tools are in this session's tool list"

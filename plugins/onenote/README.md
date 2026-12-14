@@ -1,7 +1,7 @@
 # onenote — read-only OneNote for Claude Code
 
 Gives Claude Code read-only access to OneNote through Microsoft Graph. The skill is `onenote:reader`. The agent uses it
-when you mention OneNote or your notebooks, and wiki source contracts use it as their OneNote reader. Both clients get a session header that tells the skill how to call the reader ([Session header](#session-header)). GitHub Copilot CLI support is being tested and not claimed yet.
+when you mention OneNote or your notebooks, and other tools can bind it as their OneNote reader. Both clients get a session header that tells the skill how to call the reader ([Session header](#session-header)). GitHub Copilot CLI support is being tested and not claimed yet.
 
 What it can do: list notebooks, sections (including section groups) and pages, find pages by title, read a page or a
 whole section as text, and download a page's attachments and images. The same read commands are also offered as MCP
@@ -110,8 +110,8 @@ All print compact JSON. Times are UTC, `YYYY-MM-DDTHH:MM:SSZ`.
 | `signout` | Delete the cached sign-in |
 
 Every read is fresh: Graph keeps a personal account's page modified time at the created time even after edits, so
-nothing is skipped as unchanged. `page.txt` keeps the text format of the earlier reader (pinned by a test), so wiki
-snapshots stay comparable. Attachments and images are only downloaded from OneNote resource links on
+nothing is skipped as unchanged. `page.txt` keeps the text format of the earlier reader (pinned by a test), so
+snapshots of it stay comparable. Attachments and images are only downloaded from OneNote resource links on
 `graph.microsoft.com`; anything else is listed as skipped.
 
 ### Walk rows (`--walk <file>`)

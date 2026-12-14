@@ -41,7 +41,7 @@ accounts only (a personal account's token is opaque, and refused).
 
 Page text is the earlier reader's format, ported byte for byte (html_to_text
 and page_text; .NET's regex, whitespace and HtmlDecode rules are reproduced
-here), pinned by tests/onenote/page-rich.golden: wikis diff fresh text
+here), pinned by tests/onenote/page-rich.golden: callers diff fresh text
 against snapshots of it. Every read is fresh; nothing is skipped as
 unchanged (Graph keeps a personal account's modified time at the created
 time after edits).

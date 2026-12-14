@@ -14,7 +14,7 @@ Pick your path; each is a short list of the steps below, done once per machine. 
 | **Linux** | [Linux, personal](#linux-personal-account) | [Linux, work](#linux-work-account) |
 
 One account per machine: pick one column. The reader doesn't take an account from the command line, so neither
-Claude nor a wiki can switch it.
+Claude nor a tool that calls the reader can switch it.
 
 ### Windows, personal account
 1. [Install the plugin](#1-install-the-plugin).

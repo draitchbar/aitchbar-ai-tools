@@ -19,7 +19,7 @@ A plugin therefore never assumes where it's installed. Hooks find its files thro
 - **A clone:** lets a change be tried on every machine before it's merged. It's also what wikis need today: wiki-tools' guard refuses every command that names `.claude/plugins/`, so a reader installed from GitHub can't be called from inside a wiki until wiki-tools allows it.
 - **One MCP config (2026-12-13):** one file to change. The live gate showed both clients start the server from it on both install routes (Windows and Linux): Copilot CLI reads `.mcp.json` for a plugin without its Agent Plugins schema and expands `${CLAUDE_PLUGIN_ROOT}` in its `args`. Its `"tools": ["*"]` is for Copilot, which requires the key; Claude Code doesn't need it and starts the server with it.
 
-**Turned down.** Supporting one route only: clone-only made GitHub installs second-class, and GitHub-only would break wikis today. A config file per client (2026-12-13): not needed once one file worked, and Copilot's Agent Plugins format, whose `mcp.json` is the documented one, would change how Copilot reads the whole plugin.
+**Turned down.** Supporting one route only: clone-only made GitHub installs second-class, and GitHub-only would break callers that use a clone today. A config file per client (2026-12-13): not needed once one file worked, and Copilot's Agent Plugins format, whose `mcp.json` is the documented one, would change how Copilot reads the whole plugin.
 
 **Cost.**
 - Both routes are tested per client by the owner's live run (`tests/live-test.py`, entry 15), not in CI.
@@ -101,7 +101,7 @@ wiki-tools is one caller, not a special case.
 
 **Why.** A reader is useful in any session and to any repo. Keeping callers out of the reader puts a change in a CLI in one place, and an interface that only grows within a version lets callers rely on it without coordinating every change. MCP tools named by the command words, with the CLI's output as their results, keep one interface rather than two (2026-12-13).
 
-**Turned down.** A reader that reads a caller's own files, such as a wiki's instance file. That is stronger, because a session can't choose its own scope, but it couples the reader to that caller. Passing the scope as an argument was accepted as weaker: leaving a root out is a scope slip, not a write. MCP tools with results of their own shape, or a sign-in tool (2026-12-13): a second interface to keep in step, and sign-in stays in the user's own terminal.
+**Turned down.** A reader that reads a caller's own files, such as a caller's own config file. That is stronger, because a session can't choose its own scope, but it couples the reader to that caller. Passing the scope as an argument was accepted as weaker: leaving a root out is a scope slip, not a write. MCP tools with results of their own shape, or a sign-in tool (2026-12-13): a second interface to keep in step, and sign-in stays in the user's own terminal.
 
 **Cost.** An interface change costs a design pass and a migration path. Callers still have to make their side of it. Since 2026-12-13 the tool list and the walk-row format count too: renaming a tool or changing the hash rule is a new interface version.
 

@@ -1,6 +1,6 @@
 ---
 name: reader
-description: "Read the user's OneNote notebooks (read-only) via Microsoft Graph — list notebooks, sections and pages, find pages by title, read a page or a whole section as text, download a page's attachments and images. Use whenever the user mentions OneNote, their notes/notebooks, or a wiki source needs a OneNote reader."
+description: "Read the user's OneNote notebooks (read-only) via Microsoft Graph — list notebooks, sections and pages, find pages by title, read a page or a whole section as text, download a page's attachments and images. Use whenever the user mentions OneNote, their notes/notebooks, or another tool needs a OneNote reader."
 allowed-tools:
   - Bash(bash '${CLAUDE_PLUGIN_ROOT}/scripts/onenote.sh' status *)
   - Bash(bash '${CLAUDE_PLUGIN_ROOT}/scripts/onenote.sh' notebooks *)
@@ -21,7 +21,7 @@ All access is **read-only**: only the `Notes.Read` permission is requested, a to
 
 ## The reader's call
 
-**MCP tools:** when the onenote MCP tools are in this session's tool list (Claude Code `mcp__plugin_onenote_onenote__<command>`, Copilot CLI `onenote-<command>`), a caller that binds the reader uses them (see "For wiki source contracts" below): one tool per command, its options as inputs in snake_case (`out_dir`, `no_attachments`, …). This skill's own route is the header's call line below. Below, the reader's call is written `{onenote}`. It is the command after `as:` on the line for the shell tool you are about to use, in the session header that starts `OneNote reader (onenote plugin):` (quoted verbatim), with that line's quoting rule.
+**MCP tools:** when the onenote MCP tools are in this session's tool list (Claude Code `mcp__plugin_onenote_onenote__<command>`, Copilot CLI `onenote-<command>`), a caller that binds the reader uses them (see "For callers that bind the reader" below): one tool per command, its options as inputs in snake_case (`out_dir`, `no_attachments`, …). This skill's own route is the header's call line below. Below, the reader's call is written `{onenote}`. It is the command after `as:` on the line for the shell tool you are about to use, in the session header that starts `OneNote reader (onenote plugin):` (quoted verbatim), with that line's quoting rule.
 - On Windows, in Copilot CLI use the PowerShell line, since PowerShell is its only shell. In Claude Code prefer the Bash tool and its line.
 - **Stop** if there is no such header, if the header says "no command offered" for that shell, or if it has no line for that shell. Tell the user why, and point them to the onenote plugin's README, section "Session header", and its setup guide (`docs/setup.md` in the plugin).
 - Never guess a path. Never run the bash line from PowerShell or the other way round. Never build a path from the plugin-root environment variable (CLAUDE_PLUGIN_ROOT) or from this skill's own folder (no `../../scripts/…`): without the header, the only call is none.
@@ -79,6 +79,6 @@ Every read is fresh, and `files/` is emptied and refilled on each download.
 - **When it refuses** (scope, out_root, unknown section, a non-Graph link), stop and show the user its message. Don't work around it.
 - **Sign out:** `{onenote} signout`, which prints how to revoke access too.
 
-## For wiki source contracts
+## For callers that bind the reader
 
 A caller that binds the reader uses the plugin's MCP tools (server `onenote`; Claude Code `mcp__plugin_onenote_onenote__<tool>`, Copilot CLI `onenote-<tool>`), never a script path, and never the session header's lines. The tools take the commands' options as inputs. Operations map to the tools `status`, `notebooks`, `sections`, `pages` (`section`), `page` (`id`, `out_dir`, `no_attachments`, `no_images`), `section-export` (`section`, `out_dir`, `no_attachments`, `no_images`) and `files` (`id`, `out_dir`); `page` and `section-export` also take `walk` for walk rows (the plugin's README).
