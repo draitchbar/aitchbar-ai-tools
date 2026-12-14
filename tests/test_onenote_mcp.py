@@ -137,6 +137,10 @@ def test_tools_list_pinned():
     assert not {"signin", "signout", "refresh", "export-refresh"} & {t["name"] for t in tools}
     assert all(t["annotations"]["readOnlyHint"] is True for t in tools)
     assert [t["name"] for t in tools if "_meta" in t] == ["sections", "pages", "recent", "search", "section-export"]
+    for t in tools:   # a page id goes in id: Copilot first sent it as page (wiki-tools #238)
+        if t["name"] in ("page", "files"):
+            assert "(its id in id)" in t["description"]
+            assert "named id, not page" in t["inputSchema"]["properties"]["id"]["description"]
     for t in tools:
         assert t["inputSchema"]["additionalProperties"] is False
         for k in ("out_dir", "walk"):
@@ -316,6 +320,8 @@ def test_import_has_no_side_effects():
 
 @pytest.mark.parametrize("name,args,msg", [
     ("page", {"id": RICH, "out_dir": "~/.cache/o", "bogus": 1}, "unknown argument 'bogus'"),
+    ("page", {"page": RICH, "out_dir": "~/.cache/o"},
+     "unknown argument 'page' for page; its inputs are id, out_dir, walk, no_attachments, no_images."),
     ("recent", {"top": "5"}, "top must be of type integer"),
     ("recent", {"top": True}, "top must be of type integer"),
     ("recent", {"top": 0}, "top must be at least 1"),

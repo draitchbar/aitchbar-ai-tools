@@ -70,7 +70,7 @@ def _tool(name, desc, props=None, required=(), big=False):
 
 SECTION = _p("string", 'A section path, "Notebook > [Group > ...] > Section" (case-insensitive). Give section or id.')
 SECTION_ID = _p("string", "A section id. Give section or id.")
-PAGE_ID = _p("string", "A page id.")
+PAGE_ID = _p("string", "The page's id, as pages, recent and search give it. The input is named id, not page.")
 TOP = _p("integer", "At most this many.", minimum=1)
 OUT_DIR = _p("string", "The output folder. " + RULE)
 WALK = _p("string", "A file to append walk rows to. " + RULE)
@@ -87,13 +87,13 @@ TOOLS = [
     _tool("recent", "Most recently modified pages across notebooks (default 20).", {"top": TOP}, big=True),
     _tool("search", "Pages whose title contains the text (case-insensitive; not full-text; default 50).",
           {"query": _p("string", "The text to find in page titles."), "top": TOP}, ["query"], big=True),
-    _tool("page", "Read one page into <out_dir>/<title>_<id>/: page.txt (read it first), page.html, files/, metadata.json.",
+    _tool("page", "Read one page (its id in id) into <out_dir>/<title>_<id>/: page.txt (read it first), page.html, files/, metadata.json.",
           {"id": PAGE_ID, "out_dir": OUT_DIR, "walk": WALK, "no_attachments": NO_ATT, "no_images": NO_IMG},
           ["id", "out_dir"]),
     _tool("section-export", "Read every page of a section into out_dir, one folder per page as page does.",
           {"section": SECTION, "id": SECTION_ID, "out_dir": OUT_DIR, "walk": WALK, "no_attachments": NO_ATT,
            "no_images": NO_IMG}, ["out_dir"], big=True),
-    _tool("files", "Download only a page's attachments and images into <out_dir>/<title>_<id>/files/.",
+    _tool("files", "Download only a page's attachments and images (its id in id) into <out_dir>/<title>_<id>/files/.",
           {"id": PAGE_ID, "out_dir": OUT_DIR}, ["id", "out_dir"]),
 ]
 BY_NAME = {t["name"]: t for t in TOOLS}
@@ -118,7 +118,7 @@ def argv_for(name, args):
     props = schema["properties"]
     for k, v in args.items():
         if k not in props:
-            raise Bad("unknown argument '%s' for %s." % (k, name))
+            raise Bad("unknown argument '%s' for %s; its inputs are %s." % (k, name, ", ".join(props)))
         p = props[k]
         if p["type"] == "integer" and isinstance(v, float) and v.is_integer():
             v = args[k] = int(v)
