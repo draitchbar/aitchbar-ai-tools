@@ -5,14 +5,14 @@ The decisions that shape this repo, numbered. An entry is never renumbered or de
 Each entry: the decision, why, the alternatives turned down, and what it costs.
 
 ## 1. A plugin marketplace, installed from GitHub or a local clone
-*2026-11-07; both install routes required since 2026-12-05; Copilot CLI routes since 2026-12-06; session header in both clients since 2026-12-08; one MCP config for both clients since 2026-12-13.*
+*2026-11-07; both install routes required since 2026-12-05; Copilot CLI routes since 2026-12-06; session header in both clients since 2026-12-08; one MCP config for both clients since 2026-12-13; `proton`'s MCP server since 2026-12-15.*
 
 **Decision.** The repo is a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`), one folder per plugin under `plugins/`. Every plugin must work when installed either way:
 - **From GitHub:** `/plugin marketplace add draitchbar/aitchbar-ai-tools`, then `/plugin install <plugin>@aitchbar-ai-tools`. The plugin then runs from Claude Code's plugin cache.
 - **From a local clone:** the clone added as a directory marketplace, updated with `git pull`.
 - **In Copilot CLI:** from GitHub, `copilot plugin marketplace add draitchbar/aitchbar-ai-tools`, then `copilot plugin install <plugin>@aitchbar-ai-tools` (installed under `~/.copilot/installed-plugins/`); from a clone, `copilot plugin marketplace add <clone path>`, which loads the plugin live from the clone.
 
-A plugin therefore never assumes where it's installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, and scripts relative to themselves; a reader skill gets its call line from the plugin's own SessionStart header, in both clients (entry 13). Its README gives both routes. Since 2026-12-13, a plugin that offers MCP tools ships **one** `.mcp.json` at its root, which both clients read, with the plugin root passed in `args` through `${CLAUDE_PLUGIN_ROOT}`, never in `command`; so far `onenote` ships one (entry 13).
+A plugin therefore never assumes where it's installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, and scripts relative to themselves; a reader skill gets its call line from the plugin's own SessionStart header, in both clients (entry 13). Its README gives both routes. Since 2026-12-13, a plugin that offers MCP tools ships **one** `.mcp.json` at its root, which both clients read, with the plugin root passed in `args` through `${CLAUDE_PLUGIN_ROOT}`, never in `command`; `onenote` and `proton` ship one (entry 13).
 
 **Why.**
 - **GitHub:** the usual route for anyone, and no clone to keep.
@@ -44,7 +44,7 @@ A plugin therefore never assumes where it's installed. Hooks find its files thro
 - Shell scripts are POSIX-style bash that runs under Linux bash and Git Bash on Windows, without `jq` or GNU-only flags.
 - Python is standard library only, 3.9 or later, started through a launcher that fails closed: it looks for a suitable interpreter on every call and refuses to run without one.
 - **From PowerShell on Windows, readers are launched directly**, as `py -3 -I -S -X utf8 '<root>/scripts/<reader>.py'` in PowerShell 7.3 or later (Copilot CLI's shell, Claude Code's PowerShell tool); from bash they go through their `.sh` launcher. The direct launch has no version check and **doesn't fail closed on an old Python**: it may stop with a raw error. Readers are read-only, so that can't write; Python 3.9+ is a documented prerequisite. The `.sh` launchers stay unchanged and remain the readers' public entry (entry 5). So far `onenote` offers this line; `proton`'s reader doesn't yet.
-- **An MCP server is started with uv** (2026-12-13): the client starts `onenote`'s server as `uv run --no-config --script <root>/scripts/mcp_server.py`. uv is a prerequisite for the server only. The server stays standard-library Python 3.9+ (its inline script block lists no dependencies); since uv passes it no `-I -S -X utf8`, it sets up binary UTF-8 stdio and puts its own folder first on `sys.path` itself. The launcher rule above is unchanged for the CLI and the skill.
+- **An MCP server is started with uv** (2026-12-13): the client starts a reader's server (`onenote`'s, and since 2026-12-15 `proton`'s) as `uv run --no-config --script <root>/scripts/mcp_server.py`. uv is a prerequisite for the server only. The server stays standard-library Python 3.9+ (its inline script block lists no dependencies); since uv passes it no `-I -S -X utf8`, it sets up binary UTF-8 stdio and puts its own folder first on `sys.path` itself. The launcher rule above is unchanged for the CLI and the skill.
 - Files use LF line endings, because Windows machines load the plugins straight from their clone.
 
 **Why.** The same clone serves Linux and Windows. A standard-library-only plugin has nothing to install. The launcher doesn't cache the interpreter it found, because a cache file outside the plugin folder would be an unguarded file deciding what a pre-approved command runs. An MCP server is started by one command in one config file for both OSes: `uv` is the same name on Linux and Windows, where `python3` and `py` are not, and it finds a suitable Python itself; `--no-config` keeps a `uv.toml` or `pyproject.toml` near the working folder from changing how the server starts.
@@ -78,7 +78,7 @@ A change that weakens any of these says so in its commit message. A repo whose o
 **Cost.** These are guardrails: text matching misses a quoted or renamed command, a variable or a copied binary. The Proton hook matches its CLI name anywhere in a call, which brings false positives in repos that discuss the CLI.
 
 ## 5. Readers are general, with a versioned public interface
-*2026-11-07; reworded 2026-12-05: the repo depends on no caller; MCP tools and walk rows added 2026-12-13.*
+*2026-11-07; reworded 2026-12-05: the repo depends on no caller; MCP tools and walk rows added 2026-12-13; `proton`'s MCP tools and the stderr notes added 2026-12-15.*
 
 **Decision.** The readers know nothing of their callers. A caller passes the scope (Proton's `--root`, the folder or label to read) and gets task-level commands with fixed output.
 
@@ -87,19 +87,19 @@ A change that weakens any of these says so in its commit message. A repo whose o
 - output fields and format;
 - exit codes and `status` fields;
 - the formats its golden files pin: `tests/proton/interface.golden`, `tests/onenote/*.golden`, and for Google, once built, `tests/google/interface.golden`;
-- its MCP tools, where it offers them (2026-12-13; so far `onenote`): the server key (`onenote`), the tool names (the command words), their inputs (the options in snake_case) and results (the CLI's stdout; a refusal is an `isError` result with the CLI's message). `status`'s `signinCommand` is the one field the server adds. Pinned by `tests/onenote/mcp-tools.json`;
+- its MCP tools, where it offers them (2026-12-13 `onenote`, 2026-12-15 `proton`): the server key (the plugin's name), the tool names (the command words), their inputs (the options in snake_case) and results. A result's first text item is the CLI's stdout; a refusal is an `isError` result with the CLI's message. `proton` adds a second text item with the reader's notes from stderr, when there are any (2026-12-15). `onenote`'s `status` adds `signinCommand`, the one field a server adds; `proton`'s adds none, since its refusal names the sign-in command. Pinned by `tests/onenote/mcp-tools.json` and `tests/proton/mcp-tools.json`;
 - `onenote`'s walk-row format (`--walk`, 2026-12-13), pinned by `tests/onenote/walk-rows.tsv`.
 
 **How it changes:**
 - Within one interface version it only grows: new commands or fields.
 - Renaming, removing or changing the meaning of anything is a new interface version.
 - A new version replaces the old one in the same pull request; old interfaces are not kept. It always comes with a **migration path for the repos that rely on it**: what a caller changes, and how it can tell which version it has: an `"interface": N` field in the reader's `status`. No reader has it yet; one gets it with its first new interface version (the Google plan has it from the start). The path goes in the pull request and in the reader's README.
-- A golden file changes only with such a change, and is never regenerated to make a test pass. The same holds for `mcp-tools.json` and `walk-rows.tsv`.
-- The MCP tools and walk rows (2026-12-13) were additions: no new version, no `interface` field.
+- A golden file changes only with such a change, and is never regenerated to make a test pass. The same holds for both plugins' `mcp-tools.json` and `walk-rows.tsv`.
+- The MCP tools and walk rows (2026-12-13), `proton`'s MCP tools and its stderr notes (2026-12-15) were additions: no new version, no `interface` field.
 
 wiki-tools is one caller, not a special case.
 
-**Why.** A reader is useful in any session and to any repo. Keeping callers out of the reader puts a change in a CLI in one place, and an interface that only grows within a version lets callers rely on it without coordinating every change. MCP tools named by the command words, with the CLI's output as their results, keep one interface rather than two (2026-12-13).
+**Why.** A reader is useful in any session and to any repo. Keeping callers out of the reader puts a change in a CLI in one place, and an interface that only grows within a version lets callers rely on it without coordinating every change. MCP tools named by the command words, with the CLI's output as their results, keep one interface rather than two (2026-12-13). The stderr notes (2026-12-15) keep a walk's "skipped" note, which a caller needs to know the walk wasn't complete, without changing the first item.
 
 **Turned down.** A reader that reads a caller's own files, such as a caller's own config file. That is stronger, because a session can't choose its own scope, but it couples the reader to that caller. Passing the scope as an argument was accepted as weaker: leaving a root out is a scope slip, not a write. MCP tools with results of their own shape, or a sign-in tool (2026-12-13): a second interface to keep in step, and sign-in stays in the user's own terminal.
 
@@ -119,14 +119,15 @@ wiki-tools is one caller, not a special case.
 **Cost.** Reproducing .NET's text rules in Python, pinned by the goldens. On Linux the token is unencrypted and relies on disk encryption. *Since 2026-12-14:* a refresh token is usable inside that environment for up to 90 days (less with federated sign-in; a password change ends it), and any process there can redeem it. Revoking it: a work account, by signing out of all sessions (the user's revokeSignInSessions; minutes); a personal account, by removing the app at account.live.com/consent/Manage or Sign out everywhere (up to 24 hours). An access token already issued lasts about an hour more.
 
 ## 7. Proton: the official CLI behind the reader
-*2026-11-07, replacing a 2026-11-01 choice of a third-party MCP server.*
+*2026-11-07, replacing a 2026-11-01 choice of a third-party MCP server; its own MCP server since 2026-12-15.*
 
 **Decision.** `plugins/proton` reads Proton Drive through the official `proton-drive` CLI:
 - **Allowlisted operations:** `list`, `info`, `size` and single-file `download`, plus its own `changed` walk and `status`.
 - **Download target:** downloads only below the user cache folder.
 - **Walk:** since 2026-11-09, the walk lists up to 6 folders at once. Output order and messages stay as before, and subfolders get no separate `info` call.
+- **MCP server** (2026-12-15): the reader's commands as MCP tools (entries 5 and 13), through `drive.main` in-process, so the allowlist and checks above apply to every call. Never sign-in.
 
-**Why.** The plugin can carry the safeguards that third-party servers lacked (entry 4). The walk was slow: about 3.5 s per folder, one after another.
+**Why.** The plugin can carry the safeguards that third-party servers lacked (entry 4). The walk was slow: about 3.5 s per folder, one after another. The 2026-11-01 third-party server lacked these safeguards; the plugin's own server is the reader, so it carries them.
 
 **Cost.** The CLI's output and syntax are recorded and checked (`status`), so a CLI update can stop the reader until it's reviewed.
 
@@ -210,7 +211,7 @@ Live checks run through the readers on the owner's real accounts. The owner is n
 - hooks have a `powershell` line next to the `command` line and read both clients' tool names and fields; a guard denies with a JSON decision and fails closed with exit 2;
 - skills that call a plugin script (the readers) get their call line, in both clients, from the plugin's SessionStart header: one JSON object with the same text under Copilot's key and Claude's, with a call line per shell (the `.sh` launcher for bash; `py -3` direct for PowerShell, on Windows), and stop when there is none. Skill bodies don't name `${CLAUDE_PLUGIN_ROOT}`. A skill that calls no script (e.g. `misc`) needs neither. (The same context shape as wiki-tools' entry 23, with a call line per shell.)
 - readers stay callable without any skill or header, as `<py> -I -S -X utf8 <reader>.py` or through their `.sh` launcher, which is how wiki-tools runs them (entry 5);
-- readers also reach both clients through MCP (2026-12-13; so far `onenote`): the plugin's one MCP server (entries 1 and 3) offers only the read commands, never sign-in, under each client's name for it (`mcp__plugin_<plugin>_<server>__<tool>` in Claude Code, `<server>-<tool>` in Copilot CLI). A caller that binds the reader uses those tools, not a script path; the header route stays for sessions without them;
+- readers also reach both clients through MCP (2026-12-13 `onenote`, 2026-12-15 `proton`): the plugin's one MCP server (entries 1 and 3) offers only the read commands, never sign-in, under each client's name for it (`mcp__plugin_<plugin>_<server>__<tool>` in Claude Code, `<server>-<tool>` in Copilot CLI). A caller that binds the reader uses those tools, not a script path; the header route stays for sessions without them;
 - no hook answers `allow`; Copilot asks per call;
 - PowerShell 7.3+ with default argument passing is the Windows baseline for Copilot.
 
@@ -220,7 +221,7 @@ The conventions are shared as documentation and tests, not code (entry 2).
 
 **Turned down.** (2026-12-13) MCP as the only route: it would make uv a prerequisite for every use and drop the skill's route that works today.
 
-**Cost.** Copilot lets a call through when a hook times out, so a guard must stay fast. Not met yet: `proton`'s reader has no PowerShell line on Windows (its guard and session header run on both OSes). Copilot support is untested until a live run on Copilot. `misc` meets this since 2026-12-06, live-checked on Copilot 1.0.117 and 1.0.121 (Windows, Linux), both routes. The MCP route (2026-12-13) needs uv (entry 3); its live gate passed on Windows (Claude Code 2.1.346) and Linux (Claude Code 2.1.345), with Copilot 1.0.117 and 1.0.125 on both, both routes.
+**Cost.** Copilot lets a call through when a hook times out, so a guard must stay fast. Not met yet: `proton`'s reader has no PowerShell line on Windows (its guard and session header run on both OSes). Copilot support is untested until a live run on Copilot. `misc` meets this since 2026-12-06, live-checked on Copilot 1.0.117 and 1.0.121 (Windows, Linux), both routes. The MCP route (2026-12-13) needs uv (entry 3); its live gate passed on Windows (Claude Code 2.1.346) and Linux (Claude Code 2.1.345), with Copilot 1.0.117 and 1.0.125 on both, both routes. `proton`'s MCP route is untested until its live gate; the CLI must be on the `PATH` the client starts with.
 
 ## 14. Two coding agents, one set of rules
 *2026-12-05.*
