@@ -32,7 +32,7 @@ def test_golden(proton, run):
         homes.append(bash_out(run, 'cygpath -u "$1"', proton.Hl))
     for h in homes:
         out = out.replace(h, "<HOME>")
-    with open(str(TESTS / "proton" / "wiki-contract.golden"), encoding="utf-8", newline="") as f:
+    with open(str(TESTS / "proton" / "interface.golden"), encoding="utf-8", newline="") as f:
         want = f.read().rstrip("\n")
     if out != want:
         diff = "\n".join(difflib.unified_diff(want.split("\n"), out.split("\n"), "golden", "now", lineterm=""))

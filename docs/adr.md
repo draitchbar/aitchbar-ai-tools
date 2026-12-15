@@ -86,7 +86,7 @@ A change that weakens any of these says so in its commit message. A repo whose o
 - commands and arguments;
 - output fields and format;
 - exit codes and `status` fields;
-- the formats its golden files pin: `tests/proton/wiki-contract.golden`, `tests/onenote/*.golden`, and for Google, once built, `tests/google/wiki-contract.golden`;
+- the formats its golden files pin: `tests/proton/interface.golden`, `tests/onenote/*.golden`, and for Google, once built, `tests/google/interface.golden`;
 - its MCP tools, where it offers them (2026-12-13; so far `onenote`): the server key (`onenote`), the tool names (the command words), their inputs (the options in snake_case) and results (the CLI's stdout; a refusal is an `isError` result with the CLI's message). `status`'s `signinCommand` is the one field the server adds. Pinned by `tests/onenote/mcp-tools.json`;
 - `onenote`'s walk-row format (`--walk`, 2026-12-13), pinned by `tests/onenote/walk-rows.tsv`.
 
