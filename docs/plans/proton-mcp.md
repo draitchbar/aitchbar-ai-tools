@@ -80,14 +80,39 @@ Server key `proton`. The tool names are the command words, so Claude Code names 
   - The `proton-files` paragraph goes: a caller's operation names and its mapping onto commands belong to the caller.
   - Caller-neutral wording elsewhere: the description's "or a wiki source needs a Proton Drive reader" becomes "or another tool needs a Proton Drive reader" (onenote's wording); "(a wiki passes its instance's roots)" becomes "(a caller passes its own roots)".
 - **`plugin.json` description:** mention the MCP tools.
-- **`docs/adr.md` [owner]:**
-  - ADR 1: "so far `onenote` ships one" `.mcp.json` names proton too.
-  - ADR 3: the uv clause ("the client starts `onenote`'s server") covers proton's server too.
-  - ADR 5: the MCP tool list adds proton (server key `proton`, pinned by `tests/proton/mcp-tools.json`), plus the stderr notes as a second text item.
-  - ADR 7: one line, its own MCP server.
-  - ADR 13: "so far `onenote`" likewise.
+- **`docs/adr.md` [owner]:** the wording in "ADR wording" below, applied in the implementing PR.
 - **`docs/plans/copilot-dual-client.md` A1.2 route 3:** "proton (built, <date>)".
 - **`docs/live-tests.md` and `tests/live-test.py`:** proton's M1-M4.
+
+## ADR wording [owner]
+
+Draft for the owner's approval; applied to `docs/adr.md` in the pull request that builds the server, not before. `<date>` is the date that pull request merges. Each change is an addition; nothing is renumbered (ADR 11).
+
+**Entry 1**, the date line: append "; `proton`'s MCP server since <date>". In the decision, "so far `onenote` ships one (entry 13)" becomes:
+> `onenote` and `proton` ship one (entry 13).
+
+**Entry 3**, the date line: unchanged. The uv clause's "the client starts `onenote`'s server as `uv run --no-config --script <root>/scripts/mcp_server.py`" becomes:
+> the client starts a reader's server (`onenote`'s, and since <date> `proton`'s) as `uv run --no-config --script <root>/scripts/mcp_server.py`.
+
+**Entry 5**, the date line: append "; `proton`'s MCP tools and the stderr notes added <date>". The MCP item becomes:
+> - its MCP tools, where it offers them (2026-12-13 `onenote`, <date> `proton`): the server key (the plugin's name), the tool names (the command words), their inputs (the options in snake_case) and results. A result's first text item is the CLI's stdout; a refusal is an `isError` result with the CLI's message. `proton` adds a second text item with the reader's notes from stderr, when there are any (<date>). `onenote`'s `status` adds `signinCommand`, the one field a server adds; `proton`'s adds none, since its refusal names the sign-in command. Pinned by `tests/onenote/mcp-tools.json` and `tests/proton/mcp-tools.json`;
+
+In "How it changes", the last item becomes:
+> - The MCP tools and walk rows (2026-12-13), `proton`'s MCP tools and its stderr notes (<date>) were additions: no new version, no `interface` field.
+
+And "The same holds for `mcp-tools.json` and `walk-rows.tsv`" becomes "The same holds for both plugins' `mcp-tools.json` and `walk-rows.tsv`". In **Why**, append:
+> The stderr notes (<date>) keep a walk's "skipped" note, which a caller needs to know the walk wasn't complete, without changing the first item.
+
+**Entry 7**, the date line: append "; its own MCP server since <date>". A new decision item after **Walk**:
+> - **MCP server** (<date>): the reader's commands as MCP tools (entries 5 and 13), through `drive.main` in-process, so the allowlist and checks above apply to every call. Never sign-in.
+
+In **Why**, append:
+> The 2026-11-01 third-party server lacked these safeguards; the plugin's own server is the reader, so it carries them.
+
+**Entry 13**, the decision's MCP item: "(2026-12-13; so far `onenote`)" becomes "(2026-12-13 `onenote`, <date> `proton`)". In **Cost**, append after the onenote live gate:
+> `proton`'s MCP route (<date>) passed its live gate on <OS and client versions>; the CLI must be on the `PATH` the client starts with.
+
+(Filled in from the live run; until it passes, the sentence reads "`proton`'s MCP route is untested until its live gate".)
 
 ## Live gate (ADR 15; Windows by the coordinator, Linux by the owner)
 - **M1:** the clients list exactly the six `proton` tools.
@@ -106,6 +131,6 @@ Server key `proton`. The tool names are the command words, so Claude Code names 
 About +200 production lines (the server and `.mcp.json`), +270 test lines (with the fake's argv mode), +50 doc lines, and 0 in drive.py and the guard.
 
 ## Open checks
-- Owner: the ADR 1, 3, 5, 7 and 13 wording.
+- Owner: the ADR wording (section "ADR wording").
 - Owner: whether to rename `wiki-contract.golden` (separately).
 - Live: the `PATH` the client gives a server on Windows (M2), and the MCP timeouts on a long walk (M4).
