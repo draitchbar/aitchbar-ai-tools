@@ -31,7 +31,7 @@ Never, by any command: send, reply, forward, draft, label or filter changes, upl
 | `plugins/google/README.md` (setup, interface, recorded behaviour, hook, read-only) | ~180 |
 | `tests/google/fake_gws.py`, `tests/google/fixtures/*.json` (recorded in the spike, redacted: made-up names, `example.com`) | ~350 |
 | `tests/test_google.py`, `tests/test_google_hook.py`, `tests/test_google_contract.py` | ~650 |
-| `tests/google/wiki-contract.golden` | ~80 |
+| `tests/google/interface.golden` | ~80 |
 | `.claude/settings.json`: `"google@aitchbar-ai-tools": false` (its hook would refuse this repo's own edits, as proton's does) | 1 |
 
 About 1,650 product and prose lines (`prefilter.sh` included), ~1,100 test lines. `google.py` (~450, the core and the command dispatch), `drive.py` (~300), `gmail.py` (~350); `-I` puts nothing on `sys.path`, so `google.py` adds its own folder first and imports the modules from there.
@@ -110,12 +110,12 @@ Each skill covers its own service's commands (plus `status` and `signin`); what 
 - **In-process** (`google.main(argv)` with the gws path injected): every command; paging (three pages, a token on an empty last page, a failed middle page → error, the page cap); exact-name filtering; MIME walking (plain, HTML-only, nested multipart, odd charsets); attachment part lookup and decoding; native-revision refusal; path rules (`..`, absolute outside the cache, symlink, Windows characters); the scope check (each of today's 26 scopes classified as read or writable; unknown scopes listed, not refused; a service without a read scope refused); version floor; environment scrubbing; `.env` refusal; error mapping; email scrubbing.
 - **Binary lookup** on fabricated layouts: Linux `run.js` symlink; Windows `gws.cmd` with and without `node_modules/…/gws.exe`; `.bat` only; a PATH entry `.`.
 - **Hook:** `hook.decide(payload)` table: allowed forms, refused forms, false-positive cases (`gws-notes`, `my_gws`, the plugin's own paths), config folder via Read, Grep, Glob, Write and patch, Copilot spellings; end to end through the real `hooks.json` lines: `command` under bash, dash and Git Bash (Windows CI), `powershell` under `pwsh` (Windows CI; add `pwsh` to the job if missing): the prefilter fast path, one deny, a missing Python → exit 2.
-- **Golden** `tests/google/wiki-contract.golden`: a transcript (command, exit code, stdout) of every command against the fake, through the real entry, including refusals. **Changed only together with wiki-tools' `google-drive` and `gmail` contracts.**
+- **Golden** `tests/google/interface.golden`: a transcript (command, exit code, stdout) of every command against the fake, through the real entry, including refusals. **Changed only together with wiki-tools' `google-drive` and `gmail` contracts.**
 - One end-to-end run of `google.py` through `python3`/`py -3` with a path holding a space and a non-ASCII character.
 - `.env` refusal from a parent folder; the version check at the top of `google.py` with a patched `sys.version_info` (CI runs the latest Python 3 only).
 
 ### 1.11 Rule changes in aitchbar-ai-tools (`AGENTS.md` (then `CLAUDE.md`), an agent file: accepted by the owner, 2026-12-03)
-- (a) `tests/google/wiki-contract.golden` is what wiki-tools' `google-drive` and `gmail` contracts rely on; change it only together with them. (b) The `google` reader's read-only rests on its fixed GET-only method table and its hook (the sign-in may hold write scopes); don't weaken them without saying so in the commit. (c) The `google` plugin is disabled in this repo. (d) The launcher clause of 1.3.
+- (a) `tests/google/interface.golden` is what wiki-tools' `google-drive` and `gmail` contracts rely on; change it only together with them. (b) The `google` reader's read-only rests on its fixed GET-only method table and its hook (the sign-in may hold write scopes); don't weaken them without saying so in the commit. (c) The `google` plugin is disabled in this repo. (d) The launcher clause of 1.3.
 - *Alternative that keeps `AGENTS.md` unchanged:* (a)-(c) only in `plugins/google/README.md` (weaker: agents read `AGENTS.md` first); (d) as in 1.3.
 
 ### 1.12 Delivery (aitchbar-ai-tools)

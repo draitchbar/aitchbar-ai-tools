@@ -54,7 +54,7 @@ jobs:
               without the commit message saying so.
             - A change to a plugin's scripts or hooks without a matching check
               in tests/test_*.py.
-            - tests/proton/wiki-contract.golden changed without the contract.
+            - tests/proton/interface.golden changed without an interface change (docs/adr.md, 5).
             - AI slop: padding and filler comments, comments that restate the
               code, needless abstractions or defensive code for cases that
               can't happen, dead or speculative code, generic boilerplate,

@@ -103,7 +103,7 @@ Kept unchanged for routes 2 and 3 (ADR 5), pinned by each PR's tests:
   equal to the CLI's output (`tests/onenote/mcp-tools.json`);
 - `scripts/onenote.py` and `scripts/drive.py`: standard library only, runnable under `-I -S -X utf8` from any cwd,
   arguments as a list, empty stdin; commands, output, exit codes and `status` fields as frozen
-  (`tests/onenote/*.golden`, `tests/proton/wiki-contract.golden`). Under `-I` the script's folder isn't on
+  (`tests/onenote/*.golden`, `tests/proton/interface.golden`). Under `-I` the script's folder isn't on
   `sys.path`: a reader that imports a sibling module adds its own folder first;
 - proton PR 2's flags gate in `drive.py` checks `sys.flags` (`isolated`, `no_site`, `utf8_mode`), never argv, so it
   accepts any start under `-I -S -X utf8`. Its test runs `drive.py` with an argument list, empty stdin and a cache
@@ -869,7 +869,7 @@ spelling the guard didn't expect passes unseen) and the fail-closed contract (AD
     (`PYTHONPATH`, site hooks).
   - `drive.py` is otherwise unchanged.
 - Tests:
-  - `tests/proton/wiki-contract.golden` is byte-identical through `drive.sh` and through direct `py`;
+  - `tests/proton/interface.golden` is byte-identical through `drive.sh` and through direct `py`;
   - the gate refuses a run without the flags;
   - the quoting matrix (3.6) through pwsh.
 - README: the Copilot/Windows claim, after the live run.
@@ -877,7 +877,7 @@ spelling the guard didn't expect passes unseen) and the fail-closed contract (AD
 **Frozen.**
 - `drive.sh` (the public launcher);
 - `drive.py` behaviour and output;
-- `tests/proton/wiki-contract.golden`;
+- `tests/proton/interface.golden`;
 - the operation allowlist;
 - the meaning of the guard's messages.
 

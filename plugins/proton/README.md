@@ -92,7 +92,7 @@ Ask the agent e.g. *"what changed in my Proton folder Projects since Monday?"*. 
 
 ## 5. Tests
 
-The tests ([docs/tests.md](../../docs/tests.md)) run the reader against a fake CLI (`tests/proton/fake-proton-drive`, never the real one or your account), the hook against both clients' hook inputs (through its real `bash` and PowerShell lines), and the golden transcript that wiki-tools' `proton-files` contract relies on (`tests/proton/wiki-contract.golden`).
+The tests ([docs/tests.md](../../docs/tests.md)) run the reader against a fake CLI (`tests/proton/fake-proton-drive`, never the real one or your account), the hook against both clients' hook inputs (through its real `bash` and PowerShell lines), and the golden transcript that pins the reader's interface for its callers (`tests/proton/interface.golden`).
 
 ---
 
