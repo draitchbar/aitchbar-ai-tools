@@ -94,7 +94,7 @@ and one skill text. The call line differs from wiki-tools' on purpose (A1.3).
      options in snake_case, results = the CLI's output. Read commands only, never sign-in. No script path and no shell
      call into the plugin folder; the server starts and answers `status` in both clients on both install routes
      (live gate M1-M3, Windows and Linux). The plugin's README, "MCP tools", is the reference.
-   - **proton (planned, not built):** its own MCP server over `drive.py`'s read commands, as onenote.
+   - **proton (built):** its own MCP server over `drive.py`'s read commands, as onenote; the plugin's README, "MCP tools", is the reference.
 
 Kept unchanged for routes 2 and 3 (ADR 5), pinned by each PR's tests:
 - the launchers `scripts/onenote.sh` and `scripts/drive.sh`: their path in the plugin folder, their command words,
@@ -113,8 +113,7 @@ Same-session facts (from wiki-tools' review):
 - In a wiki the skill's own call line isn't the route: wiki-tools' guard refuses shell text naming
   `.claude/plugins` or Copilot's own files (wiki-tools `docs/guard.md`, "Copilot CLI's own files", which includes
   `installed-plugins`), so an installed copy's header line is refused there.
-  proton's skill section for callers says: follow the caller's own binding (today a clone path); the
-  skill's call line is for direct use. onenote's says, caller-neutral: a caller that
+  proton's skill section for callers says, like onenote's and caller-neutral: a caller that
   binds the reader uses the plugin's MCP tools (route 3), never a script path.
 - proton's guard refuses any shell call whose text mentions `proton-drive` (rule 6). A wiki call passes it only if
   neither the launcher path, nor the wiki key, nor an argument contains `proton-drive`; wiki-tools' contract says
