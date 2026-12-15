@@ -7,6 +7,11 @@
 # FAKE_PD_ENV=1 reports the MSYS path-conversion settings it was run with,
 # on stderr, so a test can check drive.sh turns Git Bash's conversion off.
 
+# FAKE_PD_ARGV=<file>: every call appends each of its arguments followed by
+# a NUL byte, then the record --END-- and a NUL, so a test sees each
+# argument's exact bytes and boundaries (FAKE_PD_LOG joins them).
+[ -z "${FAKE_PD_ARGV:-}" ] || printf '%s\0' "$@" --END-- >> "$FAKE_PD_ARGV"
+
 [ "${FAKE_PD_ENV:-}" != 1 ] || printf 'FAKE env MSYS_NO_PATHCONV=%s MSYS2_ARG_CONV_EXCL=%s\n' "${MSYS_NO_PATHCONV:-}" "${MSYS2_ARG_CONV_EXCL:-}" >&2
 
 # FAKE_PD_LOCKED=<n> with FAKE_PD_LOCK_COUNT=<file>: the first n filesystem
