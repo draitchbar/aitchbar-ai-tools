@@ -62,7 +62,7 @@ Server key `proton`. The tool names are the command words, so Claude Code names 
 
 ## Tests (`tests/test_proton_mcp.py`, against `tests/proton/fake-proton-drive`)
 - **The golden `tests/proton/mcp-tools.json`:** `tools/list` byte-equal (ADR 5: never regenerated to pass), plus a check that the tool names match drive.py's `OPS`.
-- **Parity:** for each tool, the result's text equals drive.sh's stdout for the same arguments, over the `wiki-contract.golden` cases (status, list, info, size, `changed` with two roots and an undecryptable name, download with `--to` and `--base`).
+- **Parity:** for each tool, the result's text equals drive.sh's stdout for the same arguments, over the `interface.golden` cases (renamed from `wiki-contract.golden` in #34) (status, list, info, size, `changed` with two roots and an undecryptable name, download with `--to` and `--base`).
 - **Refusals are `isError` with the reader's message:** a path outside the roots, `to` outside the cache, `..`, an unknown key, a wrong type, an empty `root`, a missing required input; an unknown tool is a JSON-RPC error.
 - **Strings arrive intact:** a remote path with spaces, `( ) ' & "`, a non-ASCII name and a `\/` name reach the fake CLI's argv unchanged. This needs a **test-only change to the fake**: today `FAKE_PD_LOG` records `printf '%s\n' "$*"` (`fake-proton-drive`, line 105), which joins the arguments and loses their boundaries. A new mode records one argument per record plus an end marker per call (as onenote's `argv_echo.py` does for its reader); `FAKE_PD_LOG` stays as it is for the walk tests.
 - **The protocol channel:** stdout carries the protocol only, across a call whose CLI writes to both streams; a parse error and an invalid request get answers; a crash inside one call doesn't stop the server.
@@ -74,7 +74,7 @@ Server key `proton`. The tool names are the command words, so Claude Code names 
 ## Docs
 - **`plugins/proton/README.md`:**
   - An "MCP tools" section modelled on onenote's (names in both clients, inputs, results, start by uv, never sign-in, `to` below the user's cache folder, the CLI on the client's `PATH`); uv under Prerequisites "for the MCP tools only".
-  - Caller-neutral wording: the intro (line 3) names no caller; the note on wikis guarding `.claude/plugins/` (line 64) becomes "callers that bind the reader use its MCP tools"; "wiki source contracts" and "a wiki's clone binding" (lines 68, 129) become "callers"; the golden (line 95) is "the reader's interface golden".
+  - Caller-neutral wording: the intro (line 3) names no caller; the note on wikis guarding `.claude/plugins/` (line 64) becomes "callers that bind the reader use its MCP tools"; "wiki source contracts" and "a wiki's clone binding" (lines 68, 129) become "callers".
 - **`skills/drive/SKILL.md`:**
   - "For wiki source contracts" is replaced by onenote's generic **"For callers that bind the reader"**: a caller uses the plugin's MCP tools (server `proton`; Claude Code `mcp__plugin_proton_proton__<tool>`, Copilot CLI `proton-<tool>`), never a script path and never the session header's lines, with the six tools and their inputs. It keeps one sentence on the reader's own guard: a caller that still uses the shell route must keep `proton-drive` out of its launcher path, key and arguments, or the proton guard refuses the call.
   - The `proton-files` paragraph goes: a caller's operation names and its mapping onto commands belong to the caller.
@@ -124,7 +124,6 @@ In **Why**, append:
 ## Out of scope
 - The PowerShell reader line (`drive.py`'s `sys.flags` gate). Still wanted for stand-alone use in Copilot on Windows, but the MCP route doesn't depend on it.
 - Callers update their own bindings.
-- Renaming `tests/proton/wiki-contract.golden` to a caller-neutral name: named in `AGENTS.md` and ADR 5, and not needed for MCP; the owner decides separately.
 - A cloud environment loading `proton`: the CLI's sign-in in a VM is a separate question.
 
 ## Size
@@ -132,5 +131,4 @@ About +200 production lines (the server and `.mcp.json`), +270 test lines (with 
 
 ## Open checks
 - Owner: the ADR wording (section "ADR wording").
-- Owner: whether to rename `wiki-contract.golden` (separately).
 - Live: the `PATH` the client gives a server on Windows (M2), and the MCP timeouts on a long walk (M4).
