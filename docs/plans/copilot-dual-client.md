@@ -113,8 +113,7 @@ Same-session facts (from wiki-tools' review):
 - In a wiki the skill's own call line isn't the route: wiki-tools' guard refuses shell text naming
   `.claude/plugins` or Copilot's own files (wiki-tools `docs/guard.md`, "Copilot CLI's own files", which includes
   `installed-plugins`), so an installed copy's header line is refused there.
-  proton's skill section for callers says: follow the caller's own binding (today a clone path); the
-  skill's call line is for direct use. onenote's says, caller-neutral: a caller that
+  proton's skill section for callers says, like onenote's and caller-neutral: a caller that
   binds the reader uses the plugin's MCP tools (route 3), never a script path.
 - proton's guard refuses any shell call whose text mentions `proton-drive` (rule 6). A wiki call passes it only if
   neither the launcher path, nor the wiki key, nor an argument contains `proton-drive`; wiki-tools' contract says
