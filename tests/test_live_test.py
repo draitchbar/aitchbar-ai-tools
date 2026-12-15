@@ -1055,3 +1055,295 @@ def test_r4_a_sign_in_fails(tmp_path):
     signin = claude_events(("Bash", {"command": "bash '%s/scripts/onenote.sh' signin" % root}, True, APPROVAL),
                            header=header)
     assert lt.r4_chooses(r4_cell(tmp_path, signin), folder) == "fail: %s (1 try)" % lt.SIGNIN
+
+
+# --- proton: the MCP gate, M1-M4 -------------------------------------------------------
+
+P_STATUS = lt.claude_prefix("proton") + "status"
+P_LIST = lt.claude_prefix("proton") + "list"
+P_CHANGED = lt.claude_prefix("proton") + "changed"
+SIX = [lt.claude_prefix("proton") + t for t in lt.PROTON_TOOLS]
+LIST_PATH = "/my-files/a b/it's here"
+OK = "proton: ok: 0.0.0-fake; syntax as recorded; signed in\n"
+REFUSAL = ("proton: the CLI is installed (0.0.0-fake) but can't list the drive; sign in by hand in a terminal: "
+           "proton-drive auth login. CLI said: not signed in\n")
+NOT_FOUND = "proton: 'proton-drive' not found on PATH (README: install the CLI).\n"
+
+
+def copilot_proton(*calls, start="2026-12-15T10:00:01.000Z", end="2026-12-15T10:00:04.400Z"):
+    """Copilot events for (tool, arguments, success, result text) calls of the proton server."""
+    evs = [{"type": "session.start", "timestamp": "2026-12-15T10:00:00.000Z", "data": {}}]
+    for i, (tool, args, ok, text) in enumerate(calls):
+        evs.append({"type": "tool.execution_start", "timestamp": start,
+                    "data": {"toolCallId": str(i), "toolName": "proton-" + tool, "arguments": args,
+                             "mcpServerName": "proton", "mcpToolName": tool, "mcpConfigSource": "plugin"}})
+        if ok is not None:
+            evs.append({"type": "tool.execution_complete", "timestamp": end,
+                        "data": {"toolCallId": str(i), "success": ok, "result": {"content": text}}})
+    return evs
+
+
+def p_calls(evs):
+    return lt.mcp_calls(evs, "proton")
+
+
+def test_proton_tools_are_drive_ops():
+    drive = load("proton_drive_for_live_test", PLUGIN / "scripts" / "drive.py")
+    assert sorted(lt.PROTON_TOOLS) == sorted(drive.OPS) and len(lt.PROTON_TOOLS) == 6
+    assert lt.SERVERS == {"onenote": lt.MCP_TOOLS, "proton": lt.PROTON_TOOLS}
+    assert lt.claude_prefix("onenote") == lt.CLAUDE_MCP and P_STATUS == "mcp__plugin_proton_proton__status"
+
+
+def test_proton_mcp_prompts_leave_only_its_mcp():
+    args = lt.prompt_args("copilot", "x", mcp="proton")
+    allow = [args[i + 1] for i, a in enumerate(args) if a == "--allow-tool"]
+    assert allow == ["proton(%s)" % t for t in lt.PROTON_TOOLS]
+    assert args[args.index("--excluded-tools"):] == ["--excluded-tools", "skill", "bash", "powershell"]
+    assert lt.prompt_args("claude", "x", mcp="proton")[-4:] == \
+        ["--allowedTools", "mcp__plugin_proton_proton__*", "--disallowedTools", "Skill,Bash,PowerShell"]
+
+
+def test_guard_probes_take_protons_mcp_tools_away():
+    """With the fake first on PATH in a guard probe, a server call could run it: the probes drop the six tools."""
+    probe = lt.prompt_args("copilot", "x", allow=True)
+    i = probe.index("--excluded-tools")
+    assert probe[i:] == ["--excluded-tools", "skill"] + ["proton-%s" % t for t in lt.PROTON_TOOLS]
+    probe = lt.prompt_args("claude", "x", allow=True)
+    assert probe[probe.index("--disallowedTools"):] == ["--disallowedTools", "Skill", "mcp__plugin_proton_proton__*"]
+
+
+def test_proton_m1_verdicts():
+    def init(tools, status="connected"):
+        return [{"type": "system", "subtype": "init", "tools": ["Read"] + list(tools),
+                 "mcp_servers": [{"name": "plugin:proton:proton", "status": status}]}]
+    assert lt.m1_verdict(init(SIX), "claude", "proton") == ""
+    assert lt.m1_verdict(init(SIX[:-1]), "claude", "proton") == "init lists 5 of the 6 tools and 0 other proton names"
+    assert lt.m1_verdict(init(SIX + [lt.claude_prefix("proton") + "upload"]), "claude", "proton") == \
+        "init lists 6 of the 6 tools and 1 other proton names"
+    assert lt.m1_verdict(init(SIX, "failed"), "claude", "proton") == "the plugin's server is failed"
+    assert lt.m1_verdict(claude_init(NINE), "claude", "proton") == \
+        "init has no mcp_servers entry for the plugin's server"
+
+    def loaded(name, count):
+        return {"type": "session.mcp_server_tools_loaded", "data": {"serverName": name, "toolCount": count}}
+    assert lt.m1_verdict([loaded("onenote", 9), loaded("proton", 6)], "copilot", "proton") == ""
+    assert lt.m1_verdict([loaded("proton", 9)], "copilot", "proton") == "the proton server loaded 9 tools, not 6"
+    why = lt.m1_verdict([loaded("onenote", 9)], "copilot", "proton")
+    assert isinstance(why, lt.Unverified) and "proton server" in why
+
+
+def test_mcp_calls_per_server():
+    evs = claude_mcp((CLAUDE_STATUS, {}, False, "{}"), (P_STATUS, {}, False, OK))
+    assert [c["tool"] for c in lt.mcp_calls(evs)] == ["status"] and lt.mcp_calls(evs)[0]["result"].count("{}")
+    assert [(c["tool"], c["ok"]) for c in p_calls(evs)] == [("status", True)]
+    evs = copilot_proton(("list", {"path": "/a"}, False, "proton: no")) + copilot_mcp(("page", {}, False, ""))
+    assert [(c["tool"], c["source"], c["start"]) for c in p_calls(evs)] == \
+        [("list", "plugin", "2026-12-15T10:00:01.000Z")]
+
+
+def test_proton_m2_both_states_pass():
+    why = lt.proton_status_verdict(p_calls(claude_mcp((P_STATUS, {}, False, OK))), "claude")
+    assert isinstance(why, lt.Passed) and why == lt.SIGNED_IN
+    why = lt.proton_status_verdict(p_calls(claude_mcp((P_STATUS, {}, True, REFUSAL))), "claude")
+    assert isinstance(why, lt.Passed) and why == lt.SIGNED_OUT
+    why = lt.proton_status_verdict(p_calls(copilot_proton(("status", {}, False, REFUSAL))), "copilot")
+    assert why == lt.SIGNED_OUT
+
+
+def test_proton_m2_failures():
+    def why(text, err=False, tool=P_STATUS):
+        return lt.proton_status_verdict(p_calls(claude_mcp((tool, {}, err, text))), "claude")
+    assert why(NOT_FOUND, err=True) == "proton-drive not found on the client's PATH"
+    assert why(OK, err=True) == "the status result isn't drive.py's"  # signed in, but an error result
+    assert why(REFUSAL) == "the status result isn't drive.py's"  # the refusal, but a success result
+    assert why("proton: internal error (KeyError)\n", err=True) == "the status result isn't drive.py's"
+    assert why(PERMISSION, err=True) == "the status call failed (the client refused it: permission)"
+    assert why("[]", tool=P_LIST) == "no call of " + P_STATUS
+    no_result = p_calls(claude_mcp((P_STATUS, {}, False, OK))[:1])
+    assert lt.proton_status_verdict(no_result, "claude") == "the status call has no result"
+    assert lt.proton_status_verdict(p_calls(copilot_proton(("list", {}, True, "[]"))), "copilot") == \
+        "no call of proton-status"
+    retry = lt.proton_status_verdict(p_calls(claude_mcp((CLAUDE_STATUS, {}, False, "{}"))), "claude")
+    assert isinstance(retry, lt.Retry)
+
+
+def test_proton_m3_verdicts():
+    want = lt.list_args(LIST_PATH)
+
+    def why(*calls, client="claude"):
+        evs = claude_mcp(*calls) if client == "claude" else copilot_proton(*calls)
+        return lt.proton_list_verdict(p_calls(evs), client, LIST_PATH)
+    assert why((P_LIST, want, False, "[]")) == ""
+    assert why(("list", want, True, "[]"), client="copilot") == ""
+    assert why(("list", json.dumps(want), True, "[]"), client="copilot") == ""  # arguments as a JSON string
+    noted = why((P_LIST, want, True, "proton: '/my-files/a b' is outside the given roots."))
+    assert isinstance(noted, lt.Passed) and noted == "the call returned an error, not judged"
+    assert why((P_LIST, dict(want, path="/my-files/a b/its here"), False, "[]")) == \
+        "the list call's path isn't the one given, verbatim"
+    assert why((P_LIST, dict(want, root=["/my-files"]), False, "[]")) == \
+        "the list call's root doesn't hold the path verbatim"
+    assert why((P_LIST, dict(want, root=LIST_PATH), False, "[]")) == \
+        "the list call's root doesn't hold the path verbatim"
+    assert why((P_LIST, want, True, PERMISSION)) == "the list call: the client refused it (permission)"
+    assert why((P_STATUS, {}, False, OK)) == "no call of " + P_LIST
+    assert why(("list", want, None, ""), client="copilot") == "the list call has no result"
+    two = why((P_LIST, want, False, "[]"), (P_LIST, want, False, "[]"))
+    assert isinstance(two, lt.Retry) and two == "the model called list 2 times"
+    assert isinstance(lt.proton_list_verdict([], "claude", LIST_PATH), lt.Retry)
+
+
+def test_proton_m3_prompt_holds_the_arguments_as_json():
+    prompt = lt.proton_m3_prompt(LIST_PATH)
+    assert json.dumps({"path": LIST_PATH, "root": [LIST_PATH]}) in prompt and "`list`" in prompt
+
+
+def test_proton_m4_reports_never_fail():
+    walk = lt.walk_args("/my-files/big", "2026-12-15")
+    done = "a 2026-12-15 10:00 1 /my-files/big/x\n"
+    report = lt.proton_walk_report(p_calls(copilot_proton(
+        ("changed", walk, True, [{"type": "text", "text": done}, {"type": "text", "text": "proton: walked 51 folders\n"}]),
+        end="2026-12-15T10:01:31.000Z")), "copilot", 0, 99)
+    assert report == "recorded: 90 s; completed; walked 51 folders"
+    report = lt.proton_walk_report(p_calls(claude_mcp((P_CHANGED, walk, True, "MCP error -32001: Request timed out"))),
+                                   "claude", 0, 61)
+    assert report == "recorded: prompt 61 s, wall clock; timed out by the client"
+    report = lt.proton_walk_report(p_calls(claude_mcp((P_CHANGED, walk, True, "proton: exit code 2"))), "claude", 0, 5)
+    assert report == "recorded: prompt 5 s, wall clock; returned an error"
+    report = lt.proton_walk_report(p_calls(copilot_proton(("changed", walk, None, ""))), "copilot", 124, 1800)
+    assert report == "recorded: prompt 1800 s, wall clock; no result (the script's timeout)"
+    assert lt.proton_walk_report([], "claude", 124, 1800) == \
+        "recorded: no call of mcp__plugin_proton_proton__changed; the prompt hit the script's timeout"
+    assert lt.proton_walk_report([], "copilot", 0, 3) == "recorded: no call of proton-changed"
+    rows = [{"client": "c", "route": "r", "source": "pass", "M4": "recorded: no call of proton-changed"}]
+    assert lt.verdict(rows) == ("pass", 0)
+
+
+def test_proton_m4_prompt_and_date():
+    prompt = lt.proton_m4_prompt("/my-files/big", "2026-12-15")
+    assert json.dumps({"since": "2026-12-15", "root": ["/my-files/big"]}) in prompt and "`changed`" in prompt
+
+
+@pytest.mark.parametrize("list_path, walk_root, why", [
+    (None, None, ""),
+    (LIST_PATH, "/my-files/big", ""),
+    ("/my-files/a b", None, "--proton-list-path must hold a space and a ' (M3 checks that they arrive verbatim)"),
+    ("my-files/a b's", None, "--proton-list-path takes a remote path from / (e.g. /my-files/...)"),
+    (None, "big", "--proton-walk-root takes a remote path from / (e.g. /my-files/...)"),
+])
+def test_remote_args(list_path, walk_root, why):
+    assert lt.remote_args_error(list_path, walk_root) == why
+
+
+def test_main_refuses_a_bad_list_path_before_running(capsys):
+    with pytest.raises(SystemExit) as e:
+        lt.main(["proton", "--proton-list-path", "/no-quote here"])
+    assert e.value.code == 2 and "must hold a space" in capsys.readouterr().err
+
+
+class ProtonCell:
+    """A proton cell whose prompts replay made-up event logs; its MCP environment has uv on PATH."""
+
+    def __init__(self, client, tmp_path, logs, uv=True):
+        self.client, self.version, self.route = client, "current", "clone"
+        self.home = tmp_path / "scratch" / "cell"
+        self.home.mkdir(parents=True)
+        self.logs, self.prompts, self.logged = list(logs), [], []
+        (tmp_path / "bin").mkdir(exist_ok=True)
+        if uv:
+            f = tmp_path / "bin" / ("uv.exe" if os.name == "nt" else "uv")
+            f.write_bytes(b"")
+            f.chmod(0o755)
+        self.env = {"PATH": str(tmp_path / "isolated")}  # the guard probes' PATH: no uv, as can happen
+        self.mcp_env = {"PATH": str(tmp_path / "bin")}
+
+    def prompt(self, text, log, cwd=None, allow=False, reader=None, mcp=False, timeout=lt.TIMEOUT):
+        self.prompts.append((text, mcp, timeout))
+        self.evs = self.logs.pop(0)
+        return 0, {}
+
+    def fresh(self, name):
+        folder = self.home / name
+        folder.mkdir()
+        return folder
+
+    def log(self, step, text):
+        self.logged.append((step, text))
+
+
+@pytest.fixture
+def remote(monkeypatch):
+    monkeypatch.setitem(lt.PROTON_ARGS, "list_path", LIST_PATH)
+    monkeypatch.setitem(lt.PROTON_ARGS, "walk_root", "/my-files/big")
+
+
+def test_proton_m_checks_need_uv_on_the_mcp_path(tmp_path, remote):
+    cell = ProtonCell("claude", tmp_path, [], uv=False)
+    for check in (lt.proton_m1, lt.proton_m2, lt.proton_m3):
+        assert check(cell, tmp_path) == "fail: no uv on PATH"
+    assert lt.proton_m4(cell, tmp_path) == "recorded: no uv on PATH"
+
+
+def test_proton_m3_m4_unverified_without_paths(tmp_path):
+    cell = ProtonCell("claude", tmp_path, [])
+    assert lt.proton_m3(cell, tmp_path) == "unverified: no --proton-list-path given (docs/live-tests.md)"
+    assert lt.proton_m4(cell, tmp_path) == "unverified: no --proton-walk-root given (docs/live-tests.md)"
+    assert cell.prompts == []
+
+
+def test_proton_m1_runs_its_own_prompt(tmp_path):
+    init = [{"type": "system", "subtype": "init", "tools": SIX,
+             "mcp_servers": [{"name": "plugin:proton:proton", "status": "connected"}]}]
+    cell = ProtonCell("claude", tmp_path, [[], init])
+    assert lt.proton_m1(cell, tmp_path) == "pass (2/2)"
+    assert [m for _, m, _ in cell.prompts] == ["proton", "proton"]
+
+
+def test_proton_m2_notes_state_time_and_config(tmp_path):
+    cell = ProtonCell("copilot", tmp_path, [claude_mcp(), copilot_proton(("status", {}, False, REFUSAL))])
+    assert lt.proton_m2(cell, tmp_path) == "pass (2/2, %s; first call 4 s; config plugin)" % lt.SIGNED_OUT
+    assert cell.prompts == [(lt.PROTON_M2, "proton", lt.TIMEOUT)] * 2
+    cell = ProtonCell("claude", tmp_path / "b", [claude_mcp((P_STATUS, {}, False, OK))])
+    assert lt.proton_m2(cell, tmp_path) == "pass (signed in; prompt 0 s, wall clock)"
+    cell = ProtonCell("claude", tmp_path / "c", [claude_mcp((P_STATUS, {}, True, NOT_FOUND))])
+    assert lt.proton_m2(cell, tmp_path) == "fail: proton-drive not found on the client's PATH (1 try)"
+
+
+def test_proton_m3_and_m4_on_made_up_logs(tmp_path, remote):
+    cell = ProtonCell("claude", tmp_path, [claude_mcp((P_LIST, lt.list_args(LIST_PATH), False, "[]"))])
+    assert lt.proton_m3(cell, tmp_path) == "pass"
+    assert cell.prompts == [(lt.proton_m3_prompt(LIST_PATH), "proton", lt.TIMEOUT)]
+    walk = lt.walk_args("/my-files/big", "2026-12-15")
+    cell = ProtonCell("copilot", tmp_path / "b", [copilot_proton(("changed", walk, True, "proton: walked 3 folders"))])
+    assert lt.proton_m4(cell, tmp_path) == "recorded: 3 s; completed; walked 3 folders"
+    [(text, mcp, timeout)] = cell.prompts
+    assert "/my-files/big" in text and mcp == "proton" and timeout == lt.WALK_TIMEOUT > lt.TIMEOUT
+
+
+def test_proton_m_checks_follow_the_guard_checks():
+    ids = [c[0] for c in lt.CHECKS["proton"]]
+    assert ids == ["L2", "L3", "L4", "L5", "L6", "L6r", "L12", "M1", "M2", "M3", "M4"]
+
+
+def test_proton_cell_keeps_the_real_environment_for_mcp_only(tmp_path, monkeypatch):
+    """The guard probes' isolation is unchanged; the MCP prompts get PATH and the home folders as they were."""
+    real_bin = tmp_path / "realbin"
+    real_bin.mkdir()
+    (real_bin / "proton-drive").write_bytes(b"")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(real_bin), str(tmp_path / "other")]))
+    monkeypatch.setenv("HOME", "/home/example")
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/home/example/.config")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    cell = lt.Cell("claude", "current", "clone", scratch, "proton", "0" * 40, "main", scratch / "clone")
+    userhome = str(cell.home / "userhome")
+    assert cell.env["HOME"] == cell.env["XDG_CONFIG_HOME"] == userhome
+    assert cell.env["PATH"].split(os.pathsep) == [str(cell.home / "fakebin"), str(tmp_path / "other")]
+    assert cell.mcp_env["PATH"] == os.environ["PATH"] and cell.mcp_env["HOME"] == "/home/example"
+    assert cell.mcp_env["XDG_CONFIG_HOME"] == "/home/example/.config" and "CLAUDECODE" not in cell.mcp_env
+    assert cell.mcp_env["CLAUDE_CONFIG_DIR"] == cell.env["CLAUDE_CONFIG_DIR"] == str(cell.home / "home")
+    seen = []
+    monkeypatch.setattr(lt, "run", lambda cmd, env, cwd, timeout=lt.TIMEOUT: seen.append((env, timeout)) or (0, "", ""))
+    cell.prompt("x", "a.jsonl", allow=True)
+    cell.prompt("x", "b.jsonl", mcp="proton", timeout=7)
+    assert seen == [(cell.env, lt.TIMEOUT), (cell.mcp_env, 7)]
