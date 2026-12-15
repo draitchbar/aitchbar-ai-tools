@@ -1,6 +1,6 @@
 # Plan: Proton Drive reader as MCP tools
 
-Status: draft, 2026-12-15. Deleted when the work is done (ADR 11). Owner decisions are marked **[owner]**; agents ask before changing an ADR (`agent-pr-flow.md`, "When to ask").
+Status: draft, 2026-12-15. Deleted when the work is done (ADR 11). Open owner decisions are marked **[owner]**; taken: the stderr notes as a second text item and no `signinCommand` (2026-12-15); agents ask before changing an ADR (`agent-pr-flow.md`, "When to ask").
 
 ## Goal
 
@@ -45,11 +45,9 @@ Server key `proton`. The tool names are the command words, so Claude Code names 
 
 ### Results and errors
 - **Output capture:** drive.py writes through the module globals `OUT`/`ERR` (`sys.stdout.buffer`/`sys.stderr.buffer`, bound at import; `say` and `Cli.passthrough` look them up per call) and runs the CLI with `stdout=PIPE` and `stdin=DEVNULL`. The CLI therefore never writes to the protocol channel, and the server swaps `drive.OUT`/`drive.ERR` for capture buffers per call. It doesn't swap `sys.stdout`; `sys.stdout` points at stderr for the server's lifetime, as in onenote. Calls run one at a time; `changed`'s worker threads only run the CLI, and all printing stays on the calling thread.
-- **On success** (exit 0): content item 1 is the CLI's stdout, byte for byte. **[owner] The reader's stderr notes on success.** On `changed` they are `proton: skipped a node whose name cannot be decrypted, in <folder>` and `proton: walked N folders`. ADR 5 says results are the CLI's stdout. Options:
-  - **(a, recommended)** a second text item: the reader's notes from stderr, when there are any. Content item 1 stays exactly stdout, and the skip note, which a caller needs to know the walk wasn't complete, isn't lost. An addition to ADR 5's wording.
-  - **(b)** stdout only, as onenote does; the skip note is lost through MCP.
+- **On success** (exit 0): content item 1 is the CLI's stdout, byte for byte. **The reader's stderr notes** (owner, 2026-12-15) come back as a second text item: the reader's notes from stderr, when there are any. On `changed` they are `proton: skipped a node whose name cannot be decrypted, in <folder>` and `proton: walked N folders`; a caller needs the skip note to know the walk wasn't complete. Content item 1 stays exactly stdout. This is an addition to ADR 5's wording (results are the CLI's stdout). Turned down: stdout only, as onenote does, which loses the skip note through MCP.
 - **On a refusal or a non-zero exit:** an `isError` result whose text is the reader's stderr if not empty (`proton: <message>`, or the CLI's own error text from a passthrough), else its stdout if not empty (passthrough copies the CLI's stdout, where the CLI can put its error), else `proton: exit code N`. `Refused` and argument errors become `proton: <message>`. Any other exception becomes `proton: internal error (<type>)`, and the server keeps serving. Ctrl-C inside a call becomes an `isError` "interrupted" result, as in onenote.
-- **[owner] No `signinCommand`.** onenote's status reports `signedIn: false`; drive.py's `status` refuses when not signed in, and its message already names `proton-drive auth login`, a fixed command for the user's own terminal with no plugin path. So the result stays exactly the CLI's and nothing is added. The alternative is a `signinCommand` field, but status's success output isn't JSON, so there is nothing to add it to.
+- **No `signinCommand`** (owner, 2026-12-15). onenote's status reports `signedIn: false`; drive.py's `status` refuses when not signed in, and its message already names `proton-drive auth login`, a fixed command for the user's own terminal with no plugin path. So the result stays exactly the CLI's and nothing is added; status's success output isn't JSON, so there would be nothing to add a field to.
 
 ### Start and environment
 - **Start command:** uv, as ADR 3's MCP clause (2026-12-13). The server sets up binary UTF-8 stdio, puts its own folder first on `sys.path` and sets `dont_write_bytecode`, as onenote's does. uv passes no `-I -S -X utf8`. drive.py writes bytes through `say` and decodes the CLI's output as UTF-8 explicitly, so the server needs nothing more; a test pins this with a non-ASCII remote name.
@@ -71,7 +69,7 @@ Server key `proton`. The tool names are the command words, so Claude Code names 
 - **Error text fallback:** a failing passthrough whose fake CLI writes its error to stdout only returns that text in the `isError` result.
 - **Windows:** no `HOME` but `USERPROFILE` set; `to` given as `~/.cache/...`.
 - **e2e,** one spawn on Linux and Windows CI as onenote's (`initialize`, `tools/list`, one `tools/call status` against the fake).
-- **The stderr second item,** if the owner picks (a): present on `changed` with notes, absent when stderr is empty.
+- **The stderr second item:** present on `changed` with notes, absent when stderr is empty.
 
 ## Docs
 - **`plugins/proton/README.md`:**
@@ -85,7 +83,7 @@ Server key `proton`. The tool names are the command words, so Claude Code names 
 - **`docs/adr.md` [owner]:**
   - ADR 1: "so far `onenote` ships one" `.mcp.json` names proton too.
   - ADR 3: the uv clause ("the client starts `onenote`'s server") covers proton's server too.
-  - ADR 5: the MCP tool list adds proton (server key `proton`, pinned by `tests/proton/mcp-tools.json`), plus the stderr item if (a).
+  - ADR 5: the MCP tool list adds proton (server key `proton`, pinned by `tests/proton/mcp-tools.json`), plus the stderr notes as a second text item.
   - ADR 7: one line, its own MCP server.
   - ADR 13: "so far `onenote`" likewise.
 - **`docs/plans/copilot-dual-client.md` A1.2 route 3:** "proton (built, <date>)".
@@ -108,8 +106,6 @@ Server key `proton`. The tool names are the command words, so Claude Code names 
 About +200 production lines (the server and `.mcp.json`), +270 test lines (with the fake's argv mode), +50 doc lines, and 0 in drive.py and the guard.
 
 ## Open checks
-- Owner: the stderr second item, (a) or (b).
-- Owner: no `signinCommand`.
 - Owner: the ADR 1, 3, 5, 7 and 13 wording.
 - Owner: whether to rename `wiki-contract.golden` (separately).
 - Live: the `PATH` the client gives a server on Windows (M2), and the MCP timeouts on a long walk (M4).
