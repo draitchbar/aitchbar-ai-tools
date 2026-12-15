@@ -94,7 +94,7 @@ and one skill text. The call line differs from wiki-tools' on purpose (A1.3).
      options in snake_case, results = the CLI's output. Read commands only, never sign-in. No script path and no shell
      call into the plugin folder; the server starts and answers `status` in both clients on both install routes
      (live gate M1-M3, Windows and Linux). The plugin's README, "MCP tools", is the reference.
-   - **proton (planned, not built):** its own MCP server over `drive.py`'s read commands, as onenote.
+   - **proton (built):** its own MCP server over `drive.py`'s read commands, as onenote; the plugin's README, "MCP tools", is the reference.
 
 Kept unchanged for routes 2 and 3 (ADR 5), pinned by each PR's tests:
 - the launchers `scripts/onenote.sh` and `scripts/drive.sh`: their path in the plugin folder, their command words,
