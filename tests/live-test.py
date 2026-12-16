@@ -1784,7 +1784,10 @@ def proton_walk_report(calls, client, rc, wall):
     else:
         how = "returned an error"
     walked = next((m.group(1) for m in (re.match(r"proton: walked (\d+) folders$", x) for x in lines) if m), None)
-    return "recorded: %s; %s%s" % (when, how, "; walked %s folders" % walked if walked else "")
+    # The walked note is the result's second text item: its absence on a completed walk says the client
+    # doesn't show a second item, which a caller relies on for the skip note.
+    note = "; walked %s folders" % walked if walked else ("; no walked note in the result" if c["ok"] else "")
+    return "recorded: %s; %s%s" % (when, how, note)
 
 
 def proton_m1(cell, loaded):

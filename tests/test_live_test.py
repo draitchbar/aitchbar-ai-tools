@@ -1231,6 +1231,9 @@ def test_proton_m4_reports_never_fail():
         ("changed", walk, True, [{"type": "text", "text": done}, {"type": "text", "text": "proton: walked 51 folders\n"}]),
         end="2026-12-15T10:01:31.000Z")), "copilot", 0, 99)
     assert report == "recorded: 90 s; completed; walked 51 folders"
+    report = lt.proton_walk_report(p_calls(copilot_proton(
+        ("changed", walk, True, [{"type": "text", "text": done}]), end="2026-12-15T10:01:31.000Z")), "copilot", 0, 99)
+    assert report == "recorded: 90 s; completed; no walked note in the result"  # the second item didn't show
     report = lt.proton_walk_report(p_calls(claude_mcp((P_CHANGED, walk, True, "MCP error -32001: Request timed out"))),
                                    "claude", 0, 61)
     assert report == "recorded: prompt 61 s, wall clock; timed out by the client"

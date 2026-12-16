@@ -204,7 +204,7 @@ def test_schema_refusals(proton, tmp_path, drive, monkeypatch, name, args, msg):
     ("list", {"path": A, "root": [A + "/.."]}, "proton: '.' and '..' are not allowed in remote paths"),
     ("list", {"path": A, "root": [""]}, "proton: list needs --root"),
     ("download", {"path": A + "/a.pdf", "to": "~/.cache/../x"}, "proton: '.' and '..' are not allowed in --to"),
-    ("download", {"path": A + "/a.pdf", "to": "/tmp/x"}, "proton: --to must be below "),
+    ("download", {"path": A + "/a.pdf", "to": "~/outside"}, "proton: --to must be below "),
     ("download", {"path": A + "/a.pdf", "base": "/my-files/Projects"}, "proton: '/my-files/Archive/a.pdf' is outside --base"),
     ("changed", {"since": "yesterday", "root": [A]}, "proton: changed takes a date YYYY-MM-DD or never"),
 ])
@@ -237,7 +237,7 @@ def test_strings_reach_main_intact(proton, drive, monkeypatch):
     texts, is_err = call(proton, "list", {"path": ODD, "root": [root, "/x y"]})
     assert not is_err and texts == ["FAKE filesystem list --json %s\n" % ODD]
     texts, is_err = call(proton, "download", {"path": ODD, "to": "~/.cache/Møde & co", "base": root})
-    assert not is_err, texts
+    assert IS_WIN or not is_err, texts   # Windows can't create a folder named with " (the argv is what counts here)
     assert seen == [["list", ODD, "--root", root, "--root", "/x y"],
                     ["download", ODD, "--to", "~/.cache/Møde & co", "--base", root]]
 
@@ -338,6 +338,7 @@ def test_import_has_no_side_effects():
 WRAP = """#!/usr/bin/env bash
 case "$*" in
   "filesystem info --json /my-files/silent") exit 3 ;;
+  "filesystem info --json /my-files/both") echo "warn: a CLI warning" >&2; echo "Error: no such node (on stdout)"; exit 2 ;;
   "filesystem info --json "*) echo "Error: no such node (on stdout)"; exit 2 ;;
 esac
 exec bash '%s' "$@"
@@ -361,6 +362,14 @@ def test_error_text_fallback(proton, wrapped, path, rc, text):
     r = proton.drive("info", path, "--root", "/", sh=True, merged=False, PATH=wrapped)
     assert r.rc == rc and r.err == b"" and r.out.decode("utf-8") == ("" if rc == 3 else text)
     assert call(proton, "info", {"path": path, "root": ["/"]}, PATH=wrapped) == ([text], True)
+
+
+def test_error_text_keeps_both_streams(proton, wrapped):
+    """A CLI warning on stderr doesn't hide the error the CLI put on stdout: both come back, stderr first."""
+    r = proton.drive("info", "/my-files/both", "--root", "/", sh=True, merged=False, PATH=wrapped)
+    assert r.rc == 2 and b"a CLI warning" in r.err and r.out == b"Error: no such node (on stdout)\n"
+    texts, is_err = call(proton, "info", {"path": "/my-files/both", "root": ["/"]}, PATH=wrapped)
+    assert is_err and texts == [r.err.decode("utf-8") + "Error: no such node (on stdout)\n"]
 
 
 # --- 7. Windows: USERPROFILE without HOME --------------------------------------------------------

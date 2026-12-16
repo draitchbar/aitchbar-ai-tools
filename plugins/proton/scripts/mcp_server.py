@@ -13,11 +13,12 @@ in this process, so drive.py's allowlist and checks apply to every call.
 
 Results:
 - Success: the first text item is drive.py's stdout, byte for byte; its
-  notes on stderr (changed's "skipped" and "walked" lines), when there are
-  any, follow as a second text item.
-- A refusal or a non-zero exit: an isError result with drive.py's stderr,
-  else its stdout (a passthrough copies the CLI's stdout, where the CLI can
-  put its error), else "proton: exit code N". Arguments that don't match a
+  stderr, when not empty, follows as a second text item: the reader's
+  notes (changed's "skipped" and "walked" lines) and the CLI's warnings.
+- A refusal or a non-zero exit: an isError result with drive.py's stderr
+  and then its stdout, each when not empty (a passthrough copies the CLI's
+  stdout, where the CLI can put its error, beside a warning on stderr),
+  else "proton: exit code N". Arguments that don't match a
   tool's schema are refused before drive.py runs, as "proton: <message>".
 - Ctrl-C inside a call ends that call as an isError "interrupted" result
   and the server keeps serving; outside a call it stops the server. A
@@ -165,7 +166,8 @@ def call_tool(name, args):
     o = out.getvalue().decode("utf-8", "replace")
     e = err.getvalue().decode("utf-8", "replace")
     if rc != 0:
-        return _result(e or o or "proton: exit code %s\n" % rc, True)
+        both = "".join(t if t.endswith("\n") else t + "\n" for t in (e, o) if t)  # a stderr warning hides no error
+        return _result(both or "proton: exit code %s\n" % rc, True)
     res = _result(o)
     if e:
         res["content"].append(_text(e))
