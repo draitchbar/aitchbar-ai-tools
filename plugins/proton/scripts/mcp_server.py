@@ -20,7 +20,10 @@ Results:
   put its error), else "proton: exit code N". Arguments that don't match a
   tool's schema are refused before drive.py runs, as "proton: <message>".
 - Ctrl-C inside a call ends that call as an isError "interrupted" result
-  and the server keeps serving; outside a call it stops the server.
+  and the server keeps serving; outside a call it stops the server. A
+  refused or interrupted changed leaves its CLI calls already started (up
+  to 6) running into the next call: harmless to a read-only reader, and
+  Cli.run retries a locked CLI database.
 
 drive.py writes through its module globals OUT and ERR, which are swapped
 for capture buffers per call; it runs the CLI with stdout piped and stdin
@@ -232,6 +235,10 @@ def main():
     proto = sys.stdout.buffer
     sys.stdout = sys.stderr
     sys.dont_write_bytecode = True
+    # As drive.sh exports them: on Windows drive.py may run an extensionless
+    # proton-drive with Git Bash, which would otherwise rewrite /my-files/...
+    # arguments into Windows paths.
+    os.environ.update(MSYS_NO_PATHCONV="1", MSYS2_ARG_CONV_EXCL="*")
     sys.path.insert(0, HERE)
     reader()
     return serve(sys.stdin.buffer, proto)

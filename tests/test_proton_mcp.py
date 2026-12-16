@@ -296,6 +296,7 @@ def test_session_stdout_is_protocol_only(proton, drive, monkeypatch, capfd):
     lst = resp[1]["result"]
     assert not lst["isError"] and lst["content"][0]["text"] == "FAKE filesystem list --json %s\n" % A
     assert lst["content"][1]["text"].startswith("FAKE env MSYS_NO_PATHCONV=")   # the CLI's stderr, copied by passthrough
+    # (main() sets the MSYS variables, not serve(): test_e2e_msys_conversion_off pins them)
     assert resp[2]["result"] == {"content": [{"type": "text", "text": "proton: internal error (RuntimeError)\n"}], "isError": True}
     assert resp[3]["result"] == {}
     assert [r["error"]["code"] for r in resp[4:8]] == [-32700, -32600, -32602, -32601]
@@ -414,6 +415,21 @@ def test_e2e_isolated_and_as_uv_starts_it(proton, tmp_path):
                        env=e2e_env(proton, PYTHONUTF8="0", PYTHONIOENCODING="cp1252"), capture_output=True, timeout=120)
     check_e2e(b)
     assert b.stdout == a.stdout
+
+
+def test_e2e_msys_conversion_off(proton, tmp_path):
+    """main() turns Git Bash's path conversion off as drive.sh does, for an
+    extensionless proton-drive that drive.py runs with bash on Windows."""
+    env = e2e_env(proton, FAKE_PD_ENV="1")
+    assert "MSYS_NO_PATHCONV" not in env and "MSYS2_ARG_CONV_EXCL" not in env
+    msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list", "arguments": {"path": A, "root": [A]}}}
+    r = subprocess.run([sys.executable, str(SERVER)], input=json.dumps(msg).encode() + b"\n", cwd=str(tmp_path),
+                       env=env, capture_output=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    res = json.loads(r.stdout.decode("ascii"))["result"]
+    assert res == {"content": [{"type": "text", "text": "FAKE filesystem list --json %s\n" % A},
+                               {"type": "text", "text": "FAKE env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL=*\n"}],
+                   "isError": False}
 
 
 def test_no_bytecode_written(proton, tmp_path):
