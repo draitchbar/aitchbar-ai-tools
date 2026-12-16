@@ -383,8 +383,8 @@ As built in proton PR 1b (A1.3). One header for both clients.
   the 7.3+/Standard check first (3.5).
 - **No `${CLAUDE_PLUGIN_ROOT}` in a skill body**, and no `` !`cmd` ``: Copilot substitutes and runs neither [LIVE].
   The variable stays in `allowed-tools` and `hooks.json`. `tests/test_skill_format.py` fails any body that has it (`PENDING` emptied in the onenote PR).
-- **Wiki source contracts:** the skill's "For wiki source contracts" section says to follow the wiki's own binding
-  (proton: today a clone path, later its planned MCP server; onenote: its MCP tools, A1.2 route 3); `{<placeholder>}` is for direct use (A1.2).
+- **Callers that bind the reader:** the skill's "For callers that bind the reader" section says a caller uses the
+  plugin's MCP tools (A1.2 route 3), never a script path (proton and onenote); `{<placeholder>}` is for direct use (A1.2).
 - One command per call; no `;`, `&&`, pipes or redirection in reader calls.
 - Long runs named neutrally: Claude `run_in_background: true`; Copilot shell `mode: "async"`, keep the `shellId`,
   read with `read_bash`/`read_powershell` (which fire no hook) [LIVE].
