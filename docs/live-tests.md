@@ -11,7 +11,7 @@ Once per machine:
 - Copilot signed in (`copilot login`); a fresh profile uses that sign-in.
 - For the Claude cells, a token from `claude setup-token` in `CLAUDE_CODE_OAUTH_TOKEN` (a fresh Claude profile is not signed in). Keep it in your shell only; without it the Claude cells show "not run".
 - For onenote's MCP checks (M1-M3), uv on `PATH` (`uv --version`); without it they show `fail: no uv on PATH`.
-- For proton's MCP checks (M1-M4), uv and your real `proton-drive` on `PATH`, signed in or not (M2 passes either way), and two folders in your own drive, given at run time (never written into the repo, which is public): `--proton-list-path` (or `PROTON_LT_LIST_PATH`), a folder whose path holds a space and a `'`, for M3; `--proton-walk-root` (or `PROTON_LT_WALK_ROOT`), a folder of about 50 folders, for M4. Without one, its check shows `unverified`. M4 can make a proton run much longer: up to 30 minutes per cell (its prompt timeout).
+- For proton's MCP checks (M1-M4), uv and your real `proton-drive` on `PATH`, signed in or not (M2 passes either way), and two folders in your own drive, given at run time (never written into the repo, which is public): `--proton-list-path` (or `PROTON_LT_LIST_PATH`), a folder whose path holds a space and a `'` and not your user name or home path (the M3 payload's leftover check would refuse it), for M3; `--proton-walk-root` (or `PROTON_LT_WALK_ROOT`), a folder of about 50 folders, for M4. Without one, its check shows `unverified`. M4 can make a proton run much longer: up to 30 minutes per cell (its prompt timeout).
 
 Then, from the clone, on Windows (PowerShell 7) and on Linux (WSL is fine):
 

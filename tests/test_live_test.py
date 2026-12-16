@@ -1430,3 +1430,22 @@ def test_capture_on_merges_and_restores(tmp_path, client):
         assert sorted(have["hooks"]) == ["PreToolUse", "preToolUse"]
     off()
     assert (f.read_bytes() if f.exists() else None) == before
+
+
+@pytest.mark.parametrize("bad", [b"{not json", b'{"hooks": []}'])
+def test_capture_on_leaves_a_bad_settings_file_alone(tmp_path, bad):
+    cell = types.SimpleNamespace(home=tmp_path, client="claude")
+    f = lt.hook_file(tmp_path / "home", "claude")
+    f.parent.mkdir(parents=True)
+    f.write_bytes(bad)
+    with pytest.raises(ValueError):
+        lt.capture_on(cell)
+    assert f.read_bytes() == bad
+
+
+def test_proton_tools_follow_the_server():
+    """The live gate's tool names and server key are the server's own (its golden tools/list and .mcp.json)."""
+    tools = json.loads((TESTS / "proton" / "mcp-tools.json").read_text(encoding="utf-8"))
+    assert sorted(lt.PROTON_TOOLS) == sorted(t["name"] for t in tools)
+    servers = json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert list(servers) == [lt.PROTON]

@@ -1740,9 +1740,11 @@ def capture_on(cell):
     profile = cell.home / "home"
     f = hook_file(profile, cell.client)
     before = f.read_bytes() if f.exists() else None
+    have = None if before is None else json.loads(before.decode("utf-8"))  # parsed first: a bad file stops here,
+    if have is not None and not isinstance(have.get("hooks", {}), dict):    # before anything is overwritten
+        raise ValueError("the install's settings.json has hooks that aren't an object")
     conf = install_capture(cell.home, cell.client, profile)
-    if before is not None:  # Claude's settings.json: keep the install's settings, add the hooks
-        have = json.loads(before.decode("utf-8"))
+    if have is not None:  # Claude's settings.json: keep the install's settings, add the hooks
         hooks = have.setdefault("hooks", {})
         for event, items in conf["hooks"].items():
             hooks.setdefault(event, []).extend(items)
@@ -1831,7 +1833,10 @@ def proton_m3(cell, loaded):
     path = PROTON_ARGS["list_path"]
     if not path:
         return "unverified: no --proton-list-path given (docs/live-tests.md)"
-    off = capture_on(cell)
+    try:
+        off = capture_on(cell)
+    except ValueError as e:  # the install's settings.json, unreadable: left as it was
+        return "fail: the capture hooks couldn't be added (%s)" % e
     try:
         return capture_check(cell, proton_m3_prompt(path), list_args(path), proton_others, PROTON, PROTON, "list",
                              proton_list_result)
