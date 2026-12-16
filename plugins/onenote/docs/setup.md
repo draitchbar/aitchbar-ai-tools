@@ -49,7 +49,7 @@ Claude nor a tool that calls the reader can switch it.
   PowerShell line needs) and turn off the `python3` App execution alias (Settings → Apps → Advanced app settings),
   which answers without running anything.
 - **Claude Code:** bash: Git Bash on Windows (Claude Code already uses it), any bash on Linux.
-- **Copilot CLI:** 1.0.117 or later. On Linux, bash. On Windows, **PowerShell 7.3 or later** with the default
+- **Copilot CLI:** a current version. On Linux, bash. On Windows, **PowerShell 7.3 or later** with the default
   argument passing (`$PSNativeCommandArgumentPassing` is `Windows` or `Standard`, not `Legacy`); Windows PowerShell
   5.1 isn't supported. Copilot CLI has only PowerShell there.
 - **uv, for the MCP tools only** ([README](../README.md#mcp-tools)). The skill and the commands don't need it. The

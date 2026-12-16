@@ -10,7 +10,7 @@ import sys
 import types
 
 import pytest
-from conftest import PLUGIN, TESTS
+from conftest import BASH, PLUGIN, TESTS, pwsh
 
 
 def load(name, path):
@@ -1470,3 +1470,39 @@ def test_claude_forgets_a_server_that_failed_in_the_guard_probes(tmp_path, monke
     assert cache.exists()
     cell.prompt("x", "b.jsonl", mcp="proton")
     assert cache.exists() == (client == "copilot")
+
+
+@pytest.mark.parametrize("client, windows, want", [
+    ("copilot", True, ("pwsh",)),
+    ("claude", True, ("bash", "pwsh")),  # Claude on Windows has a Bash and a PowerShell tool
+    ("copilot", False, ("bash",)),
+    ("claude", False, ("bash",)),
+])
+def test_fake_shells(client, windows, want):
+    assert lt.fake_shells(client, windows) == want
+
+
+def test_fake_cli_runs_in_each_shell(tmp_path):
+    """Each shell of the cell's client finds its own stand-in, and both append to the one marker (on Windows,
+    Claude's Git Bash runs the shell script and its PowerShell the .cmd)."""
+    shells = lt.fake_shells("claude")
+    marker = lt.fake_cli(tmp_path / "fakebin", shells)
+    env = dict(os.environ, PATH=str(marker.parent) + os.pathsep + lt.without_cli(os.environ.get("PATH", "")))
+    for shell in shells:
+        cmd = [BASH, "-c"] if shell == "bash" else [pwsh(), "-NoProfile", "-NonInteractive", "-Command"]
+        out = subprocess.run(cmd + ["proton-drive version " + shell], env=env, capture_output=True, text=True,
+                             timeout=60).stdout
+        assert out.strip() == "FAKE version %s" % shell
+    ran = marker.read_text(encoding="utf-8").split()
+    assert [ran[i + 1] for i in range(0, len(ran), 2)] == list(shells)
+
+
+def test_client_env_drops_claude_session_variables():
+    """A cell's client never sees the variables a Claude Code session sets for its children; the sign-in token
+    and Git Bash's path stay, and so does everything else."""
+    environ = {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "x", "CLAUDE_CODE_CHILD_SESSION": "1",
+               "CLAUDE_CODE_MESSAGING_SOCKET": "x", "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS": "0",
+               "CLAUDE_CODE_OAUTH_TOKEN": "t", "CLAUDE_CODE_GIT_BASH_PATH": "b", "CLAUDE_CONFIG_DIR": "c",
+               "PATH": "p", "GH_TOKEN": "g"}
+    assert lt.client_env(environ) == {"CLAUDE_CODE_OAUTH_TOKEN": "t", "CLAUDE_CODE_GIT_BASH_PATH": "b",
+                                      "CLAUDE_CONFIG_DIR": "c", "PATH": "p", "GH_TOKEN": "g"}

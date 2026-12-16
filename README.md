@@ -8,13 +8,13 @@ A plugin marketplace for [Claude Code](https://claude.com/claude-code) and [GitH
 |---|---|---|---|
 | [`onenote`](plugins/onenote/README.md) | `onenote:reader` | Read-only access to OneNote via Microsoft Graph: a personal Microsoft account, or one work account through your own app registration. Linux and Windows (Git Bash); needs Python 3.9+. | Claude Code |
 | [`proton`](plugins/proton/README.md) | `proton:drive` | Read-only access to Proton Drive through the official `proton-drive` CLI; its hook keeps the agent from running the CLI directly. Linux and Windows (Git Bash); needs Python 3.9+. | Claude Code |
-| [`misc`](plugins/misc/README.md) | `misc:tldr` | Small everyday helpers. `tldr`: an extremely concise, scannable TL;DR of a coding agent's response, pasted text or a file. | Claude Code; Copilot CLI 1.0.117+ (Windows, Linux) |
+| [`misc`](plugins/misc/README.md) | `misc:tldr` | Small everyday helpers. `tldr`: an extremely concise, scannable TL;DR of a coding agent's response, pasted text or a file. | Claude Code; Copilot CLI (Windows, Linux) |
 
 ## Install
 
 Add the marketplace once, then install the plugins you want. The Clients column above says which client each plugin has been tested in.
 
-| | Claude Code | GitHub Copilot CLI (1.0.117 or later) |
+| | Claude Code | GitHub Copilot CLI |
 |---|---|---|
 | Add the marketplace | `/plugin marketplace add draitchbar/aitchbar-ai-tools` | `copilot plugin marketplace add draitchbar/aitchbar-ai-tools` |
 | Install a plugin | `/plugin install misc@aitchbar-ai-tools` | `copilot plugin install misc@aitchbar-ai-tools` |

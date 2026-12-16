@@ -245,7 +245,7 @@ The conventions are shared as documentation and tests, not code (entry 2).
 ## 15. Client support is claimed per plugin, per OS, after a live run
 *2026-12-05.*
 
-**Decision.** A plugin's README names a client and OS only after that plugin passed the live procedure in `docs/live-tests.md` on it: disposable client profiles, a pinned Copilot version starting at the floor 1.0.117, both install routes against the pull request's own commit, and a byte comparison of the loaded files. Results go in the pull request description. Clone-route evidence from the PR commit carries over to the merged commit only if `git diff --quiet <pr-sha> <merged-sha> -- plugins/<plugin>` shows the plugin tree unchanged; otherwise both routes are rerun.
+**Decision.** A plugin's README names a client and OS only after that plugin passed the live procedure in `docs/live-tests.md` on it: disposable client profiles, the current Copilot version, pinned for the run (2026-12-16: there is no floor; until then each run also tested the floor 1.0.117), both install routes against the pull request's own commit, and a byte comparison of the loaded files. Results go in the pull request description. Clone-route evidence from the PR commit carries over to the merged commit only if `git diff --quiet <pr-sha> <merged-sha> -- plugins/<plugin>` shows the plugin tree unchanged; otherwise both routes are rerun.
 
 **Why.** CI can't run either client with an account; recorded behaviour from another repo isn't proof for this one.
 
@@ -253,4 +253,4 @@ The conventions are shared as documentation and tests, not code (entry 2).
 - Claiming both clients on the strength of CI and fakes.
 - A shared results file.
 
-**Cost.** Each plugin change that touches a client needs an owner run; a floor that fails is raised and the matrix rerun.
+**Cost.** Each plugin change that touches a client needs an owner run. Only the current Copilot is tested (2026-12-16), so READMEs name no minimum Copilot version, and an older one may not work.
