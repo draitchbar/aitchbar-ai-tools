@@ -1452,3 +1452,21 @@ def test_proton_tools_follow_the_server():
     assert sorted(lt.PROTON_TOOLS) == sorted(t["name"] for t in tools)
     servers = json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
     assert list(servers) == [lt.PROTON]
+
+
+@pytest.mark.parametrize("client", ["claude", "copilot"])
+def test_claude_forgets_a_server_that_failed_in_the_guard_probes(tmp_path, monkeypatch, client):
+    """Claude caches a server that failed to start (in a guard probe, uv isn't on PATH) and reports it failed in
+    later sessions: an MCP prompt in a proton cell clears that cache first. Copilot keeps no such cache."""
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(lt, "copilot_entry", lambda scratch, version: tmp_path / "copilot.js")
+    cell = lt.Cell(client, "current", "clone", scratch, "proton", "0" * 40, "main", scratch / "clone")
+    monkeypatch.setattr(lt, "run", lambda cmd, env, cwd, timeout=lt.TIMEOUT: (0, "", ""))
+    cache = cell.home / "home" / "mcp-needs-auth-cache.json"
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text('{"plugin:proton:proton": {}}', encoding="utf-8")
+    cell.prompt("x", "a.jsonl", allow=True)
+    assert cache.exists()
+    cell.prompt("x", "b.jsonl", mcp="proton")
+    assert cache.exists() == (client == "copilot")

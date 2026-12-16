@@ -271,6 +271,10 @@ class Cell:
         """Run one prompt; its event log is kept as log (in the scratch folder only) and in self.evs.
         allow: a guard probe; reader: a reader plugin's folder; mcp: one server's MCP tools only (prompt_args),
         run with the MCP environment (mcp_env)."""
+        if mcp and self.client == "claude" and self.mcp_env is not self.env:
+            # Claude caches a server that failed to start (in the guard probes' isolated environment, uv and the
+            # CLI aren't on PATH) and reports it as failed in later sessions without trying again: forget it.
+            (self.home / "home" / "mcp-needs-auth-cache.json").unlink(missing_ok=True)
         rc, out, err = self.cli(*prompt_args(self.client, text, allow, reader, mcp), cwd=cwd, timeout=timeout,
                                 env=self.mcp_env if mcp else None)
         (self.home / log).write_text(out + "\n--- stderr ---\n" + err, encoding="utf-8")
