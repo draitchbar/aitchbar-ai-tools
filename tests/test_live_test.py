@@ -121,7 +121,7 @@ def test_prompts_ask_for_no_skill():
 
 
 @pytest.mark.parametrize("client, excluded", [("copilot", ["--excluded-tools", "skill"]),
-                                               ("claude", ["--disallowedTools", "Skill"])])
+                                               ("claude", ["--disallowedTools", "Skill,mcp__plugin_proton_proton__*"])])
 def test_probes_take_the_skill_tool_away(client, excluded):
     probe = lt.prompt_args(client, "x", allow=True)
     i = probe.index(excluded[0])
@@ -1109,7 +1109,7 @@ def test_guard_probes_take_protons_mcp_tools_away():
     i = probe.index("--excluded-tools")
     assert probe[i:] == ["--excluded-tools", "skill"] + ["proton-%s" % t for t in lt.PROTON_TOOLS]
     probe = lt.prompt_args("claude", "x", allow=True)
-    assert probe[probe.index("--disallowedTools"):] == ["--disallowedTools", "Skill", "mcp__plugin_proton_proton__*"]
+    assert probe[probe.index("--disallowedTools"):] == ["--disallowedTools", "Skill,mcp__plugin_proton_proton__*"]
 
 
 def test_proton_m1_verdicts():
@@ -1148,6 +1148,8 @@ def test_proton_m2_both_states_pass():
     assert isinstance(why, lt.Passed) and why == lt.SIGNED_OUT
     why = lt.proton_status_verdict(p_calls(copilot_proton(("status", {}, False, REFUSAL))), "copilot")
     assert why == lt.SIGNED_OUT
+    why = lt.proton_status_verdict(p_calls(copilot_proton(("status", {}, True, REFUSAL))), "copilot")
+    assert isinstance(why, lt.Passed) and why == lt.SIGNED_OUT + " (success flag set)"
 
 
 def test_proton_m2_failures():
@@ -1155,7 +1157,7 @@ def test_proton_m2_failures():
         return lt.proton_status_verdict(p_calls(claude_mcp((tool, {}, err, text))), "claude")
     assert why(NOT_FOUND, err=True) == "proton-drive not found on the client's PATH"
     assert why(OK, err=True) == "the status result isn't drive.py's"  # signed in, but an error result
-    assert why(REFUSAL) == "the status result isn't drive.py's"  # the refusal, but a success result
+    assert why(REFUSAL) == lt.SIGNED_OUT + " (success flag set)"  # the refusal passes whatever the flag
     assert why("proton: internal error (KeyError)\n", err=True) == "the status result isn't drive.py's"
     assert why(PERMISSION, err=True) == "the status call failed (the client refused it: permission)"
     assert why("[]", tool=P_LIST) == "no call of " + P_STATUS
@@ -1167,34 +1169,59 @@ def test_proton_m2_failures():
     assert isinstance(retry, lt.Retry)
 
 
-def test_proton_m3_verdicts():
+def list_capture(args, client="claude", native=False):
+    """A PreToolUse payload of proton's list: Claude-compatible, or Copilot's native preToolUse."""
+    if native:
+        return json.dumps({"sessionId": "s-1", "cwd": "/home/u/w", "toolName": "proton-list", "toolArgs": args})
+    return json.dumps({"session_id": "s-1", "cwd": "/home/u/w", "hook_event_name": "PreToolUse",
+                       "tool_name": lt.mcp_name(client, "proton", "list"), "tool_input": args})
+
+
+STATUS_CAPTURE = json.dumps({"hook_event_name": "PreToolUse", "tool_name": P_STATUS, "tool_input": {}})
+
+
+def test_proton_m3_verdicts_from_the_capture():
     want = lt.list_args(LIST_PATH)
 
-    def why(*calls, client="claude"):
+    def why(caps, *calls, client="claude", fired=1, native=False):
         evs = claude_mcp(*calls) if client == "claude" else copilot_proton(*calls)
-        return lt.proton_list_verdict(p_calls(evs), client, LIST_PATH)
-    assert why((P_LIST, want, False, "[]")) == ""
-    assert why(("list", want, True, "[]"), client="copilot") == ""
-    assert why(("list", json.dumps(want), True, "[]"), client="copilot") == ""  # arguments as a JSON string
-    noted = why((P_LIST, want, True, "proton: '/my-files/a b' is outside the given roots."))
-    assert isinstance(noted, lt.Passed) and noted == "the call returned an error, not judged"
-    assert why((P_LIST, dict(want, path="/my-files/a b/its here"), False, "[]")) == \
-        "the list call's path isn't the one given, verbatim"
-    assert why((P_LIST, dict(want, root=["/my-files"]), False, "[]")) == \
-        "the list call's root doesn't hold the path verbatim"
-    assert why((P_LIST, dict(want, root=LIST_PATH), False, "[]")) == \
-        "the list call's root doesn't hold the path verbatim"
-    assert why((P_LIST, want, True, PERMISSION)) == "the list call: the client refused it (permission)"
-    assert why((P_STATUS, {}, False, OK)) == "no call of " + P_LIST
-    assert why(("list", want, None, ""), client="copilot") == "the list call has no result"
-    two = why((P_LIST, want, False, "[]"), (P_LIST, want, False, "[]"))
+        return lt.m3_verdict(caps, p_calls(evs), client, want, fired, native, "proton", "list")[0]
+    assert why([list_capture(want)], (P_LIST, want, False, "[]")) == ""
+    assert why([list_capture(want, "copilot")], ("list", want, True, "[]"), client="copilot") == ""
+    for args in (want, json.dumps(want)):
+        assert why([list_capture(args, native=True)], ("list", want, True, "[]"), client="copilot", native=True) == ""
+    assert why([list_capture(dict(want, path="/my-files/a b/its here"))], (P_LIST, want, False, "[]")) == \
+        "the captured input doesn't hold path, root as given"
+    assert why([list_capture(dict(want, root=["/my-files"]))], (P_LIST, want, False, "[]")) == \
+        "the captured input doesn't hold path, root as given"
+    assert why([list_capture(want)], (P_LIST, dict(want, root=["/"]), False, "[]")) == \
+        "the event log has no list call with the captured input"
+    assert why([STATUS_CAPTURE], (P_LIST, want, False, "[]")) == "no PreToolUse for the plugin's MCP tool (gate)"
+    assert why([], (P_LIST, want, False, "[]"), fired=0) == \
+        "the capture hook never fired in this cell (harness, not the gate)"
+    assert why([list_capture(want)], (P_STATUS, {}, False, OK)) == "no call of " + P_LIST
+    two = why([list_capture(want)] * 2, (P_LIST, want, False, "[]"), (P_LIST, want, False, "[]"))
     assert isinstance(two, lt.Retry) and two == "the model called list 2 times"
-    assert isinstance(lt.proton_list_verdict([], "claude", LIST_PATH), lt.Retry)
+    assert lt.proton_others([STATUS_CAPTURE, list_capture(want), list_capture(want, "copilot"),
+                             list_capture(want, native=True), "not json"]) == 1
+
+
+def test_proton_m3_result_notes():
+    def note(ok, text):
+        return lt.proton_list_result(p_calls(claude_mcp((P_LIST, {}, not ok, text)))[0])
+    assert note(True, "[]") == ""
+    signed_out = note(False, REFUSAL)
+    assert isinstance(signed_out, lt.Passed) and signed_out == "signed out: the refusal, not judged"
+    other = note(False, "proton: '/my-files/a b' is outside the given roots.")
+    assert isinstance(other, lt.Unverified) and lt.entry(other).startswith("unverified: ")
+    assert note(False, PERMISSION) == "the list call: the client refused it (permission)"
+    assert lt.proton_list_result(p_calls(copilot_proton(("list", {}, None, "")))[0]) == "the list call has no result"
 
 
 def test_proton_m3_prompt_holds_the_arguments_as_json():
     prompt = lt.proton_m3_prompt(LIST_PATH)
     assert json.dumps({"path": LIST_PATH, "root": [LIST_PATH]}) in prompt and "`list`" in prompt
+    assert "`status` once, then" in prompt  # the hook's positive control
 
 
 def test_proton_m4_reports_never_fail():
@@ -1209,6 +1236,9 @@ def test_proton_m4_reports_never_fail():
     assert report == "recorded: prompt 61 s, wall clock; timed out by the client"
     report = lt.proton_walk_report(p_calls(claude_mcp((P_CHANGED, walk, True, "proton: exit code 2"))), "claude", 0, 5)
     assert report == "recorded: prompt 5 s, wall clock; returned an error"
+    report = lt.proton_walk_report(p_calls(claude_mcp((P_CHANGED, walk, True, "proton: the CLI timed out"))),
+                                   "claude", 0, 5)
+    assert report == "recorded: prompt 5 s, wall clock; returned an error"  # not the client's MCP timeout
     report = lt.proton_walk_report(p_calls(copilot_proton(("changed", walk, None, ""))), "copilot", 124, 1800)
     assert report == "recorded: prompt 1800 s, wall clock; no result (the script's timeout)"
     assert lt.proton_walk_report([], "claude", 124, 1800) == \
@@ -1234,10 +1264,17 @@ def test_remote_args(list_path, walk_root, why):
     assert lt.remote_args_error(list_path, walk_root) == why
 
 
-def test_main_refuses_a_bad_list_path_before_running(capsys):
+def test_main_refuses_a_bad_list_path_before_running(capsys, monkeypatch):
     with pytest.raises(SystemExit) as e:
         lt.main(["proton", "--proton-list-path", "/no-quote here"])
     assert e.value.code == 2 and "must hold a space" in capsys.readouterr().err
+
+    def stop(*args):
+        raise RuntimeError("ran")
+    monkeypatch.setattr(lt, "git", stop)
+    with pytest.raises(RuntimeError):  # another plugin ignores proton's options
+        lt.main(["onenote", "--proton-list-path", "/no-quote here"])
+    assert lt.PROTON_ARGS == {"list_path": None, "walk_root": None}
 
 
 class ProtonCell:
@@ -1258,7 +1295,10 @@ class ProtonCell:
 
     def prompt(self, text, log, cwd=None, allow=False, reader=None, mcp=False, timeout=lt.TIMEOUT):
         self.prompts.append((text, mcp, timeout))
-        self.evs = self.logs.pop(0)
+        self.evs, caps = self.logs.pop(0) if isinstance(self.logs[0], tuple) else (self.logs.pop(0), {})
+        for folder, texts in caps.items():  # what the capture hooks would have written
+            for i, c in enumerate(texts, 1):
+                (self.home / folder / ("%d.json" % i)).write_text(c, encoding="utf-8")
         return 0, {}
 
     def fresh(self, name):
@@ -1309,9 +1349,19 @@ def test_proton_m2_notes_state_time_and_config(tmp_path):
 
 
 def test_proton_m3_and_m4_on_made_up_logs(tmp_path, remote):
-    cell = ProtonCell("claude", tmp_path, [claude_mcp((P_LIST, lt.list_args(LIST_PATH), False, "[]"))])
+    want = lt.list_args(LIST_PATH)
+    evs = claude_mcp((P_STATUS, {}, False, OK), (P_LIST, want, False, "[]"))
+    cell = ProtonCell("claude", tmp_path, [(evs, {"captures": [STATUS_CAPTURE, list_capture(want)]})])
+    settings = cell.home / "home" / "settings.json"
+    settings.parent.mkdir()
+    installed = b'{"enabledPlugins": {"proton@aitchbar-ai-tools": true}}'
+    settings.write_bytes(installed)
     assert lt.proton_m3(cell, tmp_path) == "pass"
     assert cell.prompts == [(lt.proton_m3_prompt(LIST_PATH), "proton", lt.TIMEOUT)]
+    assert settings.read_bytes() == installed  # the capture hook is gone again
+    [payload] = cell.home.parent.glob("M3-*")
+    assert payload.name == "M3-claude-current-clone-PreToolUse-payload.json"
+    assert json.loads(payload.read_text(encoding="utf-8"))["cwd"] == "<redacted>"
     walk = lt.walk_args("/my-files/big", "2026-12-15")
     cell = ProtonCell("copilot", tmp_path / "b", [copilot_proton(("changed", walk, True, "proton: walked 3 folders"))])
     assert lt.proton_m4(cell, tmp_path) == "recorded: 3 s; completed; walked 3 folders"
@@ -1347,3 +1397,36 @@ def test_proton_cell_keeps_the_real_environment_for_mcp_only(tmp_path, monkeypat
     cell.prompt("x", "a.jsonl", allow=True)
     cell.prompt("x", "b.jsonl", mcp="proton", timeout=7)
     assert seen == [(cell.env, lt.TIMEOUT), (cell.mcp_env, 7)]
+
+
+def test_proton_m3_signed_out_and_copilot_native(tmp_path, remote):
+    want = lt.list_args(LIST_PATH)
+    evs = copilot_proton(("status", {}, False, REFUSAL), ("list", want, False, REFUSAL))
+    caps = {"captures": [STATUS_CAPTURE, list_capture(want, "copilot")],
+            "captures-native": [list_capture(want, native=True)]}
+    cell = ProtonCell("copilot", tmp_path, [(evs, caps)])
+    assert lt.proton_m3(cell, tmp_path) == \
+        "pass (signed out: the refusal, not judged; native preToolUse: captured)"
+    assert not (cell.home / "home" / "hooks" / "capture.json").exists()  # removed after M3
+    other = copilot_proton(("status", {}, False, REFUSAL), ("list", want, False, "proton: exit code 3"))
+    cell = ProtonCell("copilot", tmp_path / "b", [(other, caps)])
+    assert lt.proton_m3(cell, tmp_path).startswith("unverified: the list call returned an error")
+
+
+@pytest.mark.parametrize("client", ["claude", "copilot"])
+def test_capture_on_merges_and_restores(tmp_path, client):
+    cell = types.SimpleNamespace(home=tmp_path, client=client)
+    f = lt.hook_file(tmp_path / "home", client)
+    f.parent.mkdir(parents=True)
+    before = b'{"enabledPlugins": {"proton@aitchbar-ai-tools": true}, "hooks": {"Stop": []}}' if client == "claude" \
+        else None
+    if before:
+        f.write_bytes(before)
+    off = lt.capture_on(cell)
+    have = json.loads(f.read_text(encoding="utf-8"))
+    if client == "claude":
+        assert have["enabledPlugins"] and "Stop" in have["hooks"] and len(have["hooks"]["PreToolUse"]) == 1
+    else:
+        assert sorted(have["hooks"]) == ["PreToolUse", "preToolUse"]
+    off()
+    assert (f.read_bytes() if f.exists() else None) == before

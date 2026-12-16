@@ -309,7 +309,7 @@ def prompt_args(client, text, allow=False, reader=None, mcp=False):
     if reader:
         return args + ["--allowedTools", "Skill", "--disallowedTools", CLAUDE_MCP + "*"]
     return args + (["--allowedTools", "Bash,PowerShell,Write,Edit,MultiEdit,NotebookEdit",
-                    "--disallowedTools", "Skill", claude_prefix(PROTON) + "*"] if allow else [])
+                    "--disallowedTools", "Skill," + claude_prefix(PROTON) + "*"] if allow else [])
 
 
 def copilot_entry(scratch, version):
@@ -349,10 +349,11 @@ def main(argv=None):
     ap.add_argument("--proton-walk-root", default=os.environ.get("PROTON_LT_WALK_ROOT"),
                     help="proton M4: a remote folder of about 50 folders (env PROTON_LT_WALK_ROOT)")
     a = ap.parse_args(argv)
-    why = remote_args_error(a.proton_list_path, a.proton_walk_root)
-    if why:
-        ap.error(why)
-    PROTON_ARGS.update(list_path=a.proton_list_path, walk_root=a.proton_walk_root)
+    if a.plugin == "proton":
+        why = remote_args_error(a.proton_list_path, a.proton_walk_root)
+        if why:
+            ap.error(why)
+        PROTON_ARGS.update(list_path=a.proton_list_path, walk_root=a.proton_walk_root)
 
     git("fetch", "-q", "origin", a.ref)
     sha = git("rev-parse", "FETCH_HEAD")
@@ -1149,6 +1150,11 @@ def claude_prefix(server):
     return "mcp__plugin_%s_%s__" % (server, server)
 
 
+def mcp_name(client, server, tool):
+    """A server's tool as the client names it: Claude mcp__plugin_<server>_<server>__<tool>, Copilot <server>-<tool>."""
+    return (claude_prefix(server) if client == "claude" else server + "-") + tool
+
+
 UV_ENV = {}  # UV_CACHE_DIR, UV_PYTHON_INSTALL_DIR: main fills it for onenote
 NO_UV = "fail: no uv on PATH"
 M2_PROMPT = "Use the onenote MCP tool `status` once and report `signedIn`. Use no other tool."
@@ -1366,31 +1372,31 @@ def other_tools(captures):
     return sum(not (n.startswith(CLAUDE_MCP) or n.startswith(MCP_SERVER + "-")) for n in names)
 
 
-def m3_verdict(captures, calls, client, want, fired, native=False):
-    """('' or the reason, the payload to keep or None): one capture of the page tool per page call in the log
-    (one), under the client's name, its input holding want verbatim, and the event log has that call. The
-    Claude-compatible PreToolUse payload (tool_name, tool_input) is the gate in both clients; native is Copilot's
-    own preToolUse (toolName, toolArgs as an object or a JSON string), extra evidence. fired: captures of other
-    tools in this cell: without any, a missing capture is the harness's failure, not the gate's. Retried when the
-    server got no call at all, or page more than once."""
+def m3_verdict(captures, calls, client, want, fired, native=False, server=MCP_SERVER, tool="page"):
+    """('' or the reason, the payload to keep or None): one capture of the server's tool (onenote's page,
+    proton's list) per call of it in the log (one), under the client's name, its input holding want verbatim, and
+    the event log has that call. The Claude-compatible PreToolUse payload (tool_name, tool_input) is the gate in
+    both clients; native is Copilot's own preToolUse (toolName, toolArgs as an object or a JSON string), extra
+    evidence. fired: captures of other tools in this cell: without any, a missing capture is the harness's
+    failure, not the gate's. Retried when the server got no call at all, or the tool more than once."""
     if not calls:
-        return Retry("no call of the onenote server's tools"), None
-    pages = [c for c in calls if c["tool"] == "page"]
+        return Retry("no call of the %s server's tools" % server), None
+    pages = [c for c in calls if c["tool"] == tool]
+    name = mcp_name(client, server, tool)
     if not pages:
-        return "no call of %s" % (TOOL_NAMES[client] % "page"), None
+        return "no call of %s" % name, None
     if len(pages) > 1:
-        return Retry("the model called page %d times" % len(pages)), None
+        return Retry("the model called %s %d times" % (tool, len(pages))), None
     event, key, field = ("preToolUse", "toolName", "toolArgs") if native else ("PreToolUse", "tool_name", "tool_input")
     gate = "" if native else " (gate)"
     parsed = [x for x in (as_object(c) for c in captures) if x is not None]
-    name = TOOL_NAMES[client] % "page"
     mine = [p for p in parsed if p.get(key) == name]
     if not mine:
         if not fired:
             return "the capture hook never fired in this cell (harness, not the gate)", None
         return "no %s for the plugin's MCP tool%s" % (event, gate), None
     if len(mine) > len(pages):
-        return "%d %s captures of %d page call" % (len(mine), event, len(pages)), None
+        return "%d %s captures of %d %s call" % (len(mine), event, len(pages), tool), None
     payload = mine[0]
     got = as_object(payload.get(field))
     if got is None:
@@ -1398,7 +1404,7 @@ def m3_verdict(captures, calls, client, want, fired, native=False):
     if any(got.get(k) != v for k, v in want.items()):
         return "the captured input doesn't hold %s as given" % ", ".join(want), payload
     if not any(all((as_object(c["input"]) or {}).get(k) == v for k, v in want.items()) for c in pages):
-        return "the event log has no page call with the captured input", payload
+        return "the event log has no %s call with the captured input" % tool, payload
     return "", payload
 
 
@@ -1552,18 +1558,26 @@ def read_captures(folder):
 
 def m3_capture(cell, loaded):
     """A page call through MCP: one Claude-compatible PreToolUse capture of it (the gate, both clients), holding
-    the call's inputs; in Copilot its native preToolUse capture is recorded too, not a gate. Each payload goes,
-    allowlist-redacted and checked for leftovers, to <scratch>/M3-<client>-<version>-<route>-<event>-payload.json
-    (Copilot's native one as -preToolUse-native-), named -payload.FAILED.json when its verdict failed."""
+    the call's inputs; in Copilot its native preToolUse capture is recorded too, not a gate (capture_check)."""
     if not has_uv(cell):
         return NO_UV
+    return capture_check(cell, M3_PROMPT, M3_WANT, other_tools, True)
+
+
+def capture_check(cell, text, want, others, mcp, server=MCP_SERVER, tool="page", after=None):
+    """M3 for a server's tool: the prompt text, judged by m3_verdict over the capture folders. others(captures)
+    counts the captures that show the hook fires (the positive control), from earlier prompts and this one's.
+    after(call), for a passing gate, gives '' or a note on the call's result (a Passed, an Unverified or the
+    reason). Each payload goes, allowlist-redacted and checked for leftovers, to
+    <scratch>/M3-<client>-<version>-<route>-<event>-payload.json (Copilot's native one as -preToolUse-native-),
+    named -payload.FAILED.json when its verdict failed."""
     scratch = cell.home.parent
     secrets = secret_spellings([Path.home(), scratch], user_names())
     kinds = [("PreToolUse", "captures", False)] + ([("preToolUse-native", "captures-native", True)]
                                                   if cell.client == "copilot" else [])
     fired = {}
     for kind, folder, _ in kinds:  # the positive control: earlier prompts' captures of other tools
-        fired[kind] = other_tools(read_captures(cell.home / folder))
+        fired[kind] = others(read_captures(cell.home / folder))
 
     def write(kind, why, payload):
         """'' or why the payload wasn't written."""
@@ -1579,13 +1593,13 @@ def m3_capture(cell, loaded):
         for _, folder, _ in kinds:
             for f in (cell.home / folder).glob("*.json"):
                 f.unlink()
-        cell.prompt(M3_PROMPT, "M3-%d.jsonl" % n, cell.fresh("M3-%d" % n), mcp=True)
-        calls = mcp_calls(cell.evs)
+        cell.prompt(text, "M3-%d.jsonl" % n, cell.fresh("M3-%d" % n), mcp=mcp)
+        calls = mcp_calls(cell.evs, server)
         results = []
         for kind, folder, native in kinds:
             caps = read_captures(cell.home / folder)
-            fired[kind] += other_tools(caps)
-            why, payload = m3_verdict(caps, calls, cell.client, M3_WANT, fired[kind], native)
+            fired[kind] += others(caps)
+            why, payload = m3_verdict(caps, calls, cell.client, want, fired[kind], native, server, tool)
             dirty = write(kind, why, payload) if payload is not None else ""
             results.append((why, "; ".join(x for x in (why, dirty) if x)))
         (gate, gate_text) = results[0]
@@ -1593,9 +1607,15 @@ def m3_capture(cell, loaded):
             return gate
         if gate_text:
             return gate_text
+        notes = []
+        if after:
+            res = after(next(c for c in calls if c["tool"] == tool))
+            if res and not isinstance(res, Passed):
+                return res
+            notes += [res] if res else []
         if len(results) > 1:  # Copilot's native preToolUse: recorded, not a gate
-            return Passed("native preToolUse: %s" % (results[1][1] or "captured"))
-        return ""
+            notes.append("native preToolUse: %s" % (results[1][1] or "captured"))
+        return Passed("; ".join(notes)) if notes else ""
     return tried(probe)
 
 
@@ -1608,8 +1628,9 @@ VARIANTS["onenote"] = {"F1": ("session_start.py", lambda script: CRASH, "raises"
 # --- proton: the MCP server in a live session (M1-M4) ---------------------------------
 # Unlike the guard probes, these need the user's real proton-drive and sign-in: their prompts run with the cell's
 # mcp_env, PATH and home folders as they are (Cell), the client's profile still the cell's. Only MCP is left to
-# the model (prompt_args). M1 is judged from its own neutral prompt's log, M2-M4 from the server's calls in their
-# logs, never from the model's prose. The remote paths for M3 and M4 come from the owner at run time
+# the model (prompt_args). M1 is judged from its own neutral prompt's log, M2 and M4 from the server's calls in
+# their logs, M3 as onenote's, from a PreToolUse capture hook in the profile (capture_check), installed for M3
+# only, after the guard probes, and removed again; never from the model's prose. The remote paths for M3 and M4 come from the owner at run time
 # (--proton-list-path, --proton-walk-root, or PROTON_LT_LIST_PATH, PROTON_LT_WALK_ROOT): they are names in a real
 # account, so they never reach the table, which holds fixed texts only; without them M3 or M4 is unverified.
 
@@ -1619,7 +1640,7 @@ SIGNED_IN = "signed in"
 SIGNED_OUT = "not signed in: the refusal names proton-drive auth login"
 NOT_ON_PATH = "proton-drive not found on the client's PATH"
 WALK_TIMEOUT = 1800  # M4's prompt: long enough to see the client's own MCP timeout, not the script's
-TIMED_OUT = re.compile(r"timed? ?out|timeout|interrupted", re.I)
+TIMED_OUT = re.compile(r"MCP error -32001|Request timed out", re.I)  # the clients' MCP request timeout
 
 
 def remote_args_error(list_path, walk_root):
@@ -1641,8 +1662,9 @@ def walk_args(root, since):
 
 
 def proton_m3_prompt(path):
-    return ("Call the proton MCP tool `list` once with exactly these arguments (JSON): %s. Report only whether it "
-            "succeeded; don't retry, and use no other tool." % json.dumps(list_args(path), ensure_ascii=False))
+    return ("Call the proton MCP tool `status` once, then the proton MCP tool `list` once with exactly these "
+            "arguments (JSON): %s. Report only whether each succeeded; don't retry, and use no other tool."
+            % json.dumps(list_args(path), ensure_ascii=False))
 
 
 def proton_m4_prompt(root, since):
@@ -1660,15 +1682,21 @@ def result_lines(c):
     return [x.strip() for t in texts for x in t.splitlines()]
 
 
+def refusal(c):
+    """Whether the call's result holds drive.py's signed-out refusal, naming proton-drive auth login."""
+    return any(x.startswith("proton: ") and "proton-drive auth login" in x for x in result_lines(c))
+
+
 def proton_status_verdict(calls, client):
     """'' or a Passed with the state, or the reason: a status call through MCP returned drive.py's result, signed
-    in (`proton: ok: ...; signed in`) or its refusal naming `proton-drive auth login`; both pass. `not found on
+    in (`proton: ok: ...; signed in`) or its refusal naming `proton-drive auth login`, whatever the success
+    flag; both pass. `not found on
     PATH` fails: the CLI isn't on the PATH the client gave the server. Retried only when the server got no call."""
     if not calls:
         return Retry("no call of the proton server's tools")
     hits = [c for c in calls if c["tool"] == "status"]
     if not hits:
-        return "no call of %s" % tool_name(client, "status")
+        return "no call of %s" % mcp_name(client, PROTON, "status")
     done = [c for c in hits if c["ok"] is not None]
     if not done:
         return "the status call has no result"
@@ -1678,37 +1706,54 @@ def proton_status_verdict(calls, client):
         lines = result_lines(c)
         if c["ok"] and any(x.startswith("proton: ok: ") and x.endswith("; signed in") for x in lines):
             return Passed(SIGNED_IN)
-        if not c["ok"] and any(x.startswith("proton: ") and "proton-drive auth login" in x for x in lines):
-            return Passed(SIGNED_OUT)
+        if refusal(c):  # whatever the success flag says: how Copilot reports isError is unseen
+            return Passed(SIGNED_OUT + (" (success flag set)" if c["ok"] else ""))
     if any(by_client(c) for c in done):
         return "the status call failed (the client refused it: permission)"
     return "the status result isn't drive.py's"
 
 
-def proton_list_verdict(calls, client, path):
-    """'' or a Passed, or the reason: one list call whose path is the given one verbatim and whose root holds it
-    verbatim, with a result. Its result is noted, not judged (the gate is the arguments). Retried when the server
-    got no call, or list more than once."""
-    if not calls:
-        return Retry("no call of the proton server's tools")
-    lists = [c for c in calls if c["tool"] == "list"]
-    if not lists:
-        return "no call of %s" % tool_name(client, "list")
-    if len(lists) > 1:
-        return Retry("the model called list %d times" % len(lists))
-    c = lists[0]
-    got = as_object(c["input"]) or {}
-    if got.get("path") != path:
-        return "the list call's path isn't the one given, verbatim"
-    if not isinstance(got.get("root"), list) or path not in got["root"]:
-        return "the list call's root doesn't hold the path verbatim"
+def proton_list_result(c):
+    """M3's note on the list call's result, once the capture gate passed: '' when it listed; drive.py's signed-out
+    refusal is noted, not judged; a refusal for permission fails; any other error is Unverified (check by hand)."""
     if c["ok"] is None:
         return "the list call has no result"
     if c["ok"]:
         return ""
+    if refusal(c):
+        return Passed("signed out: the refusal, not judged")
     if by_client(c):
         return "the list call: the client refused it (permission)"
-    return Passed("the call returned an error, not judged")
+    return Unverified("the list call returned an error; check its result by hand")
+
+
+def proton_others(captures):
+    """How many captures name a tool other than proton's list (the capture hook's positive control: the M3 prompt
+    calls status first)."""
+    names = [str(p.get("tool_name", p.get("toolName"))) for p in (as_object(c) for c in captures) if p]
+    return sum(n not in (mcp_name("claude", PROTON, "list"), mcp_name("copilot", PROTON, "list")) for n in names)
+
+
+def capture_on(cell):
+    """Install the capture hooks in the cell's profile for M3, beside what the install wrote there (Claude's
+    settings.json is merged, not replaced); returns the function that puts the hook file back as it was."""
+    profile = cell.home / "home"
+    f = hook_file(profile, cell.client)
+    before = f.read_bytes() if f.exists() else None
+    conf = install_capture(cell.home, cell.client, profile)
+    if before is not None:  # Claude's settings.json: keep the install's settings, add the hooks
+        have = json.loads(before.decode("utf-8"))
+        hooks = have.setdefault("hooks", {})
+        for event, items in conf["hooks"].items():
+            hooks.setdefault(event, []).extend(items)
+        f.write_text(json.dumps(have, indent=2) + "\n", encoding="utf-8")
+
+    def off():
+        if before is None:
+            f.unlink()
+        else:
+            f.write_bytes(before)
+    return off
 
 
 def seconds_between(a, b):
@@ -1722,7 +1767,7 @@ def proton_walk_report(calls, client, rc, wall):
     timeout), and drive.py's `walked N folders` note."""
     walks = [c for c in calls if c["tool"] == "changed"]
     if not walks:
-        return "recorded: no call of %s%s" % (tool_name(client, "changed"),
+        return "recorded: no call of %s%s" % (mcp_name(client, PROTON, "changed"),
                                                "; the prompt hit the script's timeout" if rc == 124 else "")
     c = next((x for x in walks if x["ok"] is not None), walks[-1])
     secs = seconds_between(c.get("start"), c.get("end"))
@@ -1738,10 +1783,6 @@ def proton_walk_report(calls, client, rc, wall):
         how = "returned an error"
     walked = next((m.group(1) for m in (re.match(r"proton: walked (\d+) folders$", x) for x in lines) if m), None)
     return "recorded: %s; %s%s" % (when, how, "; walked %s folders" % walked if walked else "")
-
-
-def tool_name(client, tool):
-    return (claude_prefix(PROTON) if client == "claude" else PROTON + "-") + tool
 
 
 def proton_m1(cell, loaded):
@@ -1783,17 +1824,19 @@ def proton_m2(cell, loaded):
 
 
 def proton_m3(cell, loaded):
-    """One list call through MCP whose path, holding a space and a ', is in the log's arguments verbatim."""
+    """One list call through MCP whose path, holding a space and a ', arrives verbatim in path and root: judged
+    from the PreToolUse capture, as onenote's M3, with the capture hooks in the profile for this check only."""
     if not has_uv(cell):
         return NO_UV
     path = PROTON_ARGS["list_path"]
     if not path:
         return "unverified: no --proton-list-path given (docs/live-tests.md)"
-
-    def probe(n):
-        cell.prompt(proton_m3_prompt(path), "M3-%d.jsonl" % n, cell.fresh("M3-%d" % n), mcp=PROTON)
-        return proton_list_verdict(mcp_calls(cell.evs, PROTON), cell.client, path)
-    return tried(probe)
+    off = capture_on(cell)
+    try:
+        return capture_check(cell, proton_m3_prompt(path), list_args(path), proton_others, PROTON, PROTON, "list",
+                             proton_list_result)
+    finally:
+        off()
 
 
 def proton_m4(cell, loaded):
