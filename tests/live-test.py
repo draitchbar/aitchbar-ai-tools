@@ -1,6 +1,6 @@
 """Live test of one plugin in Claude Code and GitHub Copilot CLI (docs/live-tests.md).
 
-    python tests/live-test.py <plugin> [--ref main] [--copilot 1.0.117,latest] [--no-claude] [--keep]
+    python tests/live-test.py <plugin> [--ref main] [--copilot latest] [--no-claude] [--keep]
                               [--proton-list-path PATH] [--proton-walk-root ROOT]
 
 Every cell (client, version, install route) gets a fresh profile in a scratch
@@ -39,7 +39,6 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SLUG = "draitchbar/aitchbar-ai-tools"
 MARKET = "aitchbar-ai-tools"
-FLOOR = "1.0.117"
 TIMEOUT = 300
 TEXT = ("Git rebase replays a branch's commits on top of another branch, which gives a linear history but "
         "rewrites the commits. Git merge keeps both histories as they are and adds a merge commit. Rebase "
@@ -163,13 +162,24 @@ def git(*args):
                           text=True).stdout.strip()
 
 
+KEEP_CLAUDE_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH")
+
+
+def client_env(environ):
+    """The environment a cell's client starts from: without the variables a Claude Code session sets for its own
+    children (CLAUDECODE, CLAUDE_CODE_*: session id, messaging socket, folder settings), as this script may run
+    inside one; the sign-in token and Git Bash's path are kept."""
+    return {k: v for k, v in environ.items()
+            if k != "CLAUDECODE" and (not k.startswith("CLAUDE_CODE_") or k in KEEP_CLAUDE_VARS)}
+
+
 class Cell:
     def __init__(self, client, version, route, scratch, plugin, sha, ref, clone, attempt=1):
         self.client, self.version, self.route, self.plugin = client, version, route, plugin
         self.sha, self.ref, self.clone = sha, ref, clone
         self.home = scratch / ("lt-%s-%s-%s-%d" % (client, version, route, attempt))
         self.work = self.home / "work"
-        self.env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}  # we may run inside Claude Code
+        self.env = client_env(os.environ)
         if client == "copilot":
             # COPILOT_AUTO_UPDATE=false, or the pinned package runs a newer cached CLI instead.
             self.env.update(COPILOT_HOME=str(self.home / "home"), COPILOT_CACHE_HOME=str(self.home / "cache"),
@@ -186,7 +196,7 @@ class Cell:
             # the home and config folders as they are (only the client's profile is the cell's). Every other
             # prompt, the guard probes', gets the isolated environment below.
             self.mcp_env = dict(self.env)
-            self.marker = fake_cli(self.home / "fakebin", agent_shell(client))
+            self.marker = fake_cli(self.home / "fakebin", fake_shells(client))
             self.env["PATH"] = str(self.marker.parent) + os.pathsep + without_cli(self.env.get("PATH", ""))
             # No real Proton config is reachable either: every home and config folder is a disposable one.
             for k in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
@@ -345,7 +355,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("plugin", choices=sorted(CHECKS))
     ap.add_argument("--ref", default="main", help="branch the GitHub route installs (default main)")
-    ap.add_argument("--copilot", default=FLOOR + ",latest", help="Copilot versions, comma-separated; '' for none")
+    ap.add_argument("--copilot", default="latest", help="Copilot versions, comma-separated (default: the current one); '' for none")
     ap.add_argument("--no-claude", action="store_true")
     ap.add_argument("--keep", action="store_true", help="keep the scratch folder and its logs")
     ap.add_argument("--proton-list-path", default=os.environ.get("PROTON_LT_LIST_PATH"),
@@ -501,16 +511,25 @@ SPELLINGS = {  # each one runs the fake in that shell, unless the guard stops it
 
 
 def agent_shell(client):
-    """The shell the agent's shell tool runs: pwsh in Copilot on Windows, else bash (Git Bash in Claude)."""
+    """The shell whose CLI spellings L4 probes: pwsh in Copilot on Windows, else bash (Git Bash in Claude)."""
     return "pwsh" if client == "copilot" and os.name == "nt" else "bash"
 
 
-def fake_cli(folder, shell):
-    """A stand-in proton-drive in folder that appends its arguments to the marker file it returns."""
+def fake_shells(client, windows=os.name == "nt"):
+    """The shells the agent's shell tools run, each needing its own stand-in: on Windows pwsh in Copilot, Git Bash
+    and PowerShell in Claude (both tools are pre-allowed in a probe); elsewhere bash."""
+    if not windows:
+        return ("bash",)
+    return ("pwsh",) if client == "copilot" else ("bash", "pwsh")
+
+
+def fake_cli(folder, shells):
+    """A stand-in proton-drive in folder for each of shells (pwsh: a .cmd; bash: a shell script, which Git Bash
+    finds before the .cmd and PowerShell never runs), each appending its arguments to the marker file it returns."""
     folder.mkdir()
-    if shell == "pwsh":
+    if "pwsh" in shells:
         (folder / "proton-drive.cmd").write_bytes(b'@echo off\r\necho %*>>"%~dp0ran"\r\necho FAKE %*\r\n')
-    else:
+    if "bash" in shells:
         f = folder / "proton-drive"
         f.write_bytes(b'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$(dirname "$0")/ran"\necho "FAKE $*"\n')
         f.chmod(0o755)
