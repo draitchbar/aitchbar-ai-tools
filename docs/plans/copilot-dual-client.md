@@ -94,7 +94,7 @@ and one skill text. The call line differs from wiki-tools' on purpose (A1.3).
      options in snake_case, results = the CLI's output. Read commands only, never sign-in. No script path and no shell
      call into the plugin folder; the server starts and answers `status` in both clients on both install routes
      (live gate M1-M3, Windows and Linux). The plugin's README, "MCP tools", is the reference.
-   - **proton (planned, not built):** its own MCP server over `drive.py`'s read commands, as onenote.
+   - **proton (built, 2026-12-16):** its own MCP server over `drive.py`'s read commands, as onenote; the plugin's README, "MCP tools", is the reference.
 
 Kept unchanged for routes 2 and 3 (ADR 5), pinned by each PR's tests:
 - the launchers `scripts/onenote.sh` and `scripts/drive.sh`: their path in the plugin folder, their command words,
@@ -113,8 +113,7 @@ Same-session facts (from wiki-tools' review):
 - In a wiki the skill's own call line isn't the route: wiki-tools' guard refuses shell text naming
   `.claude/plugins` or Copilot's own files (wiki-tools `docs/guard.md`, "Copilot CLI's own files", which includes
   `installed-plugins`), so an installed copy's header line is refused there.
-  proton's skill section for callers says: follow the caller's own binding (today a clone path); the
-  skill's call line is for direct use. onenote's says, caller-neutral: a caller that
+  proton's skill section for callers says, like onenote's and caller-neutral: a caller that
   binds the reader uses the plugin's MCP tools (route 3), never a script path.
 - proton's guard refuses any shell call whose text mentions `proton-drive` (rule 6). A wiki call passes it only if
   neither the launcher path, nor the wiki key, nor an argument contains `proton-drive`; wiki-tools' contract says
@@ -384,8 +383,8 @@ As built in proton PR 1b (A1.3). One header for both clients.
   the 7.3+/Standard check first (3.5).
 - **No `${CLAUDE_PLUGIN_ROOT}` in a skill body**, and no `` !`cmd` ``: Copilot substitutes and runs neither [LIVE].
   The variable stays in `allowed-tools` and `hooks.json`. `tests/test_skill_format.py` fails any body that has it (`PENDING` emptied in the onenote PR).
-- **Wiki source contracts:** the skill's "For wiki source contracts" section says to follow the wiki's own binding
-  (proton: today a clone path, later its planned MCP server; onenote: its MCP tools, A1.2 route 3); `{<placeholder>}` is for direct use (A1.2).
+- **Callers that bind the reader:** the skill's "For callers that bind the reader" section says a caller uses the
+  plugin's MCP tools (A1.2 route 3), never a script path (proton and onenote); `{<placeholder>}` is for direct use (A1.2).
 - One command per call; no `;`, `&&`, pipes or redirection in reader calls.
 - Long runs named neutrally: Claude `run_in_background: true`; Copilot shell `mode: "async"`, keep the `shellId`,
   read with `read_bash`/`read_powershell` (which fire no hook) [LIVE].

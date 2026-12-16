@@ -1,6 +1,6 @@
 # proton — read-only Proton Drive for Claude Code
 
-Gives Claude Code read-only access to your Proton Drive through Proton's official `proton-drive` CLI. The skill is `proton:drive`. The agent uses it when you mention Proton Drive, and wiki-tools' `proton-files` source type uses it as its "Proton Drive reader". Both clients get a session header that tells the skill how to call the reader ([Session header](#session-header)). GitHub Copilot CLI support is being tested and not claimed yet.
+Gives Claude Code read-only access to your Proton Drive through Proton's official `proton-drive` CLI. The skill is `proton:drive`. The agent uses it when you mention Proton Drive. Both clients get a session header that tells the skill how to call the reader ([Session header](#session-header)). The same read commands are also offered as MCP tools ([MCP tools](#mcp-tools)). GitHub Copilot CLI support is being tested and not claimed yet.
 
 What it can do: list folders, show a file's info or a folder's size, find files changed since a date (one walk over the folders you name), and download single files into your cache folder.
 
@@ -33,6 +33,7 @@ This is a guardrail, not a security boundary: it matches text, so a deliberately
 
 - **Python 3.9 or later** (standard library only), for the reader and the hook. Claude Code finds it as `python`, `python3` or `py -3` (Windows: from python.org, with the `python3` App execution alias turned off). Copilot CLI on Windows needs `py -3` (the python.org launcher). Without it the hook refuses every shell and file-edit call ([Recovery](#recovery)).
 - **bash**: Linux's own; on Windows, Git Bash for Claude Code. Copilot CLI on Windows runs the hook in PowerShell 7 instead; Windows PowerShell 5.1 isn't supported.
+- **uv**, for the MCP tools only ([MCP tools](#mcp-tools)): the skill, the reader and the hook don't need it.
 - To run the tests (§5): **uv** ([docs/tests.md](../../docs/tests.md)).
 
 ## 1. Install the CLI and sign in (once per machine)
@@ -61,11 +62,11 @@ copilot plugin install proton@aitchbar-ai-tools
 ```
 Then restart the client. See also the [root README](../../README.md#install).
 
-Inside a wiki, Claude Code can't use this copy: wikis guard every command that names `.claude/plugins/`, where an installed plugin runs. There, load it from a clone of this repo, as wiki-tools itself is loaded ([CONTRIBUTING.md](../../CONTRIBUTING.md#loading-plugins-from-a-clone)).
+Callers that bind the reader use its MCP tools ([MCP tools](#mcp-tools)), not a script path. A repository that guards every command naming `.claude/plugins/`, where an installed plugin runs, can't run the shell route from the installed copy; there, load the plugin from a clone ([CONTRIBUTING.md](../../CONTRIBUTING.md#loading-plugins-from-a-clone)).
 
 ## 3. Permissions
 
-While the skill is in use, its reader commands are pre-approved by the skill itself (`allowed-tools`). To pre-approve them outside the skill too (wiki source contracts call the reader directly), add one rule to `permissions.allow` in your user settings, with the **absolute path of the plugin folder**, the path in the session header's bash line (a leading `*` would also approve a lookalike `drive.sh` written anywhere). Check the rule again after the plugin updates:
+While the skill is in use, its reader commands are pre-approved by the skill itself (`allowed-tools`). To pre-approve them outside the skill too (callers on the shell route call the reader directly), add one rule to `permissions.allow` in your user settings, with the **absolute path of the plugin folder**, the path in the session header's bash line (a leading `*` would also approve a lookalike `drive.sh` written anywhere). Check the rule again after the plugin updates:
 
 ```json
 "Bash(bash '<plugin folder>/scripts/drive.sh' *)"
@@ -126,7 +127,7 @@ If the hook itself can't run, the header is a fixed text saying so; see [Recover
 The skill never guesses a path, so with no header it stops:
 - **Hooks disabled** (`disableAllHooks` in Claude Code settings): no SessionStart hook runs, so there is no header. Turn hooks back on and restart.
 - **A Claude Code subagent** probably gets no SessionStart context (still to be checked in a live session), so the skill stops there. Ask in the main session, or give the subagent the reader's command by path.
-- The reader itself is still callable without the skill or the header: by its path, `bash '<plugin folder>/scripts/drive.sh' <command> ...`, as a wiki's clone binding calls it (from a clone).
+- The reader itself is still callable without the skill or the header: by its path, `bash '<plugin folder>/scripts/drive.sh' <command> ...`, as a caller on the shell route calls it (from a clone).
 
 ## Recovery
 
@@ -139,6 +140,27 @@ If the hook refuses every call (it can't run, or the plugin is broken), disable 
 | Managed policy | only your administrator | only your administrator |
 
 A repository that discusses the CLI should disable the plugin in its own `.claude/settings.json`, as this one does.
+
+---
+
+## MCP tools
+
+The plugin ships one MCP config, `.mcp.json`, that Claude Code and Copilot CLI both read. It declares one stdio server,
+key `proton`, whose tools are the reader's read commands:
+
+| Tool | Claude Code name | Copilot CLI name |
+|---|---|---|
+| `status`, `list`, `info`, `size`, `changed`, `download` | `mcp__plugin_proton_proton__<tool>`, e.g. `mcp__plugin_proton_proton__changed` | `proton-<tool>`, e.g. `proton-changed` |
+
+- **Never sign-in:** there is no sign-in tool, and no tool for any CLI command outside the reader's allowlist. Sign in yourself in your own terminal (`proton-drive auth login`, [step 1](#1-install-the-cli-and-sign-in-once-per-machine)); `status` says so when the CLI isn't signed in.
+- **Inputs:** `status` takes none. `list`, `info` and `size` take `path` and `root`; `changed` takes `since` (`YYYY-MM-DD` or `never`) and `root`; `download` takes `path` and, optionally, `to` and `base`. `root` is a non-empty array of strings, one per `--root`, and `"/"` means the whole drive, as on the command line. Remote paths travel as plain JSON strings, so they need no quoting. An unknown key, a wrong type, an empty `root` or a missing input is refused before the reader runs, and every value goes through the reader's own checks unchanged.
+- **Results:** a tool's first text item is exactly what the command prints on stdout. On success a second text item carries the notes from stderr when there are any: the reader's (`changed`'s "skipped a node whose name cannot be decrypted" and "walked N folders": read the skip note, it means the walk was incomplete) and the CLI's warnings. A refusal or a failed CLI call is an `isError` result: the reader's `proton: <message>`, or the CLI's own error text from stderr and then stdout, else `proton: exit code N`.
+- **Start:** the client starts the server itself, as `uv run --no-config --script <plugin folder>/scripts/mcp_server.py`. [uv](../../docs/tests.md) is a prerequisite for the MCP tools only: the skill, the reader and the hook don't need it. The server is standard-library Python like the reader; uv finds a Python 3.9 or later for it, and `--no-config` keeps any `uv.toml` or `pyproject.toml` from changing how it starts.
+- **`proton-drive` on the PATH:** the server runs the CLI with the `PATH` the client started with. If that `PATH` lacks `proton-drive`, a tool returns the reader's "not found on PATH" refusal; start the client from a terminal where `proton-drive version` works.
+- **`to`:** `download` writes only below your cache folder (`XDG_CACHE_HOME`, else `~/.cache`; on Windows `USERPROFILE` stands for `~` when `HOME` is unset), as the command does; without `to` it is `<cache folder>/proton`. Anything else is refused. Like the reader's other checks, this is a guardrail, not a security boundary.
+- **Large results:** `list` and `changed` carry `_meta["anthropic/maxResultSizeChars"]` (500,000), so Claude Code returns a long result inline instead of saving it to a file.
+- **Long calls:** `changed` walks every folder and can take minutes; a client may time out a long MCP call. Use smaller roots.
+- **Approval:** Copilot CLI asks before it uses an MCP tool, unless the tool is allowed (not live-checked).
 
 ---
 
