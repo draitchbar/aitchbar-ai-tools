@@ -1,0 +1,170 @@
+[
+  {
+    "name": "status",
+    "description": "The CLI's state: proton: ok: <version>; syntax as recorded; signed in. Refused when the CLI is missing, its syntax changed or it can't list the drive (signed out).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list",
+    "description": "A remote folder's entries, as the CLI's JSON.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "A remote path, absolute, e.g. /my-files/Projects/plan.pdf. A \\/ is a / inside a name."
+        },
+        "root": {
+          "type": "array",
+          "description": "The remote folders this call may read, one per --root; \"/\" is the whole drive.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "root"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "anthropic/maxResultSizeChars": 500000
+    }
+  },
+  {
+    "name": "info",
+    "description": "A remote file's or folder's details, as the CLI's JSON.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "A remote path, absolute, e.g. /my-files/Projects/plan.pdf. A \\/ is a / inside a name."
+        },
+        "root": {
+          "type": "array",
+          "description": "The remote folders this call may read, one per --root; \"/\" is the whole drive.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "root"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "size",
+    "description": "A remote file's or folder's size, as the CLI's JSON.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "A remote path, absolute, e.g. /my-files/Projects/plan.pdf. A \\/ is a / inside a name."
+        },
+        "root": {
+          "type": "array",
+          "description": "The remote folders this call may read, one per --root; \"/\" is the whole drive.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "root"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "download",
+    "description": "Download one remote file to <to>/<path below base> (without base: <to>/<file name>); prints proton: downloaded to <local path>. Proton Docs and Sheets can't be downloaded.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "A remote path, absolute, e.g. /my-files/Projects/plan.pdf. A \\/ is a / inside a name."
+        },
+        "to": {
+          "type": "string",
+          "description": "The local folder. Must be below the user's cache folder (XDG_CACHE_HOME, else ~/.cache); ~/ is expanded; default <cache>/proton."
+        },
+        "base": {
+          "type": "string",
+          "description": "A remote folder the path must lie below; the file keeps its path below it."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "changed",
+    "description": "Every file below the roots modified on or after since (UTC), oldest first, one line each: <f|p> <YYYY-MM-DD> <HH:MM> <bytes> <remote path>; p marks a Proton Doc or Sheet. Walks every folder (1-3 s each); its notes (skipped names, folders walked) come as a second text item.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "since": {
+          "type": "string",
+          "description": "A date YYYY-MM-DD (UTC), or never for every file."
+        },
+        "root": {
+          "type": "array",
+          "description": "The remote folders this call may read, one per --root; \"/\" is the whole drive.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "since",
+        "root"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "anthropic/maxResultSizeChars": 500000
+    }
+  }
+]
