@@ -1,6 +1,6 @@
-# proton — read-only Proton Drive for Claude Code
+# proton — read-only Proton Drive for Claude Code and GitHub Copilot CLI
 
-Gives Claude Code read-only access to your Proton Drive through Proton's official `proton-drive` CLI. The skill is `proton:drive`. The agent uses it when you mention Proton Drive. Both clients get a session header that tells the skill how to call the reader ([Session header](#session-header)). The same read commands are also offered as MCP tools ([MCP tools](#mcp-tools)). GitHub Copilot CLI support is being tested and not claimed yet.
+Gives the agent read-only access to your Proton Drive through Proton's official `proton-drive` CLI. The skill is `proton:drive`. The agent uses it when you mention Proton Drive. Both clients get a session header that tells the skill how to call the reader ([Session header](#session-header)). The same read commands are also offered as MCP tools ([MCP tools](#mcp-tools)). In GitHub Copilot CLI it is supported on Windows, through the MCP tools only; on Linux it is not claimed yet.
 
 What it can do: list folders, show a file's info or a folder's size, find files changed since a date (one walk over the folders you name), and download single files into your cache folder.
 
@@ -23,9 +23,10 @@ This is a guardrail, not a security boundary: it matches text, so a deliberately
 
 | | Status |
 |---|---|
-| Claude Code, Linux | Tests pass against the fake CLI; the earlier Bash reader passed a real session 2026-11-07, the Python reader not yet |
-| Claude Code, Windows (Git Bash) | Tests pass against the fake CLI; no real session yet |
-| Copilot CLI, Linux and Windows | Not claimed yet: tests pass against fakes; the live run is pending. On Windows the reader isn't offered from PowerShell yet, only the hook runs ([Session header](#session-header)) |
+| Claude Code, Linux | Live run passed 2026-12-16 |
+| Claude Code, Windows (Git Bash) | Live run passed 2026-12-16 |
+| Copilot CLI, Windows | Live run passed 2026-12-16: the hook, and the reader through the [MCP tools](#mcp-tools) (needs uv). The `proton:drive` skill doesn't work there yet: it has no PowerShell command ([Session header](#session-header)), so ask for the proton MCP tools by name |
+| Copilot CLI, Linux | Not claimed yet |
 
 ---
 
@@ -55,7 +56,7 @@ In Claude Code:
 /plugin marketplace add draitchbar/aitchbar-ai-tools
 /plugin install proton@aitchbar-ai-tools
 ```
-In Copilot CLI (not claimed yet), from a terminal:
+In Copilot CLI (Windows; not claimed on Linux yet), from a terminal:
 ```
 copilot plugin marketplace add draitchbar/aitchbar-ai-tools
 copilot plugin install proton@aitchbar-ai-tools
@@ -106,7 +107,7 @@ At the start of every session, in Claude Code and in Copilot CLI alike, the plug
 | Linux | `Run the reader from bash as: bash '<plugin folder>/scripts/drive.sh'`, plus the quoting rule for bash (single quotes; a `'` inside one is written `'\''`) |
 | Windows | the same bash line, for a bash tool (Claude Code's Bash tool, Git Bash), with `<plugin folder>` as a drive-letter path with forward slashes (`C:/Users/<you>/...`); and `PowerShell: no command offered`, because the reader doesn't run from PowerShell yet |
 
-On Windows, Claude Code uses the bash line through its Bash tool. Copilot CLI on Windows has only PowerShell, so it has no reader yet: use Claude Code to read Proton Drive on Windows for now. The hook still runs in Copilot CLI there and needs `py -3` with Python 3.9 or later ([Prerequisites](#prerequisites)); without it every shell and file-edit call is refused ([Recovery](#recovery)).
+On Windows, Claude Code uses the bash line through its Bash tool. Copilot CLI on Windows has only PowerShell, so the skill has no call line there: use the [MCP tools](#mcp-tools) instead. The hook runs in Copilot CLI there too and needs `py -3` with Python 3.9 or later ([Prerequisites](#prerequisites)); without it every shell and file-edit call is refused ([Recovery](#recovery)).
 
 ### When the header says "no command offered"
 
@@ -118,7 +119,7 @@ The skill stops and shows the reason. What to do:
 | the proton hook cannot run here (it needs Python 3.9 or later); the proton guard refuses every shell and file-edit call | the fixed text used when the hook can't start: see [Prerequisites](#prerequisites) and [Recovery](#recovery) |
 | the plugin's folder path holds a quote or a control character | install or clone the plugin to a folder whose path has none, restart |
 | the plugin's folder isn't on a drive-letter path (Windows) | install or clone it below a drive letter such as `C:/Users/<you>/...`, restart |
-| `PowerShell: no command offered` | in Claude Code, use its Bash tool and the bash line (Copilot CLI on Windows has no bash tool); the reader isn't available from PowerShell yet |
+| `PowerShell: no command offered` | in Claude Code, use its Bash tool and the bash line; in Copilot CLI on Windows, which has no bash tool, use the [MCP tools](#mcp-tools). The reader isn't available from PowerShell yet |
 
 If the hook itself can't run, the header is a fixed text saying so; see [Recovery](#recovery).
 

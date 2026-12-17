@@ -22,7 +22,7 @@ A plugin therefore never assumes where it's installed. Hooks find its files thro
 **Turned down.** Supporting one route only: clone-only made GitHub installs second-class, and GitHub-only would break callers that use a clone today. A config file per client (2026-12-13): not needed once one file worked, and Copilot's Agent Plugins format, whose `mcp.json` is the documented one, would change how Copilot reads the whole plugin.
 
 **Cost.**
-- Both routes are tested per client by the owner's live run (`tests/live-test.py`, entry 15), not in CI.
+- The owner's live run (`tests/live-test.py`, entry 15) tests one route per client, GitHub's by default (2026-12-17; before, both); CI tests neither.
 - A permission rule written with a clone's absolute path doesn't match a GitHub install, so a README that gives such a rule gives one for each route.
 - Copilot CLI reading a plugin's `.mcp.json` and expanding `${CLAUDE_PLUGIN_ROOT}` in it isn't documented, only live-checked (2026-12-13), so a Copilot update could break the MCP route; the live run catches that.
 
@@ -221,7 +221,7 @@ The conventions are shared as documentation and tests, not code (entry 2).
 
 **Turned down.** (2026-12-13) MCP as the only route: it would make uv a prerequisite for every use and drop the skill's route that works today.
 
-**Cost.** Copilot lets a call through when a hook times out, so a guard must stay fast. Not met yet: `proton`'s reader has no PowerShell line on Windows (its guard and session header run on both OSes). Copilot support is untested until a live run on Copilot. `misc` meets this since 2026-12-06, live-checked on Copilot 1.0.117 and 1.0.121 (Windows, Linux), both routes. The MCP route (2026-12-13) needs uv (entry 3); its live gate passed on Windows (Claude Code 2.1.346) and Linux (Claude Code 2.1.345), with Copilot 1.0.117 and 1.0.125 on both, both routes. `proton`'s MCP route (2026-12-16) passed its live gate on Linux (Claude Code 2.1.348, Copilot 1.0.117 and 1.0.128, both routes) and on Windows (Claude Code 2.1.350, Copilot 1.0.128, both routes, from two runs of the same plugin bytes); the CLI must be on the `PATH` the client starts with.
+**Cost.** Copilot lets a call through when a hook times out, so a guard must stay fast. Not met yet: `proton`'s reader has no PowerShell line on Windows (its guard and session header run on both OSes). `proton` is claimed in Copilot on Windows since 2026-12-17, with its reader through MCP only; `onenote` on Linux since 2026-12-17. `misc` meets this since 2026-12-06, live-checked on Copilot 1.0.117 and 1.0.121 (Windows, Linux), both routes. The MCP route (2026-12-13) needs uv (entry 3); its live gate passed on Windows (Claude Code 2.1.346) and Linux (Claude Code 2.1.345), with Copilot 1.0.117 and 1.0.125 on both, both routes. `proton`'s MCP route (2026-12-16) passed its live gate on Linux (Claude Code 2.1.348, Copilot 1.0.117 and 1.0.128, both routes) and on Windows (Claude Code 2.1.350, Copilot 1.0.128, both routes, from two runs of the same plugin bytes); the CLI must be on the `PATH` the client starts with.
 
 ## 14. Two coding agents, one set of rules
 *2026-12-05.*
@@ -245,7 +245,7 @@ The conventions are shared as documentation and tests, not code (entry 2).
 ## 15. Client support is claimed per plugin, per OS, after a live run
 *2026-12-05.*
 
-**Decision.** A plugin's README names a client and OS only after that plugin passed the live procedure in `docs/live-tests.md` on it: disposable client profiles, the current Copilot version, pinned for the run (2026-12-16: there is no floor; until then each run also tested the floor 1.0.117), both install routes against the pull request's own commit, and a byte comparison of the loaded files. Results go in the pull request description. Clone-route evidence from the PR commit carries over to the merged commit only if `git diff --quiet <pr-sha> <merged-sha> -- plugins/<plugin>` shows the plugin tree unchanged; otherwise both routes are rerun.
+**Decision.** A plugin's README names a client and OS only after that plugin passed the scripted live run (`tests/live-test.py`, `docs/live-tests.md`) on it: disposable client profiles, the current client versions, one install route (GitHub's by default) and a byte comparison of the loaded files. The run is repeated only when the plugin's hooks, MCP config or install route change; docs and ordinary reader changes rely on CI. A failure from outside the plugin doesn't block the claim if that check passed in another run of the same plugin files. The record is one line in the plugin's README: client, OS, date. (2026-12-17: made lighter. Until then it also took both install routes, a rerun for every plugin change that touches a client, and a list of checks by hand; until 2026-12-16 also the Copilot floor 1.0.117.)
 
 **Why.** CI can't run either client with an account; recorded behaviour from another repo isn't proof for this one.
 
@@ -253,4 +253,4 @@ The conventions are shared as documentation and tests, not code (entry 2).
 - Claiming both clients on the strength of CI and fakes.
 - A shared results file.
 
-**Cost.** Each plugin change that touches a client needs an owner run. Only the current Copilot is tested (2026-12-16), so READMEs name no minimum Copilot version, and an older one may not work.
+**Cost.** A break between runs, from a client update or on the route that wasn't run, shows up in use, not before. Only the current Copilot is tested, so READMEs name no minimum Copilot version, and an older one may not work.

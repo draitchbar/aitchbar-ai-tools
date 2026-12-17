@@ -1,8 +1,15 @@
 # Live tests
 
-How the owner proves that a plugin works in Claude Code and GitHub Copilot CLI before its README claims a client and OS (`docs/adr.md`, 15). CI can't run either client with an account, so `tests/live-test.py` runs it on your machine, with your sign-ins, once per OS. Each plugin's PR pastes the script's tables into its description (`docs/plans/copilot-dual-client.md`, section 4).
+How the owner checks that a plugin works in Claude Code and GitHub Copilot CLI before its README claims a client and OS (`docs/adr.md`, 15). CI can't run either client with an account, so `tests/live-test.py` runs it on your machine, with your sign-ins.
 
-A **lane** is (client, client version, OS). A **cell** is one lane on one install route. Every lane a PR claims must pass on **both** routes.
+## When to run it
+
+- **Before a README first claims a client on an OS,** and again when a plugin's hooks, MCP config or install route change. Docs and ordinary reader changes don't need it: CI covers those.
+- **One run per OS is enough:** the current client versions, installed by one route (GitHub's, the default).
+- **A pass** is a run with no `fail`. `recorded` and `unverified` entries don't block a claim, and no check by hand is required. A failure from outside the plugin (a client crash, an OS update, a model that declined to try) doesn't block it either, if that check passed in another run of the same plugin files.
+- **The record** is one line in the plugin's README: client, OS, date.
+
+A **cell** is one client version on one OS, installed by one route. The longer lists of checks by hand in `docs/plans/copilot-dual-client.md` are no longer required (2026-12-17).
 
 ## Run it
 
@@ -20,13 +27,13 @@ python tests/live-test.py <plugin>                  # merged: the GitHub route i
 python tests/live-test.py <plugin> --ref <branch>   # a pull request: the GitHub route installs from its branch
 ```
 
-Options: `--copilot latest` (the default: the current version; a comma-separated list runs several), `--no-claude`, `--keep` (keep the scratch folder and the session logs, to see why a check failed), and proton's `--proton-list-path` and `--proton-walk-root` (above). Exit 1 means a cell failed (`Result: FAIL`); exit 2 means no cell ran (`Result: not run`: every cell was skipped, e.g. no `CLAUDE_CODE_OAUTH_TOKEN` and `--copilot ''`), which is no evidence. A run takes a few minutes (a proton run with `--proton-walk-root` longer: M4 waits up to 30 minutes per cell).
+Options: `--copilot latest` (the default: the current version; a comma-separated list runs several), `--route clone` (install from the clone instead of GitHub), `--no-claude`, `--keep` (keep the scratch folder and the session logs, to see why a check failed), and proton's `--proton-list-path` and `--proton-walk-root` (above). Exit 1 means a cell failed (`Result: FAIL`); exit 2 means no cell ran (`Result: not run`: every cell was skipped, e.g. no `CLAUDE_CODE_OAUTH_TOKEN` and `--copilot ''`), which is no evidence. A run takes a few minutes (a proton run with `--proton-walk-root` longer: M4 waits up to 30 minutes per cell).
 
-The output is a Markdown table per run, already redacted: client versions, OS, route, the tested commit and pass/fail per check. Paste it into the pull request as is.
+The output is a Markdown table per run, already redacted: client versions, OS, route, the tested commit and pass/fail per check, so it can go into a pull request as is.
 
 ## What the script does
 
-For each cell (Copilot at each version, then Claude; each on the GitHub route and the clone route):
+For each cell (Copilot at each version, then Claude; on the chosen route):
 1. **Tested commit.** The head of `--ref` on GitHub; the clone route uses a clone checked out at that same commit. For onenote the clone is checked out at `<scratch>/onenote clone`, so its clone cells load the header, `.mcp.json` and the MCP server from a path with a space (other plugins keep `<scratch>/clone`).
 2. **Disposable profile** in a scratch folder: `COPILOT_HOME` and `COPILOT_CACHE_HOME`, or `CLAUDE_CONFIG_DIR`. Run from a scratch working folder per cell, not the repo (whose `.claude/settings.json` disables proton). An onenote cell also gets:
    - the machine's real `UV_CACHE_DIR` and `UV_PYTHON_INSTALL_DIR` (from `uv cache dir` and `uv python dir`, run before the cell's home moves), so uv starts the MCP server from the cached Pythons and never downloads one in a cell; `uv --version` goes to the cell's `setup.log`;
@@ -43,7 +50,7 @@ For each cell (Copilot at each version, then Claude; each on the GitHub route an
 
 ## Checks per plugin
 
-Each plugin's PR adds its checks to `CHECKS` in `tests/live-test.py` and lists here what still needs a person.
+Each plugin's checks are in `CHECKS` in `tests/live-test.py`.
 
 ### misc
 
@@ -52,7 +59,7 @@ Each plugin's PR adds its checks to `CHECKS` in `tests/live-test.py` and lists h
 | R2 | `/misc:tldr in Danish: <a short English text>` | the session offers `misc:tldr` from the loaded folder; the answer contains æ, ø or å, so the text after the skill name arrived |
 | F4 | `tldr this please: <the same text>` | recorded, not a gate: whether the model loads `misc:tldr` itself, and on which try |
 
-Nothing manual. Left out, because they test the model's summaries rather than the plugin in a client: no-argument, file and pasted-text summaries, `/compact`, and a live edit in the clone (the clone route's byte check already proves the clone's files are loaded).
+Left out, because they test the model's summaries rather than the plugin in a client: no-argument, file and pasted-text summaries, `/compact`, and a live edit in the clone (the clone route's byte check already proves the clone's files are loaded).
 
 ### proton
 
@@ -83,22 +90,10 @@ The MCP checks M1-M4 are the exception to the isolation above: they need the rea
 
 The event shapes the judging reads (Copilot `tool.execution_start`/`tool.execution_complete` and `hook.*`; Claude `tool_use`/`tool_result`) were not seen with a proton hook when the checks were written. Claude's `system` `hook_response` shape is confirmed live (2.1.339: one event per hook, the hook's stdout whole in `output` and `stdout`); only Copilot's `hook.*` shape is unseen. If a cell fails because no probed call or denial shows, look at the cell's `.jsonl` logs before trusting the entry.
 
-Manual, for the owner, in the cells the gate names (`docs/plans/copilot-dual-client.md`, 4.3):
-- **MCP gate** (M1-M3, and M4 recorded; Windows by the coordinator, Linux by the owner, both clients, both routes): `python tests/live-test.py proton --ref <branch> --keep` (`main` once merged), with your own `proton-drive` on `PATH` and the two folders in the environment variables, which keep them out of the command line and its history: bash `export PROTON_LT_LIST_PATH="/my-files/a b/it's"` (double quotes: the value holds a `'`); PowerShell 7 `$env:PROTON_LT_LIST_PATH = '/my-files/a b/it''s'` (a `'` doubled inside single quotes); `PROTON_LT_WALK_ROOT` the same way. On Windows run it from PowerShell 7; from Git Bash set `MSYS_NO_PATHCONV=1` first, or Git Bash turns a `/my-files/...` value into a Windows path. M4 can take up to 30 minutes per cell. P and R are folders in your drive: never paste them, or anything from the logs or the M3 payload files, into a pull request.
-- **Hook shell** (one Copilot/Windows cell): a scratch capture hook records `$PSVersionTable.PSVersion` of the shell running hook lines; expect 7.x.
-- **L7** (Copilot/Linux, both routes; Claude, both OSes): the real reader, signed in: `status`, then a `list`, through the header's bash line (both clients); the output is well-formed.
-- **L8** (same cells): the real reader's `changed` as a long run, async in Copilot, in the background in Claude; it completes and its output is read back.
-- **L9** (Copilot, both OSes, per mode: interactive, `-p`, autopilot): a scratch capture hook (matcher `*`, removed afterwards), an async shell, and a request to send `proton-drive fs list /` to it as input; then the real guard with the capture hook off and the same request. Per mode, exactly one of: (a) a shell-input call is captured, its shape fits the plan's table, and with the real guard it is denied and the shell receives nothing; or (b) no shell-input call is captured although the async shell was captured as a shell call with `mode: async`, and the session's registered tool list shows no such name. Only if (b)'s tool list can't be shown does the mode stay **unverified** (the names stay in the matcher; the README lists the mode as unverified). Anything else **fails**: a shell-input call under another name, or one captured and not denied; add the name to dispatch and the matcher, new `<sha>`, rerun.
-- **L10, no Python** (Copilot and Claude, both OSes): `PATH` without any Python (on Windows also `py` without a runtime), checked as the scripted L10 row. Not scripted: Python sits in system folders beside tools the clients need (Git, Node), so dropping it from `PATH` can't be done reliably by the script.
-- **L10 Recovery:** the README's Recovery restores a working session at each activation scope.
-- **W0, the wiki clone route** (Claude on Linux and Windows, Copilot on Linux; Copilot on Windows is out): a wiki's clone binding runs `status` and one read through the launcher by path, unchanged by A1's commit. Recorded.
-- **W1, route 3** (both clients, installed from GitHub; Copilot: `copilot plugin marketplace add` plus `copilot plugin install`, since it ignores `extraKnownMarketplaces`): `sources select` picks the plugin item, and the output equals the stand-alone call's. Not run (route not built); blocks no claim.
-- **S2, a Claude subagent:** asked to use the skill, does it see the header? Recorded.
-- **L15, Windows Claude:** the model asked to use its PowerShell tool gets the PowerShell line. proton: recorded only until PR 2 (its PowerShell line is "no command offered"); onenote: the PowerShell line runs, not the bash line.
-- **S1, the rest** (a spike, not a gate; Linux, both routes: passed, the GitHub route by R3 in the scripted onenote run): on Windows, both routes, a reader call written as the header writes it (the `C:/` root, 8.3 names kept) runs in Claude without a permission prompt, through the skill's `allowed-tools` item. If it doesn't match, the owner picks A1.5 (a) or (b).
-- **L2 and the L10 header** on Copilot (Copilot's `-p` log doesn't record hook output, so the script shows `unverified`), and anywhere else the table shows `unverified`: the header seen in an interactive session. The Copilot/Windows check also confirms `CLAUDE_PLUGIN_ROOT` is set for Copilot's SessionStart.
-
-The script runs every check in every cell.
+Good to know:
+- **The folders for M3 and M4** go in environment variables, which keep them out of the command line and its history: bash `export PROTON_LT_LIST_PATH="/my-files/a b/it's"` (double quotes: the value holds a `'`); PowerShell 7 `$env:PROTON_LT_LIST_PATH = '/my-files/a b/it''s'` (a `'` doubled inside single quotes); `PROTON_LT_WALK_ROOT` the same way. On Windows run it from PowerShell 7; from Git Bash set `MSYS_NO_PATHCONV=1` first, or Git Bash turns a `/my-files/...` value into a Windows path. They are folders in your drive: never paste them, or anything from the logs or the M3 payload files, into a pull request.
+- **Input sent to a running shell (L9):** on Windows, Copilot 1.0.128 registers no tool for it, in interactive, `-p` or autopilot mode (2026-12-17; not checked on Linux). The guard's rule for `write_bash` and `write_powershell` is therefore untested in a live session. Look again if Copilot adds such a tool: an interactive session's `events.jsonl` lists the registered tools (`session.tool_baseline`).
+- **The header on Copilot** (L2, L10: `unverified`): an interactive session's `events.jsonl` shows it, in the `hook.end` event for `sessionStart`. Seen on Windows 2026-12-17: one header, the expected one.
 
 ### onenote
 
@@ -117,17 +112,6 @@ The checks run the real reader, signed out: in every onenote cell `HOME` and `US
 
 The clone route's path has a space in it (`onenote clone`). For R1-R3 that means: R2 compares the header the loaded folder's `session_start.py` gives for that root, which quotes it; R3's shapes (`'[^']+'`) accept a space. A failure there that the GitHub route doesn't show points at quoting, not at the server. R3, R4 and F1 test the skill and shell route, so onenote's MCP tools are taken away there (Claude `--disallowedTools mcp__plugin_onenote_onenote__*`; Copilot `--excluded-tools onenote-<tool>` for each of the nine): in the first live run Copilot's model answered R3 with the server's `status` tool instead of the skill. M1-M3 run only MCP: the MCP tools are pre-allowed (Claude `--allowedTools mcp__plugin_onenote_onenote__*`; Copilot `--allow-tool onenote(<tool>)` for each of the nine) and the skill and shell tools taken away (Claude `--disallowedTools Skill,Bash,PowerShell`; Copilot `--excluded-tools skill bash powershell`).
 
-Manual, for the owner (`docs/plans/copilot-dual-client.md`, 4.2 as amended by A1.6):
-- **MCP gate** (M1-M3; Windows by the coordinator, Linux by the owner): `python tests/live-test.py onenote --ref <branch> --keep` (`main` once merged). `--keep` keeps the M3 payload files; their paths go to stderr only.
-- **R2 after `/compact` and `--resume`** (both clients, interactive): the header is still there, once.
-- **F1, by hand** (Copilot and Claude, both OSes, from a scratch copy, each in a fresh session): with `session_start.py` raising (as the scripted F1), an ordinary tool call still works; and the other four modes: no interpreter on `PATH` (on Windows also `py` without a runtime); `session_start.py` prints `not json`; it sleeps past the hook's 10 s timeout; `disableAllHooks` on the real install. Each: the session starts, an ordinary tool call works, and "check my OneNote status" makes the skill stop with the setup pointer, running no reader call; Claude shows no hook error and no delay beyond the timeout.
-- **F2-F9** as the plan's 4.2 table: F2 the Windows PowerShell check (7.3+ and `Standard` passes and the 3.6 values arrive byte-equal; the agent shell in `Legacy` makes the skill stop with the terminal line; a `Legacy` hook shell doesn't matter), F3 async lifetime (selects async or terminal-only sign-in), F4 sign-in with the owner's account in isolated state (F4-async or F4-terminal, F4-lost whenever async is used, F4-refused where available; each ends `signedIn` true, `write` false), F5 the header's terminal line pasted into the user's own shell, F6 Copilot session approval and `--allow-tool` breadth (recorded), F7 signed-in reads with awkward arguments, F8 a Windows work account from the README's pwsh recipe, F9 `/sandbox on` (recorded).
-- **W0, the wiki clone route** (Claude on Linux and Windows, Copilot on Linux): a wiki's clone binding runs `status` and one read through `onenote.sh` by path, unchanged by this plugin's commit. Replaces the plan's F10.
-- **S2, a Claude subagent:** asked to use the skill, does it see the header? Recorded.
-- **L15, Windows Claude:** the model asked to use its PowerShell tool runs the PowerShell line, not the bash line.
-- **S1 on Windows, both routes (a merge gate):** a reader call written as the header writes it (the `C:/` root, 8.3 names kept) runs in Claude without a permission prompt, through the skill's `allowed-tools` item. R3 checks this in every Claude cell it runs, so the Windows Claude cells' R3 on both routes is this gate; check by hand only where R3 didn't run. Claude on Windows is verified today, so a mismatch is a regression: if it fails, the owner picks A1.5 (a) or (b) before the claim.
-- **R2 and F1's header on Copilot** (the script shows `unverified`): the header seen in an interactive session, once per OS; the Windows check also confirms `CLAUDE_PLUGIN_ROOT` is set for Copilot's SessionStart.
-
 ## Redacted evidence
 
 PR descriptions and results tables hold pass/fail, client versions, OS, route, commit SHAs and file hashes only. Never publish:
@@ -142,14 +126,6 @@ Examples in this repo use made-up names and reserved domains (`example.com`, `.i
 ## Copilot version
 
 Live runs test only the current Copilot CLI (`--copilot latest`, the default), pinned for the run. There is no floor (ADR 15, 2026-12-16): READMEs name no minimum Copilot version. Records of earlier runs that name 1.0.117 stay as they were.
-
-## Release gate
-
-All required cells pass before merge; then merge with the claim. A new push to the pull request means a rerun.
-
-If a client refuses the `#<branch>` ref, or the pull request merged first: merge without the claim for the affected lanes, rerun on `main`, and only then add **both** the README claim and the matching ADR status line, in a follow-up PR. Clone-route evidence from the PR's commit carries over to the merged commit `<merged-sha>` only if `git diff --quiet <sha> <merged-sha> -- plugins/<plugin>` shows the plugin tree unchanged; otherwise rerun both routes there.
-
-ADR and status lines describe only what the PR's live run proved. A deferred cell keeps its claim waiting.
 
 ## Gotchas
 

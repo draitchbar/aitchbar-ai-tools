@@ -1506,3 +1506,18 @@ def test_client_env_drops_claude_session_variables():
                "PATH": "p", "GH_TOKEN": "g"}
     assert lt.client_env(environ) == {"CLAUDE_CODE_OAUTH_TOKEN": "t", "CLAUDE_CODE_GIT_BASH_PATH": "b",
                                       "CLAUDE_CONFIG_DIR": "c", "PATH": "p", "GH_TOKEN": "g"}
+
+
+@pytest.mark.parametrize("args, route", [([], "github"), (["--route", "clone"], "clone")])
+def test_one_install_route(monkeypatch, args, route):
+    """A run installs by one route: GitHub's unless --route says clone."""
+    routes = []
+    monkeypatch.setattr(lt, "git", lambda *a: "0" * 40)
+    monkeypatch.setattr(lt.subprocess, "run", lambda *a, **k: None)
+
+    def cell_row(client, version, route, *rest):
+        routes.append(route)
+        return {"client": client, "route": route, "source": "pass"}
+    monkeypatch.setattr(lt, "cell_row", cell_row)
+    assert lt.main(["misc", "--copilot", "1.2.3", "--no-claude"] + args) == 0
+    assert routes == [route]
