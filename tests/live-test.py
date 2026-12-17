@@ -1,6 +1,6 @@
 """Live test of one plugin in Claude Code and GitHub Copilot CLI (docs/live-tests.md).
 
-    python tests/live-test.py <plugin> [--ref main] [--copilot latest] [--no-claude] [--keep]
+    python tests/live-test.py <plugin> [--ref main] [--copilot latest] [--route github] [--no-claude] [--keep]
                               [--proton-list-path PATH] [--proton-walk-root ROOT]
 
 Every cell (client, version, install route) gets a fresh profile in a scratch
@@ -356,6 +356,7 @@ def main(argv=None):
     ap.add_argument("plugin", choices=sorted(CHECKS))
     ap.add_argument("--ref", default="main", help="branch the GitHub route installs (default main)")
     ap.add_argument("--copilot", default="latest", help="Copilot versions, comma-separated (default: the current one); '' for none")
+    ap.add_argument("--route", choices=("github", "clone"), default="github", help="install route (default github)")
     ap.add_argument("--no-claude", action="store_true")
     ap.add_argument("--keep", action="store_true", help="keep the scratch folder and its logs")
     ap.add_argument("--proton-list-path", default=os.environ.get("PROTON_LT_LIST_PATH"),
@@ -390,9 +391,8 @@ def main(argv=None):
         subprocess.run(["git", "clone", "-q", "--no-checkout", str(REPO), str(clone)], check=True)
         subprocess.run(["git", "-C", str(clone), "checkout", "-q", sha], check=True)
         for client, version in clients:
-            for route in ("github", "clone"):
-                rows.append(cell_row(client, version, route, scratch, a, sha, clone))
-                print(rows[-1], file=sys.stderr, flush=True)
+            rows.append(cell_row(client, version, a.route, scratch, a, sha, clone))
+            print(rows[-1], file=sys.stderr, flush=True)
             for cid in VARIANTS.get(a.plugin, {}):
                 rows.append(variant_row(cid, client, version, scratch, a, sha, clone))
                 print(rows[-1], file=sys.stderr, flush=True)

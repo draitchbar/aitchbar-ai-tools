@@ -3,6 +3,8 @@
 Status: design only; this file is the whole design. Published as `docs/plans/copilot-dual-client.md` in its own
 reviewed pull request before any code (section 5, PR 0) and deleted when the work is done (ADR 11). The owner
 decisions in section 2 are binding.
+Since 2026-12-17 the live gates here are lighter: `docs/live-tests.md` and ADR 15 win where this plan asks for
+both install routes, a Copilot floor or checks by hand.
 
 Tags:
 - **[LIVE]**: seen in a recorded run of the sibling repo wiki-tools on Copilot CLI 1.0.113-1.0.119 and current
