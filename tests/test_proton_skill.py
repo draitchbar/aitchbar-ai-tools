@@ -58,3 +58,12 @@ def test_readme_has_the_section_the_header_points_to():
     readme = (REPO / "plugins" / "proton" / "README.md").read_bytes().decode("utf-8")
     assert "## " + hook.README_SECTION in readme.split("\n")
     assert 'section "%s"' % hook.README_SECTION in SKILL.read_bytes().decode("utf-8")
+
+
+def test_skill_falls_back_to_mcp_without_a_call_line():
+    """Without a call line for its shell (Copilot CLI on Windows: "PowerShell: no command offered"), the skill
+    uses the proton MCP tools when the session has them, and stops only without them; the header says so too."""
+    body = SKILL.read_bytes().decode("utf-8")
+    rule = next(ln for ln in body.split("\n") if ln.startswith("- **No call line:**"))
+    assert "no command offered" in rule and rule.index("MCP tools") < rule.index("stop")
+    assert "proton MCP tools" in hook.header_text(True, "C:/x/proton", (3, 12)).split("\n")[-1]

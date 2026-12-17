@@ -111,7 +111,7 @@ On Windows, Claude Code uses the bash line through its Bash tool. Copilot CLI on
 
 ### When the header says "no command offered"
 
-The skill stops and shows the reason. What to do:
+The skill uses the [MCP tools](#mcp-tools) when the session has them; otherwise it stops and shows the reason. What to do:
 
 | Reason in the header | What to do |
 |---|---|

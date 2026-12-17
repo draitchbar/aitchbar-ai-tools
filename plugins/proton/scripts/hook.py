@@ -391,7 +391,7 @@ def header_text(windows, root, version):
                   "Quoting: bash; put every argument in single quotes, and write a ' inside one as '\\''."]
         if windows:
             lines.append("PowerShell: no command offered (the reader isn't available from PowerShell yet; use the bash "
-                         "line in Claude Code).")
+                         "line in Claude Code, or the proton MCP tools where the session has them).")
         return "\n".join(lines)
     return ("%s no command offered: %s. Don't run the reader in this session; see the proton README "
             "\"%s\"." % (LABEL, reason, README_SECTION))
