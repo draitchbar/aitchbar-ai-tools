@@ -15,7 +15,7 @@ the reader only sends HTTP GET requests to `graph.microsoft.com`.
 | Linux | Verified live: browser and device-code sign-in, `status`, `sections`, `pages` | Not yet verified live |
 | Windows 10/11 (Git Bash) | Verified live: browser sign-in, DPAPI-encrypted token, token refresh, all read commands incl. `section-export` and `files` | Not yet verified live (waiting for admin consent in the test tenant); the scope check's refusal of a broader token is verified |
 | macOS | Should work (same code path as Linux), not tested | Not tested |
-| Copilot CLI, Linux | Live run passed 2026-12-13, and the [MCP tools](#mcp-tools)' own live run after it | Not yet verified live |
+| Copilot CLI, Linux | Live run passed 2026-12-13, and the [MCP tools](#mcp-tools)' own live run after it | Not claimed yet |
 | Copilot CLI, Windows | Not claimed yet: the live run is pending | Not claimed yet |
 
 All of it is also covered by automated tests against a fake Graph, on Linux and Windows in CI. Not yet verified
