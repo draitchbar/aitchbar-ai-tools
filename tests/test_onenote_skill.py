@@ -168,8 +168,7 @@ def test_readme_title_and_setup_intro_claim_copilot_on_linux_only():
     for ln in text.splitlines():
         if "Copilot" in ln and re.search(r"verified|works with", ln, re.I):
             assert "not claimed" in ln.lower(), ln
-    intro = text.split("\n## ")[0]
-    assert "GitHub Copilot CLI on Linux" in intro and "Windows" not in intro.split("Copilot", 1)[1].split(")", 1)[0]
+    assert "for Claude Code (and GitHub Copilot CLI on Linux) on Windows and Linux" in text.split("\n## ")[0]
 
 
 def test_skill_writes_command_words_bare():
