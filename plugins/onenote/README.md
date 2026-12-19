@@ -187,7 +187,19 @@ key `onenote`, whose tools are the reader's read commands:
   `_meta["anthropic/maxResultSizeChars"]` (500,000), so Claude Code returns a long result inline instead of saving it
   to a file.
 - **Approval:** Copilot CLI asks before it uses an MCP tool, unless the tool is allowed (not live-checked).
-- **Long calls:** a client may time out a long MCP call; read a large section page by page.
+- **Long calls:** `section-export` of a large section can take minutes, and a client may time out a long MCP call. It
+  reports its progress (pages done, of how many) to a client that asks for it; Copilot CLI then doesn't time the call
+  out while progress arrives, Claude Code still does at its own limit (checked 2026-12-19 on Linux with a test server,
+  Copilot CLI 1.0.121 and Claude Code 2.1.353): there, read a large section page by page. Progress comes per page, so
+  one very long page can still time out. The server runs one call at a time.
+- **Cancelling:** a call the client cancels (`notifications/cancelled`) stops once the request it has under way returns,
+  so the next call needn't wait for the rest of it, and closing the server stops every call the same way; a client that
+  gives up without saying so leaves the call running. A cancelled `section-export` leaves the pages it finished; the
+  page it was reading may be incomplete, or hold an earlier export's text. A `walk` file is complete only if its call
+  returned a result, so use a new file after a cancel. Once a later call is answered, the cancelled one has finished
+  writing.
+- **From a script:** the end of stdin stops the calls that are waiting or running, so keep stdin open until the answers
+  are in.
 
 Tested live: the MCP gate in [docs/live-tests.md](../../docs/live-tests.md) (M1-M3: the server listed, `status`
 through MCP, a `PreToolUse` hook that sees the call's inputs) passed on Windows (Claude Code 2.1.346) and Linux (Claude
