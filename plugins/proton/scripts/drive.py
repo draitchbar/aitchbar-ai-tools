@@ -521,7 +521,8 @@ def download_to(download, dest_dir, dest):
     name), a stopped download leaves an older copy at dest as it was, and a
     success that wrote no file, or one that can't be moved to dest, is
     refused. The CLI's -f remove acts only inside that folder."""
-    tmp = tempfile.mkdtemp(prefix=".proton-", dir=dest_dir)
+    # Joined with / like dest: mkdtemp joins with os.sep, \ on Windows.
+    tmp = dest_dir + "/" + os.path.basename(tempfile.mkdtemp(prefix=".proton-", dir=dest_dir))
     try:
         rc = download(tmp)
         if rc == 0:
