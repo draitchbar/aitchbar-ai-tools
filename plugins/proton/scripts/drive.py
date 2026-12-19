@@ -62,6 +62,7 @@ WINDOWS = os.name == "nt"
 OUT = sys.stdout.buffer
 ERR = sys.stderr.buffer
 STOP = threading.Event()   # set: the running command ends with Stopped (mcp_server.py swaps in one per call)
+PROGRESS = None            # changed calls it as PROGRESS(folders walked, folders waiting), when set
 
 
 def say(stream, text):
@@ -454,6 +455,8 @@ def walk(queue, submit, since, roots):
                 submit(node[4], False)
             elif node[1] >= since:
                 found.append(node)
+        if PROGRESS and is_folder:
+            PROGRESS(walked, len(queue))
     return found, walked
 
 
