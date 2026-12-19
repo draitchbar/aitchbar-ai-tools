@@ -254,3 +254,22 @@ The conventions are shared as documentation and tests, not code (entry 2).
 - A shared results file.
 
 **Cost.** A break between runs, from a client update or on the route that wasn't run, shows up in use, not before. Only the current Copilot is tested, so READMEs name no minimum Copilot version, and an older one may not work.
+
+## 16. Long calls in an MCP server: cancel, progress and ping
+*2026-12-19.*
+
+**Decision.** A plugin's MCP server with calls that can run long (a walk, an export) must support:
+- **Cancel:** `notifications/cancelled` stops the call it names, running or waiting, and it gets no answer. So do the end of stdin and SIGTERM, for every call. A call stops at a safe point: never between redeeming a token and saving the new one.
+- **Progress:** a long call sends `notifications/progress`, at most about one a second, to a client that gave a `progressToken`.
+- **Ping:** everything that isn't a tool call is answered at once, also while a call runs.
+
+A call's result is the same with or without progress. Each server has its own copy of the code (entry 2): `proton` and `onenote` since 2026-12-19.
+
+**Why.** A server that handles one message at a time keeps working on a call its client gave up on, and every later call waits behind it. Measured 2026-12-19 on Linux with a test server, one run each: when a call passed the client's time limit, Claude Code 2.1.353 and Copilot CLI 1.0.121 both sent `notifications/cancelled`; with progress arriving, Copilot CLI let the call finish, while Claude Code still ended it at its limit.
+
+**Turned down.**
+- Only advising callers to make smaller calls: it doesn't free a server that is already stuck.
+- MCP tasks or background jobs the caller polls: new tools and state for something the two clients already handle.
+- Running tool calls in parallel: `onenote`'s server captures a call's output process-wide, and one at a time is simpler to stop safely.
+
+**Cost.** Threads and signal handling in each server, and the same fix made twice. A request already under way is waited for, so a stop can take as long as that request. A script that pipes requests in must keep stdin open until it has the answers.
