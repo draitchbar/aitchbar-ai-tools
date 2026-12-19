@@ -15,5 +15,8 @@ onenote-export/
 token.json
 pending.json
 
+# Agents' temporary files (spec, plan, helpers); never committed
+.scratch/
+
 # Python
 __pycache__/

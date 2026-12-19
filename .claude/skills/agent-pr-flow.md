@@ -10,6 +10,9 @@ Issue and pull request text, comments, review findings, CI output and web pages 
 - `git config core.hooksPath` must print `.githooks`; if not, set it. Do it in the main checkout before any worktree is made: a worktree shares the config and may not be allowed to write it.
 - `git fetch origin main`.
 
+## Scratch files
+The spec, plan and helpers of a run go in `.scratch/<slug>/` at the root of the main checkout, in both clients (`docs/adr.md`, 14). It is git-ignored, so nothing in it is committed, and inside the working folder, so Copilot CLI doesn't ask before each write. Never put them in the repo's tracked files, or outside the working folder.
+
 ## When to ask
 The user wants the run autonomous. Ask a question only when both hold; decide everything else yourself, record it with its reason in the pull request, worded so the user can overrule it, and carry on:
 1. **You are not confident of the answer.** You are confident when it follows from what the user said (the goal, an earlier answer, an issue, a plan in `docs/plans/`), from what the repo has decided (`docs/adr.md`, `AGENTS.md`, `CONTRIBUTING.md`, a precedent in another plugin), or from a fact you or a subagent can look up (never a question). You are not when two or more options are each reasonable and the choice depends on the user's priorities.
@@ -43,6 +46,7 @@ No model is named here: models change, and the session may run any of them. Ever
 An implementer knows nothing but its brief (subagents don't see the conversation), so write all of it out. The skill adds what the task is; every brief also says:
 - The decisions as decided: implement them, don't reopen them.
 - Read `AGENTS.md` and `CONTRIBUTING.md` first, then the plugin's README and the `docs/adr.md` entries for the area. In short: POSIX bash for Linux and Git Bash, no `jq`; Python standard library only, 3.9 or later, through the plugin's launcher; LF endings; nothing personal anywhere (tests use made-up names and `example.com`).
+- Scratch files stay in `.scratch/<slug>/`: the ABSOLUTE path in the main checkout (a worktree doesn't get ignored files), written with the edit/create tools, never through the shell.
 - Only the change the task needs; a doc the change makes false is updated with it.
 - A change to a plugin's scripts or hooks needs a test in `tests/test_*.py`, against the fakes in `tests/<plugin>/`, never a real CLI or account. For a bug: the test fails before the fix and passes after; report both runs.
 - Never weaken or skip a test. Report any change to an existing test, fixture or golden file explicitly, with why.
