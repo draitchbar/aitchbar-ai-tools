@@ -612,7 +612,8 @@ def test_header_windows():
         "That line is for a bash tool (Claude Code's Bash tool, Git Bash); never run it from PowerShell.\n"
         "The skill writes this call as {drive}.\n"
         "Quoting: bash; put every argument in single quotes, and write a ' inside one as '\\''.\n"
-        "PowerShell: no command offered (the reader isn't available from PowerShell yet; use the bash line in Claude Code).")
+        "PowerShell: no command offered (the reader isn't available from PowerShell yet; use the bash line in Claude Code, "
+        "or the proton MCP tools where the session has them).")
     assert "bash 'c:/x/proton/scripts/drive.sh'" in header(True, "c:/x/proton")
 
 

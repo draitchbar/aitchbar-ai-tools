@@ -15,7 +15,7 @@ Proton Drive has no read-only sign-in: the `proton-drive` CLI can upload, move, 
 
 **MCP tools:** when the proton MCP tools are in this session's tool list (Claude Code `mcp__plugin_proton_proton__<command>`, Copilot CLI `proton-<command>`), a caller that binds the reader uses them (see "For callers that bind the reader" below). This skill's own route is the header's call line. Below, the reader's call is written `{drive}`. It is the command after `as:` on the line for the shell tool you are about to use, in the session header that starts `Proton Drive reader (proton plugin):` (quoted verbatim), with that line's quoting rule.
 - On Windows, in Copilot CLI use the PowerShell line, since PowerShell is its only shell. In Claude Code prefer the Bash tool and its line.
-- **Stop** if there is no such header, if the header says "no command offered" for that shell, or if it has no line for that shell. Tell the user why, and point them to the proton plugin's README, section "Session header".
+- **No call line:** if there is no such header, if the header says "no command offered" for that shell, or if it has no line for that shell, use the proton MCP tools instead when they are in this session's tool list (their inputs and results: "For callers that bind the reader" below), and tell the user you do. Without them, stop: tell the user why, and point them to the proton plugin's README, section "Session header".
 - Never guess a path. Never run the bash line from PowerShell or the other way round. Never build a path from the plugin-root environment variable (CLAUDE_PLUGIN_ROOT).
 
 ## Commands

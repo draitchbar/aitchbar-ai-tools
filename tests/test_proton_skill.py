@@ -60,6 +60,15 @@ def test_readme_has_the_section_the_header_points_to():
     assert 'section "%s"' % hook.README_SECTION in SKILL.read_bytes().decode("utf-8")
 
 
+def test_skill_falls_back_to_mcp_without_a_call_line():
+    """Without a call line for its shell (Copilot CLI on Windows: "PowerShell: no command offered"), the skill
+    uses the proton MCP tools when the session has them, and stops only without them; the header says so too."""
+    body = SKILL.read_bytes().decode("utf-8")
+    rule = next(ln for ln in body.split("\n") if ln.startswith("- **No call line:**"))
+    assert "no command offered" in rule and rule.index("MCP tools") < rule.index("stop")
+    assert "proton MCP tools" in hook.header_text(True, "C:/x/proton", (3, 12)).split("\n")[-1]
+
+
 def test_readme_claims_match_the_live_runs():
     """The README's status rows (ADR 15): Claude Code on both OSes and Copilot CLI on Windows, through the MCP
     tools, are claimed from their live runs; Copilot CLI on Linux is not."""
