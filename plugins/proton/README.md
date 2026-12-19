@@ -160,7 +160,7 @@ key `proton`, whose tools are the reader's read commands:
 - **`proton-drive` on the PATH:** the server runs the CLI with the `PATH` the client started with. If that `PATH` lacks `proton-drive`, a tool returns the reader's "not found on PATH" refusal; start the client from a terminal where `proton-drive version` works.
 - **`to`:** `download` writes only below your cache folder (`XDG_CACHE_HOME`, else `~/.cache`; on Windows `USERPROFILE` stands for `~` when `HOME` is unset), as the command does; without `to` it is `<cache folder>/proton`. Anything else is refused. Like the reader's other checks, this is a guardrail, not a security boundary.
 - **Large results:** `list` and `changed` carry `_meta["anthropic/maxResultSizeChars"]` (500,000), so Claude Code returns a long result inline instead of saving it to a file.
-- **Long calls:** `changed` walks every folder and can take minutes; a client may time out a long MCP call. Use smaller roots.
+- **Long calls:** `changed` walks every folder and can take minutes; a client may time out a long MCP call. Use smaller roots. The server runs one call at a time. A call the client cancels (`notifications/cancelled`) is stopped, its CLI processes too, so the next call needn't wait for it; a client that gives up without saying so leaves the walk running.
 - **Approval:** Copilot CLI asks before it uses an MCP tool, unless the tool is allowed (not live-checked).
 
 ---
@@ -293,6 +293,6 @@ $ proton-drive filesystem list --json "/my-files/Projects/alpha/plan 2026/offers
 Recorded 2026-10-16 on Linux (linux/x64-baseline build). Notes for the reader (`drive.py`):
 - `download` prompts on conflicts unless `-f`/`-d` is set, so the reader must always pass a strategy (a prompt would hang a Claude Bash call).
 - `download` accepts folders as well as files; the reader checks the node type with `info` first to stay single-file.
-- **Proton Docs and Sheets are skipped by `download`.** Native Docs/Sheets must be exported by hand (Docs → .md, Sheets → .csv) and uploaded next to the originals.
+- **Proton Docs and Sheets are skipped by `download`,** so the reader refuses them, by the media type `info` shows. Native Docs/Sheets must be exported by hand (Docs → .md, Sheets → .csv) and uploaded next to the originals.
 - `filesystem --help` prints the usage but also reports `Command not found: filesystem --help`; that's cosmetic.
 - **CLI processes started at once can collide in the CLI's cache database** (`~/.cache/proton-drive-cli/`; recorded 2026-11-12 on Windows, cli-drive@0.9.0: 9 of 24 `list` calls failed when started 6 at a time). The call exits 1 while opening the cache, before it reaches Proton, with a line of `=` on stderr and a stack trace on stdout containing `SQLiteError: database is locked` and `code: "SQLITE_BUSY_RECOVERY"`. `drive.py` retries such a call after 1, 2 and 4 s (plus up to 1 s at random), then refuses with `the CLI's local database was still locked after 3 retries`.

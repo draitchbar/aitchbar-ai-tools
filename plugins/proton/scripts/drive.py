@@ -9,7 +9,8 @@ Rules:
 - --root (repeatable, required except for status and download) limits the
   remote paths; --root / allows the whole drive. download's --base is its
   root: the path must be below it, and the file lands at
-  <dir>/<path below base> (without --base: <dir>/<file name>).
+  <dir>/<path below base> (without --base: <dir>/<file name>). A Proton Doc
+  or Sheet is refused: the CLI skips it.
 - --to must be below ${XDG_CACHE_HOME:-~/.cache} (default ~/.cache/proton),
   without "..", "." or symlinks below that cache folder: the CLI replaces an
   existing file there (-f remove).
@@ -39,15 +40,18 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
-import time
+import tempfile
+import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
 CLI = "proton-drive"
 WALK_WORKERS = 6        # changed: CLI calls at once (measured fine with 6, 2026-11-09)
 LOCK_WAITS = (1, 2, 4)  # seconds (plus up to 1 at random) before each retry of a locked CLI database
+POLL = 0.2              # seconds between looks at STOP while a CLI call runs
 LOCKED = re.compile(r"database is locked|SQLITE_BUSY")
 USAGE = ('usage: drive.sh status | drive.sh <list|info|size> "<remote path>" --root "<root>"... '
          '| drive.sh download "<remote file>" [--to "<dir>"] [--base "<root>"] '
@@ -57,6 +61,7 @@ WINDOWS = os.name == "nt"
 
 OUT = sys.stdout.buffer
 ERR = sys.stderr.buffer
+STOP = threading.Event()   # set: the running command ends with Stopped (mcp_server.py swaps in one per call)
 
 
 def say(stream, text):
@@ -68,6 +73,10 @@ class Refused(Exception):
     pass
 
 
+class Stopped(Exception):
+    """STOP was set: the CLI calls were killed."""
+
+
 def die(msg):
     raise Refused(msg)
 
@@ -75,12 +84,12 @@ def die(msg):
 # --- Paths -----------------------------------------------------------------
 
 def norm_remote(p):
-    """Squeeze //, drop a trailing /, refuse relative paths and dots.
-    The root "/" becomes ""."""
+    """Squeeze //, drop a trailing /, refuse relative paths and dots. A \\/
+    is part of a name and stays. The root "/" becomes ""."""
     if not p.startswith("/"):
         die("remote path must be absolute, e.g. /my-files/..., not '%s'" % p)
-    n = re.sub(r"/+", "/", p)
-    if n.endswith("/"):
+    n = re.sub(r"(\\/)|/+", lambda m: m.group(1) or "/", p)
+    if n.endswith("/") and not n.endswith("\\/"):
         n = n[:-1]
     if "/./" in "/%s/" % n or "/../" in "/%s/" % n:
         die("'.' and '..' are not allowed in remote paths ('%s')." % p)
@@ -96,10 +105,12 @@ def match_root(path, roots):
 
 
 def split_last(p):
-    """(dirname, basename) at the last /, as dirname/basename do."""
-    i = p.rfind("/")
-    if i < 0:
+    """(dirname, basename) of a remote path, at the last / that isn't a \\/
+    inside a name."""
+    cuts = [m.start() for m in re.finditer(r"(?<!\\)/", p)]
+    if not cuts:
         return ".", p
+    i = cuts[-1]
     return (p[:i] or "/"), p[i + 1:]
 
 
@@ -209,6 +220,25 @@ class Cli:
     def __init__(self, argv0):
         self.argv0 = argv0
         self.env = dict(os.environ)
+        self.stop = STOP
+
+    def _once(self, args, merge):
+        """One CLI process: (exit code, stdout, stderr), as bytes. Killed, with Stopped raised, once STOP is set."""
+        if self.stop.is_set():
+            raise Stopped()
+        with subprocess.Popen(self.argv0 + args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT if merge else subprocess.PIPE, env=self.env) as p:
+            try:
+                while True:
+                    try:
+                        out, err = p.communicate(timeout=POLL)
+                        return p.returncode, out, err
+                    except subprocess.TimeoutExpired:
+                        if self.stop.is_set():
+                            raise Stopped() from None
+            except BaseException:
+                p.kill()
+                raise
 
     def run(self, args, merge=False):
         """(exit code, stdout text, stderr text); with merge, stderr goes
@@ -219,20 +249,19 @@ class Cli:
         while opening it, before it reaches Proton (recorded 2026-11-12,
         cli-drive@0.9.0). Such a call is retried after each of LOCK_WAITS."""
         for wait in LOCK_WAITS + (None,):
-            p = subprocess.run(self.argv0 + args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT if merge else subprocess.PIPE, env=self.env)
-            out = p.stdout.decode("utf-8", "replace")
-            err = "" if merge else p.stderr.decode("utf-8", "replace")
-            if p.returncode == 0 or not LOCKED.search(out + err):
-                return p.returncode, out, err
+            rc, out, err = self._once(args, merge)
+            out = out.decode("utf-8", "replace")
+            err = "" if merge else err.decode("utf-8", "replace")
+            if rc == 0 or not LOCKED.search(out + err):
+                return rc, out, err
             if wait is not None:
-                time.sleep(wait + random.random())
+                self.stop.wait(wait + random.random())
         msg = ("the CLI's local database was still locked after %d retries "
                "(other proton-drive processes running?): %s\n"
                % (len(LOCK_WAITS), LOCKED.search(out + err).group(0)))
         if merge:
-            return p.returncode, msg + out, err
-        return p.returncode, out, msg + err
+            return rc, msg + out, err
+        return rc, out, msg + err
 
     def passthrough(self, args):
         """Run (with run's retries), copy the CLI's stdout and stderr to
@@ -311,11 +340,16 @@ def nodes(doc, parent):
         elif isinstance(n.get("totalStorageSize"), int):
             size = n["totalStorageSize"]
         kind = "d" if typ == "folder" else "f"
-        media = n.get("mediaType")
-        if isinstance(media, str) and media.startswith("application/vnd.proton."):
+        if is_proton_doc(n):
             kind = "p"
         result.append((kind, mod[:10], mod[11:16], size, parent + "/" + escape_name(value)))
     return result
+
+
+def is_proton_doc(node):
+    """A Proton Doc or Sheet, which the CLI's download skips."""
+    media = node.get("mediaType")
+    return isinstance(media, str) and media.startswith("application/vnd.proton.")
 
 
 # --- Operations ------------------------------------------------------------
@@ -439,12 +473,18 @@ def op_download(cli, remote, matched_root, to, cache):
         die("'%s' is a folder; list it and download its files one by one." % remote)
     if typ != "file":
         die("'%s' is not a plain file (info: %s)" % (remote, out[:200]))
+    if is_proton_doc(info):
+        die("'%s' is a Proton Doc or Sheet, which the CLI can't download; export it by hand." % remote)
     if matched_root is not None and remote != matched_root:
         rel = remote[len(matched_root) + 1:]
     else:
         rel = split_last(remote)[1]          # no --base, or --base names the file
-    rel_dir, name = split_last(rel)
-    dest_dir = to if rel_dir == "." else to + "/" + rel_dir
+    # Locally every / separates, one inside a name (\/) too, and on Windows \ does as well.
+    if any(part.rstrip(" ") in (".", "..") for part in re.split(r"[\\/]+", rel)):
+        die("'%s' has a name with '.' or '..' in it, which can't be a local path." % remote)
+    slash_name = "/" in split_last(rel)[1]
+    rel_dir, _, name = rel.rpartition("/")
+    dest_dir = to + "/" + rel_dir if rel_dir else to
     # No symlink between the cache folder and the target: a link there could
     # send the CLI's replace (-f remove) anywhere.
     p = cache
@@ -462,11 +502,39 @@ def op_download(cli, remote, matched_root, to, cache):
     # Conflict strategies are always set, because a prompt would hang a
     # non-interactive call: -f remove replaces a stale copy in the folder
     # (local only), -d merge merges a folder into its local copy.
-    rc = cli.passthrough(["filesystem", "download", "--json", "-f", "remove", "-d", "merge", remote, dest_dir])
+    def download(folder):
+        return cli.passthrough(["filesystem", "download", "--json", "-f", "remove", "-d", "merge", remote, folder])
+
+    dest = dest_dir + "/" + name
+    try:
+        rc = download_slash_name(download, dest_dir, dest) if slash_name else download(dest_dir)
+    except Stopped:
+        if not slash_name and os.path.lexists(dest):
+            os.remove(dest)      # perhaps half written
+        raise
     if rc != 0:
         return rc
-    say(OUT, "proton: downloaded to %s/%s" % (dest_dir, name))
+    say(OUT, "proton: downloaded to %s" % dest)
     return 0
+
+
+def download_slash_name(download, dest_dir, dest):
+    """A file with a / in its name: what the CLI calls it locally isn't
+    recorded, so it goes into an empty folder and is moved to dest."""
+    tmp = tempfile.mkdtemp(prefix=".proton-", dir=dest_dir)
+    try:
+        rc = download(tmp)
+        if rc == 0:
+            files = [os.path.join(d, f) for d, _, names in os.walk(tmp) for f in names]
+            if len(files) != 1:
+                die("the CLI reported a download but left %d files, not 1." % len(files))
+            try:
+                os.replace(files[0], dest)
+            except OSError as e:
+                die("cannot move the download to %s (%s)." % (dest, type(e).__name__))
+        return rc
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def main(argv):

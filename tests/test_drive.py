@@ -4,6 +4,7 @@ locked-database retries."""
 
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 from conftest import DL, DRIVE, IS_WIN, PLAN, PLUGIN_P, A, Result, W, bash_out, case, first, last, posix
@@ -57,6 +58,58 @@ def test_download(proton, pick, want, args):
     p = proton
     f = {"DL": DL, "PLAN": PLAN, "Cl": p.Cl}
     assert pick(_dl(p, *[a.format(**f) for a in args])) == want.format(**f)
+
+
+SLASH = A + "/2026/a\\/b.pdf"     # a file named a/b.pdf
+
+
+@pytest.mark.parametrize("cli_name", ["b.pdf", "a_b.pdf"])
+@pytest.mark.parametrize("base,local", [(A, "2026/a\\/b.pdf"), (SLASH, "a\\/b.pdf"), (None, "a\\/b.pdf")])
+def test_download_slash_in_name(proton, cli_name, base, local):
+    """The file is at the reported path, whatever the CLI calls it; twice, since a stale copy is replaced."""
+    to = proton.Cl + "/slash-" + cli_name
+    for _ in range(2):
+        r = proton.drive("download", SLASH, "--to", to, *(["--base", base] if base else []), merged=False, FAKE_PD_WRITE=cli_name)
+        assert r.rc == 0 and Result.text(r.out).split("\n")[-1] == "proton: downloaded to %s/%s" % (to, local), r
+        dest = Path(to + "/" + local)
+        assert dest.read_bytes() == b"fake\n"
+        assert os.listdir(str(dest.parent)) == ["b.pdf"]     # no temporary folder left
+
+
+def test_download_slash_in_name_nothing_written(proton):
+    r = proton.drive("download", SLASH, "--to", proton.Cl + "/none", merged=False)
+    assert r.rc == 1 and b"left 0 files" in r.err and b"downloaded to" not in r.out
+
+
+def test_refuse_dots_inside_a_name(proton):
+    """A name such as ../x would leave the cache folder on Windows, where \\ separates too."""
+    for path in ("/..\\/x.pdf", "/..\\/..\\/x.pdf", "/..\\/d/x.pdf"):
+        r = proton.drive("download", A + path, "--to", proton.Cl + "/dots", "--base", A, merged=False, FAKE_PD_WRITE="x.pdf")
+        assert r.rc == 1 and b"can't be a local path" in r.err, r
+    assert not os.path.exists(proton.Cl + "/dots")
+
+
+def test_refuse_proton_doc(proton):
+    r = proton.drive("download", A + "/Plan.protondoc", "--to", proton.Cl + "/doc", merged=False)
+    assert r.rc == 1 and r.out == b"" and b"is a Proton Doc or Sheet" in r.err, r
+    assert not os.path.exists(proton.Cl + "/doc")
+
+
+def test_slash_in_paths(proton):
+    d = proton.module()
+    assert [d.norm_remote(p) for p in ("/a//b/", "/a\\/", "/a\\//b", "/")] == ["/a/b", "/a\\/", "/a\\//b", ""]
+    assert d.split_last("/r/a\\/b") == ("/r", "a\\/b") and d.split_last("/r/a/b") == ("/r/a", "b")
+
+
+def test_changed_root_with_slash_in_name(monkeypatch, proton):
+    """A root that is itself a file named a/b.pdf prints its own path."""
+    d = proton.module()
+    node = '{"name":{"ok":true,"value":"a/b.pdf"},"type":"file","modificationTime":"2026-10-22T08:00:00.000Z"}'
+    real = d.Cli.run
+    monkeypatch.setattr(d.Cli, "run", lambda self, args, merge=False:
+                        (0, node, "") if args[1] == "info" else real(self, args, merge))
+    r = proton.drive("changed", "never", "--root", SLASH, merged=False)
+    assert r.rc == 0 and Result.text(r.out) == "f 2026-10-22 08:00 0 " + SLASH
 
 
 @pytest.mark.checks("drive/download-xdg")
@@ -350,7 +403,7 @@ def indrive(proton, monkeypatch):
     the database locked, its sleeps recorded."""
     d = proton.module()
     waits = []
-    monkeypatch.setattr(d.time, "sleep", waits.append)
+    monkeypatch.setattr(d.STOP, "wait", waits.append)
     monkeypatch.setattr(d.random, "random", lambda: 0.0)
     count = proton.tmp / "lock.count"
 
