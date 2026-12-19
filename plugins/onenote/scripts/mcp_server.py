@@ -13,9 +13,22 @@ argv (--option=value) in this process, so a result's text is exactly what
 the CLI prints on stdout; a refusal is an isError result with the CLI's
 "onenote: <message>" text. The config and the token are read per call.
 
+Tool calls run one at a time, in a worker thread, in the order they came;
+the main thread keeps reading, and answers everything else (ping,
+tools/list) at once. notifications/cancelled stops the call it names, or
+drops it if it is still waiting; neither gets a response. The end of stdin,
+or SIGTERM, does that to every call. A call stops at its next Graph request
+or retry wait: a request already sent is waited for, also at shutdown, so a
+new refresh token is always saved, unless the process is killed outright
+(SIGKILL; on Windows any terminate). section-export sends
+notifications/progress, at most one per PROGRESS_EVERY seconds, when the
+call has a progressToken.
+
 Rules, enforced here on top of the reader's own (onenote.py):
 - stdout carries the protocol only, ASCII JSON and LF; anything else that
-  writes to sys.stdout lands in a call's result or on stderr.
+  writes to sys.stdout lands in a call's result or on stderr. A call swaps
+  the process's sys.stdout and sys.stderr, so the main thread writes to
+  neither while one runs.
 - out_dir and walk must lie strictly below out_root: config.json's, else
   ~/.cache (the reader's own default in server mode); not inside the
   reader's state folder; a walk that exists must be a regular file. This is
@@ -26,8 +39,9 @@ Rules, enforced here on top of the reader's own (onenote.py):
   header offers no command. It ends in `signin --browser` for a work account
   (config.json names tenant and client_id: work tenants often block the
   device-code flow), else `signin --device`; the config is read per call.
-- Ctrl-C inside a call ends that call as an isError "interrupted" result
-  and the server keeps serving; outside a call it stops the server.
+- Ctrl-C while a call is waiting or running ends the first one as an isError
+  "interrupted" result and the server keeps serving; otherwise it stops the
+  server.
 
 Started by the plugin's .mcp.json as `uv run --no-config --script
 <root>/scripts/mcp_server.py`, which passes no -I or -X utf8: the server
@@ -38,12 +52,17 @@ sets up binary stdio and puts its own folder first on sys.path itself
 import io
 import json
 import os
+import queue
 import re
+import signal
 import sys
+import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE).replace("\\", "/")   # as session_start.plugin_root
 WINDOWS = os.name == "nt"
+PROGRESS_EVERY = 1.0    # seconds
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 CONFINED = ("out_dir", "walk")
 RULE = "Must lie below out_root (the config's, else ~/.cache)."
@@ -193,8 +212,9 @@ def _result(text, error=False):
     return {"content": [{"type": "text", "text": text}], "isError": error}
 
 
-def call_tool(name, args):
-    """A tools/call result: the CLI's stdout, or isError with its stderr."""
+def call_tool(name, args, stop=None, progress=None):
+    """A tools/call result: the CLI's stdout, or isError with its stderr.
+    Setting stop (an Event) ends the call; progress: onenote.PROGRESS."""
     on = reader()
     out, err = _Capture(), _Capture()
     try:
@@ -203,12 +223,12 @@ def call_tool(name, args):
             root = effective_root(on)
             args = dict((k, confine(on, k, v, root) if k in CONFINED else v) for k, v in args.items())
         argv = argv_for(name, args)
-        saved = sys.stdout, sys.stderr
-        sys.stdout, sys.stderr = out, err
+        saved = sys.stdout, sys.stderr, on.STOP, on.PROGRESS
+        sys.stdout, sys.stderr, on.STOP, on.PROGRESS = out, err, stop, progress
         try:
             rc = on.main(argv)
         finally:
-            sys.stdout, sys.stderr = saved
+            sys.stdout, sys.stderr, on.STOP, on.PROGRESS = saved
         if rc != 0:
             return _result(err.text() or "onenote: exit code %s\n" % rc, True)
         text = out.text()
@@ -218,6 +238,8 @@ def call_tool(name, args):
             text = json.dumps(st, ensure_ascii=False, separators=(",", ":")) + "\n"
     except (Bad, on.Refused) as e:
         return _result("onenote: %s\n" % e, True)
+    except on.Stopped:
+        return _result("onenote: interrupted\n", True)
     except (Exception, SystemExit) as e:  # noqa: BLE001 - the server keeps serving
         return _result("onenote: internal error (%s)\n" % type(e).__name__, True)
     return _result(text)
@@ -227,7 +249,7 @@ def _error(mid, code, message):
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
 
 
-def handle(msg):
+def handle(msg, stop=None, send=None):
     """The response to one message, or None (notifications, stray responses)."""
     if not isinstance(msg, dict):
         return _error(None, -32600, "Invalid Request")
@@ -252,34 +274,147 @@ def handle(msg):
         name = params.get("name")
         if not isinstance(name, str) or name not in BY_NAME:
             return _error(mid, -32602, "Unknown tool: %s" % (name,))
-        result = call_tool(name, {} if params.get("arguments") is None else params["arguments"])
+        result = call_tool(name, {} if params.get("arguments") is None else params["arguments"], stop,
+                           reporter(params, stop, send))
     else:
         return _error(mid, -32601, "Method not found: %s" % method)
     return {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
+class Job:
+    """A tools/call, waiting or running."""
+
+    def __init__(self, msg):
+        self.msg = msg
+        self.stop = threading.Event()
+        self.cancelled = False
+
+    def cancel(self):
+        self.cancelled = True
+        if not self.stop.is_set():      # a SIGTERM in an earlier set() can have left its lock held
+            self.stop.set()
+
+    def answer(self, send):
+        resp = None if self.cancelled else answer(self.msg, self.stop, send)
+        return None if self.cancelled else resp
+
+
+def answer(msg, stop=None, send=None):
+    """handle, which never raises here: one message can't end the server."""
+    try:
+        return handle(msg, stop, send)
+    except Exception:  # noqa: BLE001
+        return _error(msg.get("id") if isinstance(msg, dict) else None, -32603, "Internal error")
+
+
+def reporter(params, stop, send):
+    """What section-export reports its pages to, or None if the client didn't ask."""
+    meta = params.get("_meta")
+    token = meta.get("progressToken") if isinstance(meta, dict) else None
+    if send is None or not isinstance(token, (str, int)) or isinstance(token, bool):
+        return None
+    due = [0.0]
+
+    def report(done, total):
+        now = time.monotonic()
+        if now < due[0] or stop.is_set():
+            return
+        due[0] = now + PROGRESS_EVERY
+        send({"jsonrpc": "2.0", "method": "notifications/progress", "params": {
+            "progressToken": token, "progress": done, "total": total, "message": "page %d of %d" % (done, total)}})
+    return report
+
+
+def cancel(msg, jobs):
+    """Stop the tools/call a notifications/cancelled names; unknown or finished ones are ignored."""
+    params = msg.get("params")
+    rid = params.get("requestId") if isinstance(params, dict) else None
+    for job in list(jobs):
+        if rid is not None and job.msg["id"] == rid:
+            job.cancel()
+
+
 def serve(inp, out):
-    """Answers newline-delimited JSON-RPC from inp (binary) on out (binary) until EOF."""
-    for raw in iter(inp.readline, b""):
-        line = raw.strip()
-        if not line:
-            continue
+    """Answers newline-delimited JSON-RPC from inp (binary) on out (binary) until EOF.
+    For the main thread; it returns with SIGINT and SIGTERM ignored."""
+    todo = queue.SimpleQueue()      # its put can't be cut short by a signal
+    jobs = []           # waiting or running, oldest first
+    lock = threading.Lock()
+    ended = threading.Event()       # the worker's end; Thread.join can't be waited on again after a signal before 3.13
+
+    def send(msg):
+        data = (json.dumps(msg, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii")
+        with lock:
+            out.write(data)
+            out.flush()
+
+    def work():
         try:
-            msg = json.loads(line.decode("utf-8"))
-        except (ValueError, RecursionError):
-            resp = _error(None, -32700, "Parse error")
-        else:
+            for job in iter(todo.get, None):
+                resp = job.answer(send)
+                jobs.remove(job)
+                if resp is not None:
+                    send(resp)
+        except OSError:   # the client is gone (a broken pipe)
+            pass
+        finally:
+            ended.set()
+
+    threading.Thread(target=work, daemon=True).start()
+    try:
+        while True:
             try:
-                resp = handle(msg)
-            except Exception:  # noqa: BLE001 - never crash on one message
-                resp = _error(msg.get("id") if isinstance(msg, dict) else None, -32603, "Internal error")
-        if resp is not None:
-            try:
-                out.write((json.dumps(resp, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii"))
-                out.flush()
-            except OSError:   # the client is gone (a broken pipe)
+                raw = inp.readline()
+            except KeyboardInterrupt:
+                running = jobs[:1]
+                if not running or ended.is_set():
+                    raise
+                running[0].stop.set()
+                continue
+            if not raw:
                 return 0
-    return 0
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line.decode("utf-8"))
+            except (ValueError, RecursionError):
+                resp = _error(None, -32700, "Parse error")
+            else:
+                method = msg.get("method") if isinstance(msg, dict) else None
+                if method == "notifications/cancelled":
+                    cancel(msg, jobs)
+                    continue
+                if method == "tools/call" and "id" in msg:
+                    job = Job(msg)
+                    jobs.append(job)
+                    todo.put(job)
+                    continue
+                resp = answer(msg)
+            if resp is not None:
+                try:
+                    send(resp)
+                except OSError:
+                    return 0
+    finally:    # the worker may be about to save a new refresh token: no signal may cut the wait short
+        while True:
+            try:
+                signal.signal(signal.SIGINT, signal.SIG_IGN)    # first: one raised inside an Event breaks its lock
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                for job in list(jobs):
+                    job.cancel()
+                todo.put(None)
+                ended.wait()
+                break
+            except (KeyboardInterrupt, SystemExit):     # a signal before they were ignored
+                pass
+
+
+def terminate(*_):
+    """SIGTERM: out through serve's finally; no further signal can raise on the way there."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)    # first: a Ctrl-C after the next line would lose the SIGTERM
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    sys.exit(143)
 
 
 def main():
@@ -288,6 +423,7 @@ def main():
     sys.dont_write_bytecode = True
     sys.path.insert(0, HERE)
     reader()
+    signal.signal(signal.SIGTERM, terminate)
     return serve(sys.stdin.buffer, proto)
 
 

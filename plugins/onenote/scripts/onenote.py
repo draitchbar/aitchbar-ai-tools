@@ -158,8 +158,18 @@ USAGE = """usage: onenote.sh <command> [options]
 A section path is "Notebook > [Group > ...] > Section", matched case-insensitively."""
 
 
+# Set by the MCP server for a call, never by the CLI: an Event that ends the call (Stopped) at
+# its next Graph request or retry wait, and what section-export tells (pages done, pages).
+STOP = None
+PROGRESS = None
+
+
 class Refused(Exception):
     pass
+
+
+class Stopped(Exception):
+    """STOP was set. Not a Refused or OSError: an export would go on with the next file or page."""
 
 
 def die(msg):
@@ -181,8 +191,16 @@ def emit(value):
     say(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
 
 
+def check_stop():
+    if STOP is not None and STOP.is_set():
+        raise Stopped()
+
+
 def sleep(seconds):
-    time.sleep(seconds)
+    if STOP is None:
+        time.sleep(seconds)
+    elif STOP.wait(seconds):
+        raise Stopped()
 
 
 # --- .NET text rules (for the page text format) ---------------------------------
@@ -697,7 +715,9 @@ class Graph:
             u = urllib.parse.urlsplit(url)
             if u.scheme != "https" or u.hostname != GRAPH_HOST or u.port not in (None, 443):
                 die("refusing to send the token outside https://%s/: %s" % (GRAPH_HOST, url))
+            check_stop()   # never inside access_token: a redeemed refresh token must get saved
             headers = {"Authorization": "Bearer " + self.access_token(force), "Accept": "*/*" if out_file else "application/json"}
+            check_stop()
             force = False   # one forced refresh per 401, not on every later retry
             try:
                 _, _, body = http_request("GET", url, headers)
@@ -1374,7 +1394,9 @@ def _section_export(g, args, wf):
     pages = section_pages(g, sec["id"], PAGE_SELECT + ",links")
     results, failed, rows = [], 0, []
     try:
-        for p in pages:
+        if PROGRESS is not None:
+            PROGRESS(0, len(pages))
+        for n, p in enumerate(pages, 1):
             try:
                 i = export_page(g, p["id"], d, known=p, sec=sec, attachments=not args.no_attachments, images=not args.no_images)
                 if wf is not None:
@@ -1391,6 +1413,8 @@ def _section_export(g, args, wf):
                 results.append({"id": p.get("id"), "title": one_line(p.get("title")), "error": str(e)})
                 if wf is not None and ID_RE.match(p.get("id") or ""):
                     rows.append(walk_row(p["id"], sec, "unreadable"))
+            if PROGRESS is not None:   # outside the try above: its OSError (the client is gone) ends the export
+                PROGRESS(n, len(pages))
     finally:
         if wf is not None:
             wf.write("".join(rows).encode("utf-8"))   # also the rows read so far when the loop stops
