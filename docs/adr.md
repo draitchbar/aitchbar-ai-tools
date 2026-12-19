@@ -259,8 +259,8 @@ The conventions are shared as documentation and tests, not code (entry 2).
 *2026-12-19.*
 
 **Decision.** A plugin's MCP server with calls that can run long (a walk, an export) must support:
-- **Cancel:** `notifications/cancelled` stops the call it names, running or waiting, and it gets no answer. So do the end of stdin and SIGTERM, for every call. A call stops at a safe point: never between redeeming a token and saving the new one.
-- **Progress:** a long call sends `notifications/progress`, at most about one a second, to a client that gave a `progressToken`.
+- **Cancel:** `notifications/cancelled` stops the call it names, running or waiting, and it gets no answer. So do the end of stdin and SIGTERM, for every call. A server that renews a token itself (`onenote`) never stops between redeeming the old one and saving the new one. On Windows SIGTERM can't be handled; there the end of stdin is the clean stop.
+- **Progress:** a long call made of steps it can count (`proton`'s `changed`, `onenote`'s `section-export`) sends `notifications/progress`, at most about one a second, to a client that gave a `progressToken`.
 - **Ping:** everything that isn't a tool call is answered at once, also while a call runs.
 
 A call's result is the same with or without progress. Each server has its own copy of the code (entry 2): `proton` and `onenote` since 2026-12-19.
@@ -272,4 +272,4 @@ A call's result is the same with or without progress. Each server has its own co
 - MCP tasks or background jobs the caller polls: new tools and state for something the two clients already handle.
 - Running tool calls in parallel: `onenote`'s server captures a call's output process-wide, and one at a time is simpler to stop safely.
 
-**Cost.** Threads and signal handling in each server, and the same fix made twice. A request already under way is waited for, so a stop can take as long as that request. A script that pipes requests in must keep stdin open until it has the answers.
+**Cost.** Threads and signal handling in each server, and the same fix made twice. `onenote` waits for a request already under way, so a stop can take as long as that request; `proton` kills its CLI processes instead. A script that pipes requests in must keep stdin open until it has the answers.

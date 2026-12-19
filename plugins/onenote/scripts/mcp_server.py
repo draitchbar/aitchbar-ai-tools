@@ -411,7 +411,8 @@ def serve(inp, out):
 
 
 def terminate(*_):
-    """SIGTERM: out through serve's finally; a second one can't raise on the way there."""
+    """SIGTERM: out through serve's finally; no further signal can raise on the way there."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)    # first: a Ctrl-C after the next line would lose the SIGTERM
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     sys.exit(143)
 

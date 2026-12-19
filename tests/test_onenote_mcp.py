@@ -537,8 +537,14 @@ def handle(msg, stop=None, send=None):
     print("call ended", flush=True)
 
 
+exits = []
+
+
 def trace(frame, event, arg):
-    if frame.f_code.co_name == "__exit__" and frame.f_code.co_filename == threading.__file__:
+    if frame.f_code.co_name != "__exit__" or frame.f_code.co_filename != threading.__file__:
+        return
+    exits.append(1)
+    if len(exits) == int(sys.argv[3]):
         sys.settrace(None)
         print("signal", flush=True)
         signal.raise_signal(getattr(signal, sys.argv[2]))
@@ -560,13 +566,15 @@ print("served", mcp_server.serve(Inp(), io.BytesIO()), flush=True)
 """
 
 
+@pytest.mark.parametrize("nth, said", [(1, b"signal call ended served 0"), (2, b"call ended signal served 0")],
+                         ids=["cancelling", "waiting"])
 @pytest.mark.parametrize("sig", ["SIGINT", "SIGTERM"])
-def test_signal_in_an_events_lock_while_closing(tmp_path, sig):
+def test_signal_in_an_events_lock_while_closing(tmp_path, sig, nth, said):
     """Raised there, it would leave the lock held (a hang, here until the timeout) or skip the wait."""
     script = tmp_path / "signal_in_lock.py"
     script.write_text(SIGNAL_IN_LOCK, encoding="utf-8")
-    r = subprocess.run([sys.executable, "-B", str(script), str(SCRIPTS), sig], capture_output=True, timeout=20)
-    assert r.stdout.split() == b"signal call ended served 0".split() and r.returncode == 0, r.stderr
+    r = subprocess.run([sys.executable, "-B", str(script), str(SCRIPTS), sig, str(nth)], capture_output=True, timeout=20)
+    assert r.stdout.split() == said.split() and r.returncode == 0, r.stderr
 
 
 # The server with the fake Graph: it logs each request, and holds a token request until the file "go"
