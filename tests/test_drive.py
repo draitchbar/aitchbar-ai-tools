@@ -3,6 +3,7 @@ downloads, refusals, status, `changed` (serial and parallel walk) and the
 locked-database retries."""
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -34,16 +35,23 @@ def _dl(p, *args, **env):
     return p.pd("download", *args, **env)
 
 
+def dl_call(text):
+    """The first line, the CLI's download call, with its folder's random
+    name as .proton-*: every file is downloaded into an empty folder next to
+    its target (issue 43)."""
+    return re.sub(r"/\.proton-[a-z0-9_]+$", "/.proton-*", first(text))
+
+
 @pytest.mark.checks("drive/download-base", "drive/download-base-msg")
 def test_download_base(proton):
     p = proton
     out = _dl(p, A + "/2026/contract.pdf", "--to", p.Cl + "/wiki-sources/w/drive", "--base", A)
-    assert first(out) == "%s %s/2026/contract.pdf %s/wiki-sources/w/drive/2026" % (DL, A, p.Cl)
+    assert dl_call(out) == "%s %s/2026/contract.pdf %s/wiki-sources/w/drive/2026/.proton-*" % (DL, A, p.Cl)
     assert last(out) == "proton: downloaded to %s/wiki-sources/w/drive/2026/contract.pdf" % p.Cl
 
 
 DOWNLOADS = [
-    case("drive/download-top-level", first, "{DL} {PLAN}/a.pdf {Cl}/wiki-sources/w/plans",
+    case("drive/download-top-level", dl_call, "{DL} {PLAN}/a.pdf {Cl}/wiki-sources/w/plans/.proton-*",
          (PLAN + "/a.pdf", "--to", "{Cl}/wiki-sources/w/plans", "--base", PLAN)),
     case("drive/download-file-root", last, "proton: downloaded to {Cl}/wiki-sources/w/drive/manual.pdf",
          ("/my-files/Projects/manual.pdf", "--to", "{Cl}/wiki-sources/w/drive", "--base", "/my-files/Projects/manual.pdf")),
@@ -76,9 +84,49 @@ def test_download_slash_in_name(proton, cli_name, base, local):
         assert os.listdir(str(dest.parent)) == ["b.pdf"]     # no temporary folder left
 
 
-def test_download_slash_in_name_nothing_written(proton):
-    r = proton.drive("download", SLASH, "--to", proton.Cl + "/none", merged=False)
+def test_download_replaces_an_older_copy(proton):
+    """A plain name: a second download replaces the older copy, through the temporary folder."""
+    to = proton.Cl + "/again"
+    os.makedirs(to)
+    Path(to + "/plain.pdf").write_bytes(b"old copy\n")
+    r = proton.drive("download", A + "/2026/plain.pdf", "--to", to, merged=False)
+    assert r.rc == 0 and Result.text(r.out).split("\n")[-1] == "proton: downloaded to %s/plain.pdf" % to, r
+    assert Path(to + "/plain.pdf").read_bytes() == b"fake\n"
+    assert os.listdir(to) == ["plain.pdf"]
+
+
+@pytest.mark.parametrize("path", [SLASH, A + "/2026/plain.pdf"])
+def test_download_nothing_written(proton, path):
+    """A CLI success that leaves no file is refused, for every name (issue 43)."""
+    to = proton.Cl + "/none"
+    r = proton.drive("download", path, "--to", to, merged=False, FAKE_PD_WRITE="")
     assert r.rc == 1 and b"left 0 files" in r.err and b"downloaded to" not in r.out
+    assert [f for _, ds, fs in os.walk(to) for f in ds + fs if f.startswith(".proton-") or f.endswith(".pdf")] == []
+
+
+def test_download_stopped_keeps_the_older_copy(proton, tmp_path):
+    """A download stopped while the CLI writes leaves the older complete copy
+    as it was and no partial file or temporary folder (issue 43)."""
+    d = proton.module()
+    to = str(tmp_path / "cache" / "stop")
+    os.makedirs(to)
+    with open(to + "/a.pdf", "wb") as f:
+        f.write(b"old copy\n")
+
+    class Cli:
+        def run(self, args):
+            return 0, '{"type":"file","activeRevision":{"state":"active"}}', ""
+
+        def passthrough(self, args):
+            folder = args[-1]
+            for name in ("a.pdf", "a.pdf.part"):     # half written, under its name and another
+                with open(os.path.join(folder, name), "wb") as f:
+                    f.write(b"par")
+            raise d.Stopped()
+    with pytest.raises(d.Stopped):
+        d.op_download(Cli(), A + "/a.pdf", None, to, str(tmp_path / "cache"))
+    assert os.listdir(to) == ["a.pdf"]
+    assert Path(to + "/a.pdf").read_bytes() == b"old copy\n"
 
 
 def test_refuse_dots_inside_a_name(proton):
@@ -242,7 +290,7 @@ def test_launcher_cygpath(proton, run):
     out = r.text(r.merged)
     with open(log) as f:
         assert f.read().rstrip("\n") == "-m %s/scripts/drive.py" % PLUGIN_P
-    assert first(out) == "%s %s/a.pdf %s/w" % (DL, A, p.Cl)
+    assert dl_call(out) == "%s %s/a.pdf %s/w/.proton-*" % (DL, A, p.Cl)
 
 
 # --- refusals: the CLI --------------------------------------------------------
