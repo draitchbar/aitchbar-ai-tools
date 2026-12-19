@@ -58,3 +58,14 @@ def test_readme_has_the_section_the_header_points_to():
     readme = (REPO / "plugins" / "proton" / "README.md").read_bytes().decode("utf-8")
     assert "## " + hook.README_SECTION in readme.split("\n")
     assert 'section "%s"' % hook.README_SECTION in SKILL.read_bytes().decode("utf-8")
+
+
+def test_readme_claims_match_the_live_runs():
+    """The README's status rows (ADR 15): Claude Code on both OSes and Copilot CLI on Windows, through the MCP
+    tools, are claimed from their live runs; Copilot CLI on Linux is not."""
+    text = (REPO / "plugins" / "proton" / "README.md").read_bytes().decode("utf-8")
+    rows = {ln.split("|")[1].strip(): ln.split("|")[2].strip() for ln in text.splitlines()
+            if ln.startswith(("| Claude Code,", "| Copilot CLI,"))}
+    assert set(rows) == {"Claude Code, Linux", "Claude Code, Windows (Git Bash)", "Copilot CLI, Windows", "Copilot CLI, Linux"}
+    assert all(rows[k].startswith("Live run passed") for k in rows if k != "Copilot CLI, Linux")
+    assert "MCP tools" in rows["Copilot CLI, Windows"] and rows["Copilot CLI, Linux"] == "Not claimed yet"
