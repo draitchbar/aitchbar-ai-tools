@@ -2,13 +2,18 @@
 against the fake Graph (tests/onenote/fake_graph.py), plus end-to-end runs of
 the script as a subprocess, offline. Never a real account or the network."""
 
+import contextlib
 import importlib.util
 import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import threading
+import time
+import types
 
 import pytest
 from conftest import IS_WIN, REPO, posix
@@ -35,6 +40,7 @@ def _load(name, path):
 on = _load("onenote", SCRIPTS / "onenote.py")
 sys.modules["onenote"] = on
 srv = _load("mcp_server", SERVER)
+real_sleep = on.sleep
 
 
 class Out:
@@ -244,12 +250,48 @@ def test_other_exit_code_is_error(signed_in, monkeypatch):
 
 # --- 4. a clean protocol stream ----------------------------------------------------------
 
-def session(lines):
-    inp = io.BytesIO(b"".join((x if isinstance(x, bytes) else json.dumps(x).encode("utf-8")) + b"\n" for x in lines))
+def wait_for(cond):
+    end = time.monotonic() + 30
+    while not cond():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.01)
+
+
+def serve(inp, out):
+    """srv.serve, which leaves SIGINT and SIGTERM ignored: put back, so Ctrl-C still stops the tests."""
+    saved = [(s, signal.getsignal(s)) for s in (signal.SIGINT, signal.SIGTERM)]
+    try:
+        return srv.serve(inp, out)
+    finally:
+        for s, handler in saved:
+            signal.signal(s, handler)
+
+
+class Client:
+    """serve's stdin: the steps in order (a message, or a function to call),
+    then the end of the input once `answers` lines are on out."""
+
+    def __init__(self, out, steps, answers):
+        self.out, self.steps, self.answers = out, list(steps), answers
+
+    def readline(self):
+        while self.steps:
+            x = self.steps.pop(0)
+            if not callable(x):
+                return (x if isinstance(x, bytes) else json.dumps(x).encode("utf-8")) + b"\n"
+            x()
+        wait_for(lambda: self.out.getvalue().count(b"\n") >= self.answers)
+        return b""
+
+
+def session(steps, answers=None):
+    """The server's lines for the steps; stdin stays open until the answers (by default one per request) are in."""
+    if answers is None:
+        answers = sum(1 for x in steps if x and not callable(x) and (not isinstance(x, dict) or "id" in x))
     out = io.BytesIO()
-    assert srv.serve(inp, out) == 0
+    assert serve(Client(out, steps, answers), out) == 0
     raw = out.getvalue()
-    assert raw.decode("ascii") and b"\r" not in raw and raw.endswith(b"\n")
+    assert raw.isascii() and b"\r" not in raw and (not raw or raw.endswith(b"\n"))
     return [json.loads(x) for x in raw.decode("ascii").splitlines()]
 
 
@@ -276,17 +318,20 @@ def test_session_stdout_is_protocol_only(signed_in, monkeypatch):
             [{"jsonrpc": "2.0", "id": 32, "method": "ping"}],
             {"jsonrpc": "2.0", "id": 33, "method": "tools/call", "params": {"name": "signin", "arguments": {}}}]
     resp = session(req)
-    assert [r.get("id") for r in resp] == [1, 2, 3] + list(range(10, 19)) + [30, 31, None, None, 33]
+    called = [r for r in resp if r["id"] in (33, *range(10, 19))]   # in order, while the rest needn't wait for them
+    rest = [r for r in resp if r not in called]
+    assert [r["id"] for r in called] == list(range(10, 19)) + [33]
+    assert [r["id"] for r in rest] == [1, 2, 3, 30, 31, None, None]
     assert all(r["jsonrpc"] == "2.0" for r in resp)
     by_id = {r["id"]: r for r in resp if r["id"] is not None}
     assert by_id[1]["result"]["protocolVersion"] == "2025-06-18"
     assert by_id[1]["result"]["serverInfo"] == {"name": "onenote", "version": "1"}
     assert by_id[1]["result"]["capabilities"] == {"tools": {"listChanged": False}}
     assert by_id[2]["result"] == {}
-    assert [r["result"]["isError"] for r in resp[3:12]] == [False] * 9
-    assert "stray print" in resp[4]["result"]["content"][0]["text"]   # notebooks: in its result, not on the stream
+    assert [r["result"]["isError"] for r in called[:9]] == [False] * 9
+    assert "stray print" in by_id[11]["result"]["content"][0]["text"]   # notebooks: in its result, not on the stream
     assert by_id[30]["error"]["code"] == -32601 and by_id[31]["error"]["code"] == -32601
-    assert [r["error"]["code"] for r in resp[14:16]] == [-32700, -32600]
+    assert [r["error"]["code"] for r in rest[5:]] == [-32700, -32600]
     assert by_id[33]["error"]["code"] == -32602
 
 
@@ -306,7 +351,343 @@ def test_broken_pipe_ends_serving():
     class Gone(io.BytesIO):
         def write(self, b):
             raise BrokenPipeError(32, "Broken pipe")
-    assert srv.serve(io.BytesIO(b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n'), Gone()) == 0
+    assert serve(io.BytesIO(b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n'), Gone()) == 0
+
+
+# --- 4b. long calls: cancel, progress, ping, shutdown ------------------------------------
+
+def req(mid, name, meta=None, **args):
+    m = {"jsonrpc": "2.0", "id": mid, "method": "tools/call", "params": {"name": name, "arguments": args}}
+    if meta is not None:
+        m["params"]["_meta"] = meta
+    return m
+
+
+def cancelled(params):
+    return {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": params}
+
+
+def text_of(resp):
+    return resp["result"]["content"][0]["text"], resp["result"]["isError"]
+
+
+def stopping():
+    stop = getattr(on, "STOP", None)
+    return stop is not None and stop.is_set()
+
+
+class Gate:
+    """Holds the first request whose URL contains match: reached() waits until the call is there, open lets it on."""
+
+    def __init__(self, fake, monkeypatch, match):
+        self.there, self.go, self.until = threading.Event(), threading.Event(), None
+
+        def request(method, url, *a, **kw):
+            if match in url and not self.there.is_set():
+                self.there.set()
+                wait_for(self.until or self.go.is_set)
+            return fake.request(method, url, *a, **kw)
+        monkeypatch.setattr(on, "http_request", request)
+
+    def reached(self):
+        wait_for(self.there.is_set)
+
+    def open(self):
+        self.go.set()
+
+
+@pytest.fixture
+def three_pages(signed_in):
+    """Trips with three pages, the one with attachments in the middle."""
+    for day, pid in (("2026-01-01", "0-first!1-p"), ("2026-06-01", "0-last!1-p")):
+        signed_in.data["pages"].append({"id": pid, "title": pid[2:-4], "section": "s-trips", "content": "<p>%s</p>" % pid,
+                                        "createdDateTime": day + "T00:00:00Z", "lastModifiedDateTime": day + "T00:00:00Z"})
+    return signed_in
+
+
+def expire_token():
+    tok = on.read_token(on.read_config())
+    tok["expires_at"] = 0
+    on.write_secret(on.token_path(), json.dumps(tok))
+    return tok["refresh_token"]
+
+
+def walk_rows(path):
+    with open(os.path.expanduser(path), "rb") as f:
+        return [x.split("\t") for x in f.read().decode("utf-8").splitlines()]
+
+
+def test_cancelled_export(three_pages, monkeypatch):
+    """No response and no further request; the finished page has its row, the one in progress none; the next call is answered."""
+    gate = Gate(three_pages, monkeypatch, "0-att1")     # the first of the second page's files
+    resp = session([req(1, "section-export", id="s-trips", out_dir="~/.cache/o", walk="~/.cache/w.tsv"), gate.reached,
+                    req(2, "notebooks"), cancelled({"requestId": 1, "reason": "timeout"}), gate.open], 1)
+    assert [r["id"] for r in resp] == [2] and not resp[0]["result"]["isError"]
+    urls = three_pages.urls()
+    assert "0-att1" in urls[-2] and "me/onenote/notebooks" in urls[-1]
+    (row,) = walk_rows("~/.cache/w.tsv")
+    assert row[0] == "0-first!1-p" and row[2] == on.walk_hash("".join(
+        b.decode("utf-8") for p, b in tree(os.path.expanduser("~/.cache/o")).items() if p.endswith("page.txt")))
+    assert (on.STOP, on.PROGRESS) == (None, None)
+
+
+def test_cancel_during_a_retry_wait(signed_in, monkeypatch):
+    signed_in.fail.append({"match": "/notebooks", "status": 429, "headers": {"Retry-After": "30"}})
+    waiting = threading.Event()
+
+    def sleep(seconds):
+        assert seconds == 30
+        waiting.set()
+        real_sleep(seconds)
+    monkeypatch.setattr(on, "sleep", sleep)
+    t = time.monotonic()
+    resp = session([req(1, "notebooks"), lambda: wait_for(waiting.is_set), cancelled({"requestId": 1}), req(2, "notebooks")], 1)
+    assert [r["id"] for r in resp] == [2] and time.monotonic() - t < 25
+    assert len(signed_in.log) == 2
+
+
+def test_cancel_drops_a_waiting_call_and_ignores_the_rest(signed_in, monkeypatch):
+    gate = Gate(signed_in, monkeypatch, "/notebooks")
+    odd = [cancelled(p) for p in ({"requestId": 99}, {"requestId": None}, {"requestId": [1]}, {}, None, [1])]
+    resp = session([req(1, "notebooks"), gate.reached, req(2, "sections"), req(3, "recent"), cancelled({"requestId": 2})]
+                   + odd + [gate.open], 2)
+    assert [(r["id"], r["result"]["isError"]) for r in resp] == [(1, False), (3, False)]
+    assert not any("/sections" in u for u in signed_in.urls())
+
+
+def test_cancel_during_a_token_refresh_saves_the_token(signed_in, monkeypatch):
+    """The old refresh token may be spent by then: the new one is saved, and no GET follows."""
+    old = expire_token()
+    signed_in.rotate = True
+    gate = Gate(signed_in, monkeypatch, "/token")
+    assert session([req(1, "notebooks"), gate.reached, cancelled({"requestId": 1}), gate.open], 0) == []
+    new = on.read_token(on.read_config())["refresh_token"]
+    assert new != old and new in signed_in.issued
+    assert [r["method"] for r in signed_in.log] == ["POST"]
+
+
+def test_no_token_refresh_after_a_cancel(signed_in, monkeypatch):
+    """Cancelled during a request, with the token expired by the next one: the call stops before it redeems anything."""
+    gate = Gate(signed_in, monkeypatch, "/sectionGroups")
+    assert session([req(1, "sections"), gate.reached, expire_token, cancelled({"requestId": 1}), gate.open], 0) == []
+    assert [r["method"] for r in signed_in.log] == ["GET"]
+
+
+def test_ping_during_a_call(signed_in, monkeypatch):
+    gate = Gate(signed_in, monkeypatch, "/notebooks")
+    out = io.BytesIO()
+    steps = [req(1, "notebooks"), gate.reached, {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+             lambda: wait_for(lambda: out.getvalue() == b'{"jsonrpc":"2.0","id":2,"result":{}}\n'), gate.open]
+    assert serve(Client(out, steps, 2), out) == 0
+    assert [json.loads(x)["id"] for x in out.getvalue().splitlines()] == [2, 1]
+
+
+def test_ctrl_c_ends_the_running_call(signed_in, monkeypatch):
+    gate = Gate(signed_in, monkeypatch, "/sectionGroups")
+
+    def ctrl_c():
+        raise KeyboardInterrupt
+    a, b = session([req(1, "sections"), gate.reached, req(2, "notebooks"), ctrl_c, gate.open], 2)
+    assert a["id"] == 1 and text_of(a) == ("onenote: interrupted\n", True)
+    assert b["id"] == 2 and not b["result"]["isError"]
+    assert len(signed_in.log) == 2      # sections had more to fetch
+
+
+def test_ctrl_c_when_idle_stops_the_server():
+    class Inp:
+        def readline(self):
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        serve(Inp(), io.BytesIO())
+
+
+def test_signal_while_closing_doesnt_skip_the_wait(signed_in, monkeypatch):
+    """The end of stdin, then a signal in the cancelling (test_closing_... has one in the wait): the call still ends first."""
+    gate = Gate(signed_in, monkeypatch, "/sectionGroups")
+    gate.until = stopping
+    real_cancel, hits = srv.Job.cancel, []
+
+    def cancel(self):
+        hits.append(self.msg["id"])
+        if len(hits) == 1:
+            raise SystemExit(143)
+        real_cancel(self)
+    monkeypatch.setattr(srv.Job, "cancel", cancel)
+    assert session([req(1, "sections"), gate.reached, req(2, "notebooks")], 0) == []
+    assert hits == [1, 1, 2] and on.STOP is None and len(signed_in.log) == 1
+
+
+# serve with a call running, the end of stdin, and a real signal as the closing leaves an Event's lock.
+SIGNAL_IN_LOCK = """import io
+import signal
+import sys
+import threading
+import time
+sys.path.insert(0, sys.argv[1])
+import mcp_server
+signal.signal(signal.SIGTERM, mcp_server.terminate)
+running = threading.Event()
+
+
+def handle(msg, stop=None, send=None):
+    running.set()
+    while not stop.is_set():
+        time.sleep(0.01)
+    time.sleep(0.3)
+    print("call ended", flush=True)
+
+
+def trace(frame, event, arg):
+    if frame.f_code.co_name == "__exit__" and frame.f_code.co_filename == threading.__file__:
+        sys.settrace(None)
+        print("signal", flush=True)
+        signal.raise_signal(getattr(signal, sys.argv[2]))
+
+
+class Inp:
+    lines = [b'{"jsonrpc":"2.0","id":1,"method":"tools/call"}']
+
+    def readline(self):
+        if self.lines:
+            return self.lines.pop()
+        running.wait()
+        sys.settrace(trace)
+        return b""
+
+
+mcp_server.handle = handle
+print("served", mcp_server.serve(Inp(), io.BytesIO()), flush=True)
+"""
+
+
+@pytest.mark.parametrize("sig", ["SIGINT", "SIGTERM"])
+def test_signal_in_an_events_lock_while_closing(tmp_path, sig):
+    """Raised there, it would leave the lock held (a hang, here until the timeout) or skip the wait."""
+    script = tmp_path / "signal_in_lock.py"
+    script.write_text(SIGNAL_IN_LOCK, encoding="utf-8")
+    r = subprocess.run([sys.executable, "-B", str(script), str(SCRIPTS), sig], capture_output=True, timeout=20)
+    assert r.stdout.split() == b"signal call ended served 0".split() and r.returncode == 0, r.stderr
+
+
+# The server with the fake Graph: it logs each request, and holds a token request until the file "go"
+# exists, saying "stopping" once the call is told to stop.
+FAKE_SERVER = """import os
+import sys
+import time
+tmp = sys.argv[1]
+sys.path[:0] = sys.argv[2:]
+import mcp_server
+import onenote
+from fake_graph import FakeGraph
+fake = FakeGraph(onenote)
+fake.rotate = True
+
+
+def touch(name, text=""):
+    with open(os.path.join(tmp, name), "a") as f:
+        f.write(text)
+
+
+def request(method, url, *a, **kw):
+    touch("log", method + "\\n")
+    end = time.monotonic() + 60
+    while method == "POST" and not os.path.exists(os.path.join(tmp, "go")) and time.monotonic() < end:
+        stop = getattr(onenote, "STOP", None)
+        if stop is not None and stop.is_set():
+            touch("stopping")
+        time.sleep(0.01)
+    return fake.request(method, url, *a, **kw)
+
+
+onenote.http_request = request
+sys.exit(mcp_server.main())
+"""
+
+
+@contextlib.contextmanager
+def killed(p):
+    try:
+        yield
+    finally:
+        p.kill()
+
+
+posix_signals = pytest.mark.skipif(IS_WIN, reason="Windows has no SIGTERM to handle: terminate() kills at once")
+
+
+@pytest.mark.parametrize("how", ["eof", pytest.param("term", marks=posix_signals), pytest.param("term term", marks=posix_signals),
+                                 pytest.param("eof term", marks=posix_signals), pytest.param("eof term term", marks=posix_signals)])
+def test_closing_stops_every_call_but_saves_a_new_token(signed_in, tmp_path, how):
+    old = expire_token()
+    script = tmp_path / "fake_server.py"
+    script.write_text(FAKE_SERVER, encoding="utf-8")
+    with subprocess.Popen([sys.executable, "-B", str(script), str(tmp_path), str(SCRIPTS), str(FIX)], cwd=str(tmp_path),
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p, killed(p):
+        for m in (req(1, "notebooks"), req(2, "sections")):
+            p.stdin.write(json.dumps(m).encode() + b"\n")
+        p.stdin.flush()
+        wait_for((tmp_path / "log").exists)
+        for step in how.split():
+            if step == "eof":
+                p.stdin.close()
+            else:
+                p.terminate()
+            wait_for((tmp_path / "stopping").exists)
+        if "term" in how:
+            with pytest.raises(subprocess.TimeoutExpired):      # still waiting for the token
+                p.wait(timeout=0.5)
+        (tmp_path / "go").touch()
+        assert p.stdout.read() == b""
+        err = p.stderr.read()
+        assert p.wait(timeout=60) == (143 if how.startswith("term") else 0) and err == b"", err
+    assert (tmp_path / "log").read_text() == "POST\n"
+    new = on.read_token(on.read_config())["refresh_token"]
+    assert new != old and new == "fake-refresh-token-1"
+
+
+@pytest.mark.parametrize("token", ["t1", 0])
+def test_progress(three_pages, monkeypatch, token):
+    """section-export reports its pages, a failed one too, to a client that gave a token; the result is the same as without one."""
+    monkeypatch.setattr(srv, "PROGRESS_EVERY", 0)
+    three_pages.fail.append({"match": "0-first!1-p/content", "status": 404, "times": 2})
+    plain = session([req(1, "section-export", id="s-trips", out_dir="~/.cache/o")])
+    assert json.loads(text_of(plain[0])[0])["failed"] == 1
+    *notes, last = session([req(1, "section-export", {"progressToken": token}, id="s-trips", out_dir="~/.cache/o")], 5)
+    assert [last] == plain
+    assert notes == [{"jsonrpc": "2.0", "method": "notifications/progress", "params": {
+        "progressToken": token, "progress": n, "total": 3, "message": "page %d of 3" % n}} for n in range(4)]
+
+
+def test_progress_is_throttled_and_only_when_asked(three_pages, monkeypatch):
+    for meta, want in (({"progressToken": "t"}, [0, 3]), ({"progressToken": True}, []), ({"progressToken": 1.5}, []),
+                       ({"progressToken": None}, []), ({}, []), ([], []), (None, [])):
+        ticks = iter(range(1000, 9999, 4))      # 0.4 s between two reports
+        monkeypatch.setattr(srv, "time", types.SimpleNamespace(monotonic=lambda ticks=ticks: next(ticks) / 10))
+        got = session([req(1, "section-export", meta, id="s-trips", out_dir="~/.cache/o")], len(want) + 1)
+        assert "result" in got[-1] and [n["params"]["progress"] for n in got[:-1]] == want, meta
+
+
+def test_no_progress_after_a_cancel(three_pages, monkeypatch):
+    """Cancelled during a page's last request: the page is finished, but not reported."""
+    monkeypatch.setattr(srv, "PROGRESS_EVERY", 0)
+    gate = Gate(three_pages, monkeypatch, "0-first!1-p/content")
+    notes = session([req(1, "section-export", {"progressToken": "t"}, id="s-trips", out_dir="~/.cache/o", walk="~/.cache/w.tsv"),
+                     gate.reached, cancelled({"requestId": 1}), gate.open], 1)
+    assert [n["params"]["message"] for n in notes] == ["page 0 of 3"]
+    assert [r[0] for r in walk_rows("~/.cache/w.tsv")] == ["0-first!1-p"]
+
+
+def test_progress_to_a_client_that_is_gone_ends_the_export(three_pages, cli, cache, monkeypatch):
+    """The broken pipe isn't taken for the page's own error: its row is good, and nothing more is fetched."""
+    def gone(done, total):
+        if done == 1:
+            raise BrokenPipeError(32, "Broken pipe")
+    monkeypatch.setattr(on, "PROGRESS", gone, raising=False)
+    rc, out, err = cli("section-export", "--id", "s-trips", "--out-dir", os.path.join(cache, "o"), "--walk", os.path.join(cache, "w.tsv"))
+    assert rc == 1 and out == ""
+    (row,) = walk_rows("~/.cache/w.tsv")
+    assert row[0] == "0-first!1-p" and row[2].startswith("sha256:")
+    assert "0-first!1-p/content" in three_pages.urls()[-1]
 
 
 def test_import_has_no_side_effects():
@@ -607,6 +988,23 @@ def e2e_input(tmp_path):
     return b"".join(json.dumps(m, ensure_ascii=False).encode("utf-8") + b"\n" for m in msgs)
 
 
+def run_server(argv, data, answers, **kw):
+    """Run the server as a client does: close its stdin only once the answers are in."""
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw) as p, killed(p):
+        t = threading.Timer(120, p.kill)
+        t.start()
+        try:
+            p.stdin.write(data)
+            p.stdin.flush()
+            lines = [p.stdout.readline() for _ in range(answers)]
+            p.stdin.close()
+            out, err = p.stdout.read(), p.stderr.read()     # not communicate(): it misses what readline buffered
+            p.wait()
+        finally:
+            t.cancel()
+    return subprocess.CompletedProcess(argv, p.returncode, b"".join(lines) + out, err)
+
+
 def check_e2e(r):
     assert r.returncode == 0, r.stderr
     raw = r.stdout
@@ -624,12 +1022,12 @@ def test_e2e_isolated_and_as_uv_starts_it(tmp_path):
     (tmp_path / "home" / ".cache").mkdir(parents=True)
     cwd = tmp_path / "cwd"
     cwd.mkdir()
-    a = subprocess.run([sys.executable, "-I", "-S", "-X", "utf8", str(SERVER)], input=e2e_input(tmp_path), cwd=str(cwd),
-                       env=e2e_env(tmp_path), capture_output=True, timeout=60)
+    a = run_server([sys.executable, "-I", "-S", "-X", "utf8", str(SERVER)], e2e_input(tmp_path), 4, cwd=str(cwd),
+                       env=e2e_env(tmp_path))
     check_e2e(a)
     assert not (tmp_path / "Møde").exists()
-    b = subprocess.run([sys.executable, str(SERVER)], input=e2e_input(tmp_path), cwd=str(cwd),
-                       env=e2e_env(tmp_path, PYTHONUTF8="0", PYTHONIOENCODING="cp1252"), capture_output=True, timeout=60)
+    b = run_server([sys.executable, str(SERVER)], e2e_input(tmp_path), 4, cwd=str(cwd),
+                       env=e2e_env(tmp_path, PYTHONUTF8="0", PYTHONIOENCODING="cp1252"))
     check_e2e(b)
     assert b.stdout == a.stdout
 
@@ -640,9 +1038,9 @@ import mcp_server
 handle = mcp_server.handle
 
 
-def chatty(msg):
+def chatty(msg, *a):
     print("stray print between calls")
-    return handle(msg)
+    return handle(msg, *a)
 
 
 mcp_server.handle = chatty
@@ -654,8 +1052,8 @@ def test_e2e_stray_print_stays_off_protocol(tmp_path):
     (tmp_path / "home" / ".cache").mkdir(parents=True)
     wrapper = tmp_path / "wrapper.py"
     wrapper.write_text(WRAPPER, encoding="utf-8")
-    r = subprocess.run([sys.executable, "-B", str(wrapper), str(SCRIPTS)], input=e2e_input(tmp_path), cwd=str(tmp_path),
-                       env=e2e_env(tmp_path), capture_output=True, timeout=60)
+    r = run_server([sys.executable, "-B", str(wrapper), str(SCRIPTS)], e2e_input(tmp_path), 4, cwd=str(tmp_path),
+                       env=e2e_env(tmp_path))
     check_e2e(r)
     assert b"stray print between calls" not in r.stdout and r.stderr.count(b"stray print between calls") == 5
 
@@ -667,8 +1065,8 @@ def test_no_bytecode_written(tmp_path):
     for f in ("mcp_server.py", "onenote.py"):
         shutil.copyfile(str(SCRIPTS / f), str(scripts / f))
     (tmp_path / "home" / ".cache").mkdir(parents=True)
-    r = subprocess.run([sys.executable, str(scripts / "mcp_server.py")], input=e2e_input(tmp_path), cwd=str(tmp_path),
-                       env=e2e_env(tmp_path, PYTHONDONTWRITEBYTECODE=""), capture_output=True, timeout=60)
+    r = run_server([sys.executable, str(scripts / "mcp_server.py")], e2e_input(tmp_path), 4, cwd=str(tmp_path),
+                       env=e2e_env(tmp_path, PYTHONDONTWRITEBYTECODE=""))
     check_e2e(r)
     assert sorted(os.listdir(str(scripts))) == ["mcp_server.py", "onenote.py"]
 
@@ -682,8 +1080,7 @@ def test_e2e_through_uv(tmp_path):
     argv = [s["command"]] + [x.replace("${CLAUDE_PLUGIN_ROOT}", posix(PLUGIN)) for x in s["args"]]
     msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "status", "arguments": {}}}]
-    r = subprocess.run(argv, input=b"".join(json.dumps(m).encode() + b"\n" for m in msgs), cwd=str(tmp_path),
-                       env=env, capture_output=True, timeout=300)
+    r = run_server(argv, b"".join(json.dumps(m).encode() + b"\n" for m in msgs), 2, cwd=str(tmp_path), env=env)
     assert r.returncode == 0, r.stderr
     resp = [json.loads(x) for x in r.stdout.decode("ascii").splitlines()]
     assert [x["id"] for x in resp] == [1, 2]
