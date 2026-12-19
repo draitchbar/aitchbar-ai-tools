@@ -517,9 +517,9 @@ def op_download(cli, remote, matched_root, to, cache):
 
 def download_to(download, dest_dir, dest):
     """Every file goes into an empty folder next to dest, then is moved to
-    dest: what the CLI calls a file locally isn't recorded (a / in its name;
-    on Windows, characters it can't store), a stopped download leaves an
-    older copy at dest as it was, and a success that wrote no file is
+    dest: what the CLI calls a file locally isn't recorded (a / in its
+    name), a stopped download leaves an older copy at dest as it was, and a
+    success that wrote no file, or one that can't be moved to dest, is
     refused. The CLI's -f remove acts only inside that folder."""
     tmp = tempfile.mkdtemp(prefix=".proton-", dir=dest_dir)
     try:

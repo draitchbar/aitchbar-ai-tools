@@ -84,6 +84,17 @@ def test_download_slash_in_name(proton, cli_name, base, local):
         assert os.listdir(str(dest.parent)) == ["b.pdf"]     # no temporary folder left
 
 
+def test_download_replaces_an_older_copy(proton):
+    """A plain name: a second download replaces the older copy, through the temporary folder."""
+    to = proton.Cl + "/again"
+    os.makedirs(to)
+    Path(to + "/plain.pdf").write_bytes(b"old copy\n")
+    r = proton.drive("download", A + "/2026/plain.pdf", "--to", to, merged=False)
+    assert r.rc == 0 and Result.text(r.out).split("\n")[-1] == "proton: downloaded to %s/plain.pdf" % to, r
+    assert Path(to + "/plain.pdf").read_bytes() == b"fake\n"
+    assert os.listdir(to) == ["plain.pdf"]
+
+
 @pytest.mark.parametrize("path", [SLASH, A + "/2026/plain.pdf"])
 def test_download_nothing_written(proton, path):
     """A CLI success that leaves no file is refused, for every name (issue 43)."""
