@@ -7,6 +7,9 @@
 # FAKE_PD_ENV=1 reports the MSYS path-conversion settings it was run with,
 # on stderr, so a test can check drive.sh turns Git Bash's conversion off.
 
+# FAKE_PD_WRITE=<name> makes a download write <name> into its local folder
+# (otherwise it writes nothing). A path ending in .protondoc is a Proton Doc.
+
 # FAKE_PD_ARGV=<file>: every call appends each of its arguments followed by
 # a NUL byte, then the record --END-- and a NUL, so a test sees each
 # argument's exact bytes and boundaries (FAKE_PD_LOG joins them).
@@ -167,11 +170,15 @@ EOF
     fi
     # Paths with a file extension are files, everything else is a folder.
     case "${*##*/}" in
+      *.protondoc) printf '{"uid":"u1","name":{"ok":true,"value":"x"},"type":"file","mediaType":"application/vnd.proton.doc"}\n' ;;
       *.*) printf '{"uid":"u1","name":{"ok":true,"value":"x"},"type":"file","activeRevision":{"state":"active"}}\n' ;;
       *)   printf '{"uid":"u2","name":{"ok":true,"value":"x"},"type":"folder","folder":{"isImported":false}}\n' ;;
     esac
     ;;
   *)
+    case "$*" in
+      "filesystem download "*) [ -z "${FAKE_PD_WRITE:-}" ] || echo fake > "${!#}/$FAKE_PD_WRITE" ;;
+    esac
     printf 'FAKE %s\n' "$*"
     ;;
 esac

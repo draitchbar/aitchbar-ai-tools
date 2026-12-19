@@ -67,3 +67,14 @@ def test_skill_falls_back_to_mcp_without_a_call_line():
     rule = next(ln for ln in body.split("\n") if ln.startswith("- **No call line:**"))
     assert "no command offered" in rule and rule.index("MCP tools") < rule.index("stop")
     assert "proton MCP tools" in hook.header_text(True, "C:/x/proton", (3, 12)).split("\n")[-1]
+
+
+def test_readme_claims_match_the_live_runs():
+    """The README's status rows (ADR 15): Claude Code on both OSes and Copilot CLI on Windows, through the MCP
+    tools, are claimed from their live runs; Copilot CLI on Linux is not."""
+    text = (REPO / "plugins" / "proton" / "README.md").read_bytes().decode("utf-8")
+    rows = {ln.split("|")[1].strip(): ln.split("|")[2].strip() for ln in text.splitlines()
+            if ln.startswith(("| Claude Code,", "| Copilot CLI,"))}
+    assert set(rows) == {"Claude Code, Linux", "Claude Code, Windows (Git Bash)", "Copilot CLI, Windows", "Copilot CLI, Linux"}
+    assert all(rows[k].startswith("Live run passed") for k in rows if k != "Copilot CLI, Linux")
+    assert "MCP tools" in rows["Copilot CLI, Windows"] and rows["Copilot CLI, Linux"] == "Not claimed yet"
