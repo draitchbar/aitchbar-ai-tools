@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -262,9 +263,33 @@ def test_strings_reach_cli_intact(proton, tmp_path):
 
 # --- 5. the protocol channel -----------------------------------------------------------------
 
+def wait_for(cond):
+    end = time.monotonic() + 30
+    while not cond():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.02)
+
+
+class Client:
+    """serve's stdin: the steps in order (a message, or a function to call),
+    then the end of the input once `answers` lines are on out."""
+
+    def __init__(self, out, steps, answers):
+        self.out, self.steps, self.answers = out, list(steps), answers
+
+    def readline(self):
+        while self.steps:
+            x = self.steps.pop(0)
+            if not callable(x):
+                return (x if isinstance(x, bytes) else json.dumps(x).encode("utf-8")) + b"\n"
+            x()
+        wait_for(lambda: self.out.getvalue().count(b"\n") >= self.answers)
+        return b""
+
+
 def session(proton, lines, **env):
-    inp = io.BytesIO(b"".join((x if isinstance(x, bytes) else json.dumps(x).encode("utf-8")) + b"\n" for x in lines))
     out = io.BytesIO()
+    inp = Client(out, lines, sum(1 for x in lines if not isinstance(x, dict) or "id" in x))
     with environ(proton, **env):
         assert srv.serve(inp, out) == 0
     raw = out.getvalue()
@@ -293,7 +318,10 @@ def test_session_stdout_is_protocol_only(proton, drive, monkeypatch, capfd):
         {"jsonrpc": "2.0", "id": 7, "method": "resources/list"},
         {"jsonrpc": "2.0", "id": 8, "method": "tools/list"},
     ], FAKE_PD_ENV="1")   # the fake writes to stderr as well
-    assert [r.get("id") for r in resp] == [1, 2, 3, 4, None, None, 6, 7, 8]
+    calls = [r for r in resp if r["id"] in (2, 3)]      # answered in order, while the rest needn't wait for them
+    rest = [r for r in resp if r not in calls]
+    assert [r["id"] for r in calls] == [2, 3] and [r["id"] for r in rest] == [1, 4, None, None, 6, 7, 8]
+    resp = rest[:1] + calls + rest[1:]
     assert resp[0]["result"]["protocolVersion"] == "2025-06-18"
     lst = resp[1]["result"]
     assert not lst["isError"] and lst["content"][0]["text"] == "FAKE filesystem list --json %s\n" % A
@@ -324,13 +352,6 @@ def test_exceptions_keep_serving(proton, drive, monkeypatch, exc, text):
 
 def req(mid, name, args):
     return {"jsonrpc": "2.0", "id": mid, "method": "tools/call", "params": {"name": name, "arguments": args}}
-
-
-def wait_for(cond):
-    end = time.monotonic() + 30
-    while not cond():
-        assert time.monotonic() < end, "timed out"
-        time.sleep(0.02)
 
 
 def walk_env(tmp_path):
@@ -365,7 +386,7 @@ def test_cancelled_calls(proton, tmp_path):
         send(req(3, "info", {"path": A, "root": [A]}))
         for params in ({"requestId": 2}, {"requestId": 99}, {}, None, {"requestId": 1, "reason": "timeout"}):
             cancel(params)
-        first = json.loads(p.stdout.readline())
+        first = json.loads(p.stdout.readline())     # (no progress: the call had no token)
         assert first["id"] == 3 and not first["result"]["isError"]
         assert IS_WIN or time.monotonic() - t < 20     # not the slow call's 25 s
         out, _ = p.communicate(timeout=60)
@@ -379,23 +400,79 @@ def test_cancelled_calls(proton, tmp_path):
 def test_ctrl_c_ends_the_running_call(proton, tmp_path):
     log, env = walk_env(tmp_path)
 
-    class Inp:
-        n = 0
-
-        def readline(self):
-            self.n += 1
-            if self.n == 1:
-                return json.dumps(req(1, "changed", {"since": "never", "root": [W]})).encode() + b"\n"
-            if self.n == 2:
-                wait_for(lambda: walking(log))
-                raise KeyboardInterrupt
-            return b'{"jsonrpc":"2.0","id":2,"method":"ping"}\n' if self.n == 3 else b""
+    def ctrl_c():
+        wait_for(lambda: walking(log))
+        raise KeyboardInterrupt
     out = io.BytesIO()
+    inp = Client(out, [req(1, "changed", {"since": "never", "root": [W]}), ctrl_c,
+                       lambda: wait_for(out.getvalue), {"jsonrpc": "2.0", "id": 2, "method": "ping"}], 2)
     with environ(proton, **env):
-        assert srv.serve(Inp(), out) == 0
+        assert srv.serve(inp, out) == 0
     a, b = [json.loads(x) for x in out.getvalue().splitlines()]
     assert a["result"] == {"content": [{"type": "text", "text": "proton: interrupted\n"}], "isError": True}
     assert b == {"jsonrpc": "2.0", "id": 2, "result": {}}
+
+
+def test_ping_during_a_call(proton, tmp_path):
+    log, env = walk_env(tmp_path)
+    out = io.BytesIO()
+    inp = Client(out, [req(1, "changed", {"since": "never", "root": [W]}), lambda: wait_for(lambda: walking(log)),
+                       {"jsonrpc": "2.0", "id": 2, "method": "ping"}], 1)
+    t = time.monotonic()
+    with environ(proton, **env):
+        assert srv.serve(inp, out) == 0     # the end of the input then ends the walk, unanswered
+    assert out.getvalue() == b'{"jsonrpc":"2.0","id":2,"result":{}}\n'
+    assert IS_WIN or time.monotonic() - t < 20
+
+
+@pytest.mark.parametrize("how", ["eof", pytest.param("sigterm", marks=pytest.mark.skipif(IS_WIN, reason="no SIGTERM handler runs"))])
+def test_closing_stops_every_call(proton, tmp_path, how):
+    log, env = walk_env(tmp_path)
+    p = subprocess.Popen([sys.executable, str(SERVER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         cwd=str(tmp_path), env=e2e_env(proton, **env))
+    try:
+        for m in (req(1, "changed", {"since": "never", "root": [W]}), req(2, "list", {"path": A, "root": [A]})):
+            p.stdin.write(json.dumps(m).encode() + b"\n")
+        p.stdin.flush()
+        wait_for(lambda: walking(log))
+        t = time.monotonic()
+        if how == "sigterm":
+            p.terminate()
+            p.wait(timeout=60)
+        out, _ = p.communicate(timeout=60)
+        assert out == b"" and p.returncode == (143 if how == "sigterm" else 0)
+        assert IS_WIN or time.monotonic() - t < 10
+    finally:
+        p.kill()
+    assert "filesystem list" not in log.read_text()
+
+
+@pytest.mark.parametrize("token", ["t1", 0])
+def test_progress(proton, monkeypatch, token):
+    """changed reports its walk to a client that gave a token; the result is the same as without one."""
+    monkeypatch.setattr(srv, "PROGRESS_EVERY", 0)
+    call1 = req(1, "changed", {"since": "never", "root": [W]})
+    plain = session(proton, [call1], FAKE_PD_TREE="1")
+    out = io.BytesIO()
+    call1["params"]["_meta"] = {"progressToken": token}
+    with environ(proton, FAKE_PD_TREE="1"):
+        srv.serve(Client(out, [call1], 11), out)
+    *notes, last = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert [last] == plain
+    assert all(n["method"] == "notifications/progress" and "id" not in n and n["params"]["progressToken"] == token for n in notes)
+    assert [n["params"]["progress"] for n in notes] == list(range(1, 11))     # W, w1 to w8, w1/deep
+    assert notes[0]["params"]["message"] == "walked 1 folders, 8 waiting" and notes[-1]["params"]["message"].endswith(" 0 waiting")
+
+
+def test_progress_is_throttled_and_only_when_asked(proton):
+    call1 = req(1, "changed", {"since": "never", "root": [W]})
+    for meta, most in (({"progressToken": "t"}, 9), ({"progressToken": True}, 0), ({}, 0), (None, 0), ([], 0)):
+        call1["params"]["_meta"] = meta
+        out = io.BytesIO()
+        with environ(proton, FAKE_PD_TREE="1"):
+            srv.serve(Client(out, [call1, lambda out=out: wait_for(lambda: b'"result"' in out.getvalue())], 0), out)
+        got = [json.loads(x) for x in out.getvalue().splitlines()]
+        assert "result" in got[-1] and (1 if most else 0) <= len(got) - 1 <= most, got
 
 
 def test_ctrl_c_when_idle_stops_the_server():
@@ -490,6 +567,22 @@ def e2e_input():
     return b"".join(json.dumps(m, ensure_ascii=False).encode("utf-8") + b"\n" for m in msgs)
 
 
+def run_server(argv, data, answers, **kw):
+    """Run the server as a client does: close its stdin only once the answers are in."""
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+    t = threading.Timer(120, p.kill)
+    t.start()
+    try:
+        p.stdin.write(data)
+        p.stdin.flush()
+        lines = [p.stdout.readline() for _ in range(answers)]
+        out, err = p.communicate()
+    finally:
+        t.cancel()
+        p.kill()
+    return subprocess.CompletedProcess(argv, p.returncode, b"".join(lines) + out, err)
+
+
 def check_e2e(r):
     assert r.returncode == 0, r.stderr
     raw = r.stdout
@@ -503,11 +596,9 @@ def check_e2e(r):
 
 
 def test_e2e_isolated_and_as_uv_starts_it(proton, tmp_path):
-    a = subprocess.run([sys.executable, "-I", "-S", "-X", "utf8", str(SERVER)], input=e2e_input(), cwd=str(tmp_path),
-                       env=e2e_env(proton), capture_output=True, timeout=120)
+    a = run_server([sys.executable, "-I", "-S", "-X", "utf8", str(SERVER)], e2e_input(), 4, cwd=str(tmp_path), env=e2e_env(proton))
     check_e2e(a)
-    b = subprocess.run([sys.executable, str(SERVER)], input=e2e_input(), cwd=str(tmp_path),
-                       env=e2e_env(proton, PYTHONUTF8="0", PYTHONIOENCODING="cp1252"), capture_output=True, timeout=120)
+    b = run_server([sys.executable, str(SERVER)], e2e_input(), 4, cwd=str(tmp_path), env=e2e_env(proton, PYTHONUTF8="0", PYTHONIOENCODING="cp1252"))
     check_e2e(b)
     assert b.stdout == a.stdout
 
@@ -518,8 +609,7 @@ def test_e2e_msys_conversion_off(proton, tmp_path):
     env = e2e_env(proton, FAKE_PD_ENV="1")
     assert "MSYS_NO_PATHCONV" not in env and "MSYS2_ARG_CONV_EXCL" not in env
     msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list", "arguments": {"path": A, "root": [A]}}}
-    r = subprocess.run([sys.executable, str(SERVER)], input=json.dumps(msg).encode() + b"\n", cwd=str(tmp_path),
-                       env=env, capture_output=True, timeout=120)
+    r = run_server([sys.executable, str(SERVER)], json.dumps(msg).encode() + b"\n", 1, cwd=str(tmp_path), env=env)
     assert r.returncode == 0, r.stderr
     res = json.loads(r.stdout.decode("ascii"))["result"]
     assert res == {"content": [{"type": "text", "text": "FAKE filesystem list --json %s\n" % A},
@@ -532,8 +622,8 @@ def test_no_bytecode_written(proton, tmp_path):
     scripts.mkdir(parents=True)
     for f in ("mcp_server.py", "drive.py"):
         shutil.copyfile(str(SCRIPTS / f), str(scripts / f))
-    r = subprocess.run([sys.executable, str(scripts / "mcp_server.py")], input=e2e_input(), cwd=str(tmp_path),
-                       env=e2e_env(proton, PYTHONDONTWRITEBYTECODE=""), capture_output=True, timeout=120)
+    r = run_server([sys.executable, str(scripts / "mcp_server.py")], e2e_input(), 4, cwd=str(tmp_path),
+                   env=e2e_env(proton, PYTHONDONTWRITEBYTECODE=""))
     check_e2e(r)
     assert sorted(os.listdir(str(scripts))) == ["drive.py", "mcp_server.py"]
 
@@ -545,5 +635,5 @@ def test_e2e_through_uv(proton, tmp_path):
     env = e2e_env(proton, UV_OFFLINE="1", UV_CACHE_DIR=uv_dir("cache", "dir"), UV_PYTHON_INSTALL_DIR=uv_dir("python", "dir"))
     s = json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["proton"]
     argv = [s["command"]] + [x.replace("${CLAUDE_PLUGIN_ROOT}", posix(PLUGIN)) for x in s["args"]]
-    r = subprocess.run(argv, input=e2e_input(), cwd=str(tmp_path), env=env, capture_output=True, timeout=300)
+    r = run_server(argv, e2e_input(), 4, cwd=str(tmp_path), env=env)
     check_e2e(r)
