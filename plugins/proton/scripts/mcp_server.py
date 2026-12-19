@@ -20,14 +20,18 @@ Results:
   stdout, where the CLI can put its error, beside a warning on stderr),
   else "proton: exit code N". Arguments that don't match a
   tool's schema are refused before drive.py runs, as "proton: <message>".
-- Ctrl-C inside a call ends that call as an isError "interrupted" result
-  and the server keeps serving; outside a call it stops the server. A
-  refused or interrupted changed leaves its CLI calls already started (up
-  to 6) running into the next call: harmless to a read-only reader, and
-  Cli.run retries a locked CLI database.
+- Calls run one at a time, in a worker thread, in the order they came; the
+  main thread keeps reading. notifications/cancelled stops the call it
+  names, its CLI processes too, or drops it if it is still waiting; neither
+  gets a response.
+- Ctrl-C while a call is waiting or running ends the first one as an isError
+  "interrupted" result and the server keeps serving; otherwise it stops the
+  server. A refused changed leaves its CLI calls already started (up to 6)
+  running into the next call: harmless to a read-only reader, and Cli.run
+  retries a locked CLI database.
 
 drive.py writes through its module globals OUT and ERR, which are swapped
-for capture buffers per call; it runs the CLI with stdout piped and stdin
+for capture buffers per call, as STOP is for the call's own; it runs the CLI with stdout piped and stdin
 from DEVNULL, so nothing reaches the protocol channel. stdout carries the
 protocol only, ASCII JSON and LF; sys.stdout points at stderr.
 
@@ -40,7 +44,9 @@ Standard library only, 3.9+.
 import io
 import json
 import os
+import queue
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -141,14 +147,15 @@ def _result(text, error=False):
     return {"content": [_text(text)], "isError": error}
 
 
-def call_tool(name, args):
-    """A tools/call result: drive.py's stdout (and its stderr notes), or isError."""
+def call_tool(name, args, stop=None):
+    """A tools/call result: drive.py's stdout (and its stderr notes), or
+    isError. Setting stop (an Event) ends the call."""
     d = reader()
     out, err = io.BytesIO(), io.BytesIO()
     try:
         argv = argv_for(name, args)
-        saved = d.OUT, d.ERR
-        d.OUT, d.ERR = out, err
+        saved = d.OUT, d.ERR, d.STOP
+        d.OUT, d.ERR, d.STOP = out, err, stop or threading.Event()
         try:
             try:
                 rc = d.main(argv)
@@ -156,10 +163,10 @@ def call_tool(name, args):
                 d.say(err, "proton: %s" % e)
                 rc = 1
         finally:
-            d.OUT, d.ERR = saved
+            d.OUT, d.ERR, d.STOP = saved
     except Bad as e:
         return _result("proton: %s\n" % e, True)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, d.Stopped):
         return _result("proton: interrupted\n", True)
     except (Exception, SystemExit) as e:  # noqa: BLE001 - the server keeps serving
         return _result("proton: internal error (%s)\n" % type(e).__name__, True)
@@ -178,7 +185,7 @@ def _error(mid, code, message):
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
 
 
-def handle(msg):
+def handle(msg, stop=None):
     """The response to one message, or None (notifications, stray responses)."""
     if not isinstance(msg, dict):
         return _error(None, -32600, "Invalid Request")
@@ -203,33 +210,83 @@ def handle(msg):
         name = params.get("name")
         if not isinstance(name, str) or name not in BY_NAME:
             return _error(mid, -32602, "Unknown tool: %s" % (name,))
-        result = call_tool(name, {} if params.get("arguments") is None else params["arguments"])
+        result = call_tool(name, {} if params.get("arguments") is None else params["arguments"], stop)
     else:
         return _error(mid, -32601, "Method not found: %s" % method)
     return {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
+class Job:
+    """A message on its way to a response."""
+
+    def __init__(self, msg, resp=None):
+        self.msg, self.resp = msg, resp     # resp: an answer known already (a parse error)
+        self.stop = threading.Event()
+        self.cancelled = False
+
+    def answer(self):
+        if self.resp is None and not self.cancelled:
+            try:
+                self.resp = handle(self.msg, self.stop)
+            except Exception:  # noqa: BLE001 - never crash on one message
+                self.resp = _error(self.msg.get("id") if isinstance(self.msg, dict) else None, -32603, "Internal error")
+        return None if self.cancelled else self.resp
+
+
+def cancel(msg, jobs):
+    """Stop the tools/call a notifications/cancelled names; unknown or finished ones are ignored."""
+    params = msg.get("params")
+    rid = params.get("requestId") if isinstance(params, dict) else None
+    for job in list(jobs):
+        m = job.msg
+        if rid is not None and isinstance(m, dict) and m.get("method") == "tools/call" and m.get("id") == rid:
+            job.cancelled = True
+            job.stop.set()
+
+
 def serve(inp, out):
     """Answers newline-delimited JSON-RPC from inp (binary) on out (binary) until EOF."""
-    for raw in iter(inp.readline, b""):
+    todo = queue.Queue()
+    jobs = []           # waiting or running, oldest first
+
+    def work():
+        for job in iter(todo.get, None):
+            resp = job.answer()
+            jobs.remove(job)
+            if resp is not None:
+                try:
+                    out.write((json.dumps(resp, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii"))
+                    out.flush()
+                except OSError:   # the client is gone (a broken pipe)
+                    return
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    while True:
+        try:
+            raw = inp.readline()
+        except KeyboardInterrupt:
+            running = jobs[:1]
+            if not running:
+                raise
+            running[0].stop.set()
+            continue
+        if not raw:
+            break
         line = raw.strip()
         if not line:
             continue
         try:
-            msg = json.loads(line.decode("utf-8"))
+            job = Job(json.loads(line.decode("utf-8")))
         except (ValueError, RecursionError):
-            resp = _error(None, -32700, "Parse error")
-        else:
-            try:
-                resp = handle(msg)
-            except Exception:  # noqa: BLE001 - never crash on one message
-                resp = _error(msg.get("id") if isinstance(msg, dict) else None, -32603, "Internal error")
-        if resp is not None:
-            try:
-                out.write((json.dumps(resp, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii"))
-                out.flush()
-            except OSError:   # the client is gone (a broken pipe)
-                return 0
+            job = Job(None, _error(None, -32700, "Parse error"))
+        if isinstance(job.msg, dict) and job.msg.get("method") == "notifications/cancelled":
+            cancel(job.msg, jobs)
+            continue
+        jobs.append(job)
+        todo.put(job)
+    todo.put(None)
+    worker.join()
     return 0
 
 

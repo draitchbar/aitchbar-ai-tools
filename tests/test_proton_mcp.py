@@ -12,10 +12,11 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
-from conftest import BASH, IS_WIN, REPO, TESTS, A, _env, posix
+from conftest import BASH, IS_WIN, REPO, TESTS, A, W, _env, posix
 
 PLUGIN = REPO / "plugins" / "proton"
 SCRIPTS = PLUGIN / "scripts"
@@ -236,7 +237,7 @@ def test_strings_reach_main_intact(proton, drive, monkeypatch):
     root = "/my-files/a (b)"
     texts, is_err = call(proton, "list", {"path": ODD, "root": [root, "/x y"]})
     assert not is_err and texts == ["FAKE filesystem list --json %s\n" % ODD]
-    texts, is_err = call(proton, "download", {"path": ODD, "to": "~/.cache/Møde & co", "base": root})
+    texts, is_err = call(proton, "download", {"path": ODD, "to": "~/.cache/Møde & co", "base": root}, FAKE_PD_WRITE="y.pdf")
     assert IS_WIN or not is_err, texts   # Windows can't create a folder named with " (the argv is what counts here)
     assert seen == [["list", ODD, "--root", root, "--root", "/x y"],
                     ["download", ODD, "--to", "~/.cache/Møde & co", "--base", root]]
@@ -249,13 +250,14 @@ def test_strings_reach_cli_intact(proton, tmp_path):
     root = "/my-files/a (b)"
     for name, args in (("list", {"path": ODD, "root": [root]}), ("info", {"path": ODD, "root": [root]}),
                        ("download", {"path": ODD, "to": "~/.cache/Møde & co", "base": root})):
-        texts, is_err = call(proton, name, args, FAKE_PD_ARGV=log)
+        texts, is_err = call(proton, name, args, FAKE_PD_ARGV=log, FAKE_PD_WRITE="y.pdf")
         assert not is_err, texts
     calls = [c for c in argv_records(log) if "--help" not in c and c != ["version"]]
-    dest = proton.Cl + "/Møde & co/c's & d \"q\" Møde/x\\"   # drive.py splits at the \/ (its own rule, unchanged)
+    tmp = calls[-1].pop()      # a name with \/ is downloaded into an empty folder, then moved
+    assert tmp.startswith(proton.Cl + "/Møde & co/c's & d \"q\" Møde/x\\/.proton-") and not os.path.exists(tmp)
     assert calls == [["filesystem", "list", "--json", ODD], ["filesystem", "info", "--json", ODD],
                      ["filesystem", "info", "--json", ODD],
-                     ["filesystem", "download", "--json", "-f", "remove", "-d", "merge", ODD, dest]]
+                     ["filesystem", "download", "--json", "-f", "remove", "-d", "merge", ODD]]
 
 
 # --- 5. the protocol channel -----------------------------------------------------------------
@@ -318,6 +320,90 @@ def test_exceptions_keep_serving(proton, drive, monkeypatch, exc, text):
     monkeypatch.setattr(drive, "main", boom)
     assert call(proton, "status", {}) == ([text], True)
     assert (drive.OUT, drive.ERR) == saved and ping_answered()
+
+
+def req(mid, name, args):
+    return {"jsonrpc": "2.0", "id": mid, "method": "tools/call", "params": {"name": name, "arguments": args}}
+
+
+def wait_for(cond):
+    end = time.monotonic() + 30
+    while not cond():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.02)
+
+
+def walk_env(tmp_path):
+    """A walk of W whose first CLI call is slow (a killed Git Bash fake leaves
+    its sleep behind, which Windows waits for: shorter there)."""
+    log = tmp_path / "log"
+    return log, {"FAKE_PD_TREE": "1", "FAKE_PD_LOG": posix(log), "FAKE_PD_SLOW": W, "FAKE_PD_SLOW_S": "3" if IS_WIN else "25"}
+
+
+def walking(log):
+    return log.exists() and W in log.read_text()
+
+
+def test_cancelled_calls(proton, tmp_path):
+    """notifications/cancelled stops the running call and drops a waiting one,
+    without responses, and the next call is answered (issue 41)."""
+    log, env = walk_env(tmp_path)
+    p = subprocess.Popen([sys.executable, str(SERVER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         cwd=str(tmp_path), env=e2e_env(proton, **env))
+
+    def send(m):
+        p.stdin.write(json.dumps(m).encode() + b"\n")
+        p.stdin.flush()
+
+    def cancel(params):
+        send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": params})
+    try:
+        t = time.monotonic()
+        send(req(1, "changed", {"since": "never", "root": [W]}))
+        wait_for(lambda: walking(log))
+        send(req(2, "list", {"path": A, "root": [A]}))
+        send(req(3, "info", {"path": A, "root": [A]}))
+        for params in ({"requestId": 2}, {"requestId": 99}, {}, None, {"requestId": 1, "reason": "timeout"}):
+            cancel(params)
+        first = json.loads(p.stdout.readline())
+        assert first["id"] == 3 and not first["result"]["isError"]
+        assert IS_WIN or time.monotonic() - t < 20     # not the slow call's 25 s
+        out, _ = p.communicate(timeout=60)
+        assert out == b"" and p.returncode == 0
+    finally:
+        p.kill()
+    calls = log.read_text()
+    assert "filesystem list" not in calls     # neither the walk's next call nor the waiting one
+
+
+def test_ctrl_c_ends_the_running_call(proton, tmp_path):
+    log, env = walk_env(tmp_path)
+
+    class Inp:
+        n = 0
+
+        def readline(self):
+            self.n += 1
+            if self.n == 1:
+                return json.dumps(req(1, "changed", {"since": "never", "root": [W]})).encode() + b"\n"
+            if self.n == 2:
+                wait_for(lambda: walking(log))
+                raise KeyboardInterrupt
+            return b'{"jsonrpc":"2.0","id":2,"method":"ping"}\n' if self.n == 3 else b""
+    out = io.BytesIO()
+    with environ(proton, **env):
+        assert srv.serve(Inp(), out) == 0
+    a, b = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert a["result"] == {"content": [{"type": "text", "text": "proton: interrupted\n"}], "isError": True}
+    assert b == {"jsonrpc": "2.0", "id": 2, "result": {}}
+
+
+def test_ctrl_c_when_idle_stops_the_server():
+    class Inp:
+        def readline(self):
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        srv.serve(Inp(), io.BytesIO())
 
 
 def test_broken_pipe_ends_serving():
