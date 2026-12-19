@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -139,6 +140,7 @@ def test_mcp_config():
 # --- 2. the same output as drive.sh (interface.golden's cases) ---------------------------
 
 DL_TO = "~/.cache/proton-mcp/drive"
+TMP = re.compile(r"/\.proton-[a-z0-9_]+(?=\n)")
 PARITY = [
     ("status", {}, ["status"], {}),
     ("list", {"path": A, "root": [A]}, ["list", A, "--root", A], {}),
@@ -158,6 +160,8 @@ def test_same_output_as_drive_sh(proton, name, args, argv, env):
     r = proton.drive(*argv, sh=True, merged=False, **env)
     out, err = r.out.decode("utf-8"), r.err.decode("utf-8")
     texts, is_err = call(proton, name, args, **env)
+    # A download's CLI call names an empty folder with a random name (issue 43).
+    out, texts = TMP.sub("/.proton-*", out), [TMP.sub("/.proton-*", t) for t in texts]
     if r.rc == 0:
         assert not is_err and texts == [out] + ([err] if err else [])
     else:

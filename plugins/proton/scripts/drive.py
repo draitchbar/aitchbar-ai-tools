@@ -12,8 +12,8 @@ Rules:
   <dir>/<path below base> (without --base: <dir>/<file name>). A Proton Doc
   or Sheet is refused: the CLI skips it.
 - --to must be below ${XDG_CACHE_HOME:-~/.cache} (default ~/.cache/proton),
-  without "..", "." or symlinks below that cache folder: the CLI replaces an
-  existing file there (-f remove).
+  without "..", "." or symlinks below that cache folder: the reader replaces
+  an existing file there with the download.
 - No version pin: any CLI version works as long as its help output still
   shows the syntax this reader relies on (check_syntax). If Proton changes
   it, the reader refuses until it is reviewed (README, "Recorded syntax").
@@ -485,11 +485,10 @@ def op_download(cli, remote, matched_root, to, cache):
     # Locally every / separates, one inside a name (\/) too, and on Windows \ does as well.
     if any(part.rstrip(" ") in (".", "..") for part in re.split(r"[\\/]+", rel)):
         die("'%s' has a name with '.' or '..' in it, which can't be a local path." % remote)
-    slash_name = "/" in split_last(rel)[1]
     rel_dir, _, name = rel.rpartition("/")
     dest_dir = to + "/" + rel_dir if rel_dir else to
     # No symlink between the cache folder and the target: a link there could
-    # send the CLI's replace (-f remove) anywhere.
+    # send the download and its replace anywhere.
     p = cache
     for part in dest_dir[len(cache):].split("/"):
         if not part:
@@ -503,27 +502,25 @@ def op_download(cli, remote, matched_root, to, cache):
         die("cannot create %s" % dest_dir)
     # Recorded syntax: download [-f STRATEGY] [-d STRATEGY] path... localFolder.
     # Conflict strategies are always set, because a prompt would hang a
-    # non-interactive call: -f remove replaces a stale copy in the folder
-    # (local only), -d merge merges a folder into its local copy.
+    # non-interactive call: -f remove replaces a local copy (none: the folder
+    # is empty), -d merge merges a folder into its local copy.
     def download(folder):
         return cli.passthrough(["filesystem", "download", "--json", "-f", "remove", "-d", "merge", remote, folder])
 
     dest = dest_dir + "/" + name
-    try:
-        rc = download_slash_name(download, dest_dir, dest) if slash_name else download(dest_dir)
-    except Stopped:
-        if not slash_name and os.path.lexists(dest):
-            os.remove(dest)      # perhaps half written
-        raise
+    rc = download_to(download, dest_dir, dest)
     if rc != 0:
         return rc
     say(OUT, "proton: downloaded to %s" % dest)
     return 0
 
 
-def download_slash_name(download, dest_dir, dest):
-    """A file with a / in its name: what the CLI calls it locally isn't
-    recorded, so it goes into an empty folder and is moved to dest."""
+def download_to(download, dest_dir, dest):
+    """Every file goes into an empty folder next to dest, then is moved to
+    dest: what the CLI calls a file locally isn't recorded (a / in its name;
+    on Windows, characters it can't store), a stopped download leaves an
+    older copy at dest as it was, and a success that wrote no file is
+    refused. The CLI's -f remove acts only inside that folder."""
     tmp = tempfile.mkdtemp(prefix=".proton-", dir=dest_dir)
     try:
         rc = download(tmp)
