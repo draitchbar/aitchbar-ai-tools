@@ -19,7 +19,8 @@ tools/list) at once. notifications/cancelled stops the call it names, or
 drops it if it is still waiting; neither gets a response. The end of stdin,
 or SIGTERM, does that to every call. A call stops at its next Graph request
 or retry wait: a request already sent is waited for, also at shutdown, so a
-new refresh token is always saved. section-export sends
+new refresh token is always saved, unless the process is killed outright
+(SIGKILL; on Windows any terminate). section-export sends
 notifications/progress, at most one per PROGRESS_EVERY seconds, when the
 call has a progressToken.
 
@@ -290,7 +291,8 @@ class Job:
 
     def cancel(self):
         self.cancelled = True
-        self.stop.set()
+        if not self.stop.is_set():      # a SIGTERM in an earlier set() can have left its lock held
+            self.stop.set()
 
     def answer(self, send):
         resp = None if self.cancelled else answer(self.msg, self.stop, send)
@@ -333,7 +335,8 @@ def cancel(msg, jobs):
 
 
 def serve(inp, out):
-    """Answers newline-delimited JSON-RPC from inp (binary) on out (binary) until EOF."""
+    """Answers newline-delimited JSON-RPC from inp (binary) on out (binary) until EOF.
+    For the main thread; it returns with SIGINT and SIGTERM ignored."""
     todo = queue.SimpleQueue()      # its put can't be cut short by a signal
     jobs = []           # waiting or running, oldest first
     lock = threading.Lock()
@@ -393,22 +396,23 @@ def serve(inp, out):
                     send(resp)
                 except OSError:
                     return 0
-    finally:    # a signal in here starts it over: the worker may be about to save a new refresh token
+    finally:    # the worker may be about to save a new refresh token: no signal may cut the wait short
         while True:
             try:
+                signal.signal(signal.SIGINT, signal.SIG_IGN)    # first: one raised inside an Event breaks its lock
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
                 for job in list(jobs):
                     job.cancel()
                 todo.put(None)
                 ended.wait()
                 break
-            except (KeyboardInterrupt, SystemExit):
+            except (KeyboardInterrupt, SystemExit):     # a signal before they were ignored
                 pass
 
 
 def terminate(*_):
-    """SIGTERM: out through serve's finally, which no further signal disturbs."""
+    """SIGTERM: out through serve's finally; a second one can't raise on the way there."""
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
     sys.exit(143)
 
 

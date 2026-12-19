@@ -8,6 +8,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -256,6 +257,16 @@ def wait_for(cond):
         time.sleep(0.01)
 
 
+def serve(inp, out):
+    """srv.serve, which leaves SIGINT and SIGTERM ignored: put back, so Ctrl-C still stops the tests."""
+    saved = [(s, signal.getsignal(s)) for s in (signal.SIGINT, signal.SIGTERM)]
+    try:
+        return srv.serve(inp, out)
+    finally:
+        for s, handler in saved:
+            signal.signal(s, handler)
+
+
 class Client:
     """serve's stdin: the steps in order (a message, or a function to call),
     then the end of the input once `answers` lines are on out."""
@@ -278,7 +289,7 @@ def session(steps, answers=None):
     if answers is None:
         answers = sum(1 for x in steps if x and not callable(x) and (not isinstance(x, dict) or "id" in x))
     out = io.BytesIO()
-    assert srv.serve(Client(out, steps, answers), out) == 0
+    assert serve(Client(out, steps, answers), out) == 0
     raw = out.getvalue()
     assert raw.isascii() and b"\r" not in raw and (not raw or raw.endswith(b"\n"))
     return [json.loads(x) for x in raw.decode("ascii").splitlines()]
@@ -340,7 +351,7 @@ def test_broken_pipe_ends_serving():
     class Gone(io.BytesIO):
         def write(self, b):
             raise BrokenPipeError(32, "Broken pipe")
-    assert srv.serve(io.BytesIO(b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n'), Gone()) == 0
+    assert serve(io.BytesIO(b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n'), Gone()) == 0
 
 
 # --- 4b. long calls: cancel, progress, ping, shutdown ------------------------------------
@@ -455,12 +466,19 @@ def test_cancel_during_a_token_refresh_saves_the_token(signed_in, monkeypatch):
     assert [r["method"] for r in signed_in.log] == ["POST"]
 
 
+def test_no_token_refresh_after_a_cancel(signed_in, monkeypatch):
+    """Cancelled during a request, with the token expired by the next one: the call stops before it redeems anything."""
+    gate = Gate(signed_in, monkeypatch, "/sectionGroups")
+    assert session([req(1, "sections"), gate.reached, expire_token, cancelled({"requestId": 1}), gate.open], 0) == []
+    assert [r["method"] for r in signed_in.log] == ["GET"]
+
+
 def test_ping_during_a_call(signed_in, monkeypatch):
     gate = Gate(signed_in, monkeypatch, "/notebooks")
     out = io.BytesIO()
     steps = [req(1, "notebooks"), gate.reached, {"jsonrpc": "2.0", "id": 2, "method": "ping"},
              lambda: wait_for(lambda: out.getvalue() == b'{"jsonrpc":"2.0","id":2,"result":{}}\n'), gate.open]
-    assert srv.serve(Client(out, steps, 2), out) == 0
+    assert serve(Client(out, steps, 2), out) == 0
     assert [json.loads(x)["id"] for x in out.getvalue().splitlines()] == [2, 1]
 
 
@@ -480,7 +498,7 @@ def test_ctrl_c_when_idle_stops_the_server():
         def readline(self):
             raise KeyboardInterrupt
     with pytest.raises(KeyboardInterrupt):
-        srv.serve(Inp(), io.BytesIO())
+        serve(Inp(), io.BytesIO())
 
 
 def test_signal_while_closing_doesnt_skip_the_wait(signed_in, monkeypatch):
@@ -497,6 +515,58 @@ def test_signal_while_closing_doesnt_skip_the_wait(signed_in, monkeypatch):
     monkeypatch.setattr(srv.Job, "cancel", cancel)
     assert session([req(1, "sections"), gate.reached, req(2, "notebooks")], 0) == []
     assert hits == [1, 1, 2] and on.STOP is None and len(signed_in.log) == 1
+
+
+# serve with a call running, the end of stdin, and a real signal as the closing leaves an Event's lock.
+SIGNAL_IN_LOCK = """import io
+import signal
+import sys
+import threading
+import time
+sys.path.insert(0, sys.argv[1])
+import mcp_server
+signal.signal(signal.SIGTERM, mcp_server.terminate)
+running = threading.Event()
+
+
+def handle(msg, stop=None, send=None):
+    running.set()
+    while not stop.is_set():
+        time.sleep(0.01)
+    time.sleep(0.3)
+    print("call ended", flush=True)
+
+
+def trace(frame, event, arg):
+    if frame.f_code.co_name == "__exit__" and frame.f_code.co_filename == threading.__file__:
+        sys.settrace(None)
+        print("signal", flush=True)
+        signal.raise_signal(getattr(signal, sys.argv[2]))
+
+
+class Inp:
+    lines = [b'{"jsonrpc":"2.0","id":1,"method":"tools/call"}']
+
+    def readline(self):
+        if self.lines:
+            return self.lines.pop()
+        running.wait()
+        sys.settrace(trace)
+        return b""
+
+
+mcp_server.handle = handle
+print("served", mcp_server.serve(Inp(), io.BytesIO()), flush=True)
+"""
+
+
+@pytest.mark.parametrize("sig", ["SIGINT", "SIGTERM"])
+def test_signal_in_an_events_lock_while_closing(tmp_path, sig):
+    """Raised there, it would leave the lock held (a hang, here until the timeout) or skip the wait."""
+    script = tmp_path / "signal_in_lock.py"
+    script.write_text(SIGNAL_IN_LOCK, encoding="utf-8")
+    r = subprocess.run([sys.executable, "-B", str(script), str(SCRIPTS), sig], capture_output=True, timeout=20)
+    assert r.stdout.split() == b"signal call ended served 0".split() and r.returncode == 0, r.stderr
 
 
 # The server with the fake Graph: it logs each request, and holds a token request until the file "go"
@@ -595,6 +665,16 @@ def test_progress_is_throttled_and_only_when_asked(three_pages, monkeypatch):
         monkeypatch.setattr(srv, "time", types.SimpleNamespace(monotonic=lambda ticks=ticks: next(ticks) / 10))
         got = session([req(1, "section-export", meta, id="s-trips", out_dir="~/.cache/o")], len(want) + 1)
         assert "result" in got[-1] and [n["params"]["progress"] for n in got[:-1]] == want, meta
+
+
+def test_no_progress_after_a_cancel(three_pages, monkeypatch):
+    """Cancelled during a page's last request: the page is finished, but not reported."""
+    monkeypatch.setattr(srv, "PROGRESS_EVERY", 0)
+    gate = Gate(three_pages, monkeypatch, "0-first!1-p/content")
+    notes = session([req(1, "section-export", {"progressToken": "t"}, id="s-trips", out_dir="~/.cache/o", walk="~/.cache/w.tsv"),
+                     gate.reached, cancelled({"requestId": 1}), gate.open], 1)
+    assert [n["params"]["message"] for n in notes] == ["page 0 of 3"]
+    assert [r[0] for r in walk_rows("~/.cache/w.tsv")] == ["0-first!1-p"]
 
 
 def test_progress_to_a_client_that_is_gone_ends_the_export(three_pages, cli, cache, monkeypatch):
@@ -910,17 +990,18 @@ def e2e_input(tmp_path):
 
 def run_server(argv, data, answers, **kw):
     """Run the server as a client does: close its stdin only once the answers are in."""
-    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
-    t = threading.Timer(120, p.kill)
-    t.start()
-    try:
-        p.stdin.write(data)
-        p.stdin.flush()
-        lines = [p.stdout.readline() for _ in range(answers)]
-        out, err = p.communicate()
-    finally:
-        t.cancel()
-        p.kill()
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw) as p, killed(p):
+        t = threading.Timer(120, p.kill)
+        t.start()
+        try:
+            p.stdin.write(data)
+            p.stdin.flush()
+            lines = [p.stdout.readline() for _ in range(answers)]
+            p.stdin.close()
+            out, err = p.stdout.read(), p.stderr.read()     # not communicate(): it misses what readline buffered
+            p.wait()
+        finally:
+            t.cancel()
     return subprocess.CompletedProcess(argv, p.returncode, b"".join(lines) + out, err)
 
 

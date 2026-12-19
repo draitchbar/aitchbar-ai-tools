@@ -193,11 +193,11 @@ key `onenote`, whose tools are the reader's read commands:
   Copilot CLI 1.0.121 and Claude Code 2.1.353): there, read a large section page by page. Progress comes per page, so
   one very long page can still time out. The server runs one call at a time.
 - **Cancelling:** a call the client cancels (`notifications/cancelled`) stops once the request it has under way returns,
-  so the next call needn't wait for the rest of it, and closing the server stops every call the same way; a client that
-  gives up without saying so leaves the call running. A cancelled `section-export` leaves the pages it finished; the
-  page it was reading may be incomplete, or hold an earlier export's text. A `walk` file is complete only if its call
-  returned a result, so use a new file after a cancel. Once a later call is answered, the cancelled one has finished
-  writing.
+  so the next call needn't wait for the rest of it, and closing the server stops every call the same way (killing it
+  outright, as any terminate does on Windows, doesn't wait); a client that gives up without saying so leaves the call
+  running. A cancelled `section-export` leaves the pages it finished; the page it was reading may be incomplete, or hold
+  an earlier export's text. A `walk` file is complete only if its call returned a result that isn't an error, so use a
+  new file after a cancel. Once a later call is answered, the cancelled one has finished writing.
 - **From a script:** the end of stdin stops the calls that are waiting or running, so keep stdin open until the answers
   are in.
 
