@@ -514,7 +514,8 @@ def test_work_account_config(fake, cli, state):
     assert all(x["url"].startswith("https://login.microsoftonline.com/contoso.example/oauth2/v2.0/") for x in posts)
     assert {x["form"]["client_id"] for x in posts} == {"00000000-1111-2222-3333-444444444444"}
     assert cli("status").json["account"] == "work"
-    assert "mysignins" in cli("signout").out
+    out = cli("signout").out
+    assert "mysignins" in out and "all sessions" in out
 
 
 def test_token_bound_to_account(signed_in, cli, state):

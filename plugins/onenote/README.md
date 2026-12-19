@@ -295,8 +295,8 @@ again and replace the secret. When the token has expired or been revoked, `statu
 
 - On this machine: ask the agent to sign out of OneNote, or in your own terminal run `bash '<plugin folder>/scripts/onenote.sh' signout` (on Windows in PowerShell 7: `py -3 -I -S -X utf8 '<plugin folder>/scripts/onenote.py' signout`).
 - Personal account: remove **"Microsoft Graph Command Line Tools"** at <https://account.live.com/consent/Manage>.
-- Work account: sign out of the app's sessions at <https://mysignins.microsoft.com>, or have an admin remove the
-  app's consent (or delete the app registration).
+- Work account: sign out of all sessions at <https://mysignins.microsoft.com> (takes minutes; ends every sign-in of the
+  account, this one included), or have an admin remove the app's consent (or delete the app registration).
 
 ## Troubleshooting
 

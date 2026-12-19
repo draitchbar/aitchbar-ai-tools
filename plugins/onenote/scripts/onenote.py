@@ -1259,7 +1259,11 @@ def browser_signin(cfg, timeout):
 def revoke_hint(cfg):
     if cfg.account == "personal":
         return 'To also revoke access: https://account.live.com/consent/Manage ("Microsoft Graph Command Line Tools").'
-    return "To also revoke access: sign out of the app's sessions at https://mysignins.microsoft.com, or have a tenant admin remove its consent."
+    return (
+        "To also revoke access: sign out of all sessions at https://mysignins.microsoft.com "
+        "(takes minutes; ends every sign-in of the account, this one included), "
+        "or have a tenant admin remove the app's consent."
+    )
 
 
 # --- commands ---------------------------------------------------------------------------
