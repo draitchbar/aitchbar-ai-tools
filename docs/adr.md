@@ -59,16 +59,16 @@ A plugin therefore never assumes where it's installed. Hooks find its files thro
 **Cost.** CI runs the latest Python 3 only, plus PowerShell 7 on Windows (since 2026-12-05), so nothing checks the stated 3.9 minimum; that was accepted. Starting the launcher costs about 0.1–0.3 s per call on Windows. The MCP tools need uv, one more prerequisite, and its first start may download a Python (network, a slow first start). Under uv the server runs without `-I`, so `PYTHONPATH` applies to it and the user site may.
 
 ## 4. Readers are read-only through guardrails, not a security boundary
-*2026-11-07 (Proton), 2026-11-29 (OneNote), 2026-12-04 (Google).*
+*2026-11-07 (Proton), 2026-11-29 (OneNote); the planned Google reader removed 2026-12-20 (entry 8).*
 
 **Decision.** Every reader is read-only. Read-only rests on layers in the plugin itself:
-- **What the reader sends:** an allowlist of operations (Proton), or fixed GET-only requests (OneNote, Google). Caller text reaches the service only as checked IDs and paths.
-- **A scope check,** where the service offers read-only credentials. OneNote accepts `Notes.Read` and nothing more. Google accepts any sign-in that can read (entry 8).
+- **What the reader sends:** an allowlist of operations (Proton), or fixed GET-only requests (OneNote). Caller text reaches the service only as checked IDs and paths.
+- **A scope check,** where the service offers read-only credentials. OneNote accepts `Notes.Read` and nothing more.
 - **The plugin's own `PreToolUse` hook,** where the service's CLI could write. It keeps the model from running the CLI directly or touching its config, in every session where the plugin is enabled.
 
 A change that weakens any of these says so in its commit message. A repo whose own edits the hook would refuse, such as this one and wiki-tools, disables the plugin in its `.claude/settings.json`.
 
-**Why.** Proton has no read-only credentials, and the Google sign-in is kept broad (entry 8). Putting read-only in the plugin makes it hold in every session, not only inside wikis.
+**Why.** Proton has no read-only credentials. Putting read-only in the plugin makes it hold in every session, not only inside wikis.
 
 **Turned down** (for Proton, 2026-11-07):
 - a separate reader account with the folders shared as viewer;
@@ -86,14 +86,14 @@ A change that weakens any of these says so in its commit message. A repo whose o
 - commands and arguments;
 - output fields and format;
 - exit codes and `status` fields;
-- the formats its golden files pin: `tests/proton/interface.golden`, `tests/onenote/*.golden`, and for Google, once built, `tests/google/interface.golden`;
+- the formats its golden files pin: `tests/proton/interface.golden` and `tests/onenote/*.golden`;
 - its MCP tools, where it offers them (2026-12-13 `onenote`, 2026-12-16 `proton`): the server key (the plugin's name), the tool names (the command words), their inputs (the options in snake_case) and results. A result's first text item is the CLI's stdout; a refusal is an `isError` result with the CLI's message. `proton` adds a second text item with the reader's notes from stderr, when there are any (2026-12-16). `onenote`'s `status` adds `signinCommand`, the one field a server adds; `proton`'s adds none, since its refusal names the sign-in command. Pinned by `tests/onenote/mcp-tools.json` and `tests/proton/mcp-tools.json`;
 - `onenote`'s walk-row format (`--walk`, 2026-12-13), pinned by `tests/onenote/walk-rows.tsv`.
 
 **How it changes:**
 - Within one interface version it only grows: new commands or fields.
 - Renaming, removing or changing the meaning of anything is a new interface version.
-- A new version replaces the old one in the same pull request; old interfaces are not kept. It always comes with a **migration path for the repos that rely on it**: what a caller changes, and how it can tell which version it has: an `"interface": N` field in the reader's `status`. No reader has it yet; one gets it with its first new interface version (the Google plan has it from the start). The path goes in the pull request and in the reader's README.
+- A new version replaces the old one in the same pull request; old interfaces are not kept. It always comes with a **migration path for the repos that rely on it**: what a caller changes, and how it can tell which version it has: an `"interface": N` field in the reader's `status`. No reader has it yet; one gets it with its first new interface version. The path goes in the pull request and in the reader's README.
 - A golden file changes only with such a change, and is never regenerated to make a test pass. The same holds for both plugins' `mcp-tools.json` and `walk-rows.tsv`.
 - The MCP tools and walk rows (2026-12-13), `proton`'s MCP tools and its stderr notes (2026-12-16) were additions: no new version, no `interface` field.
 
@@ -132,7 +132,9 @@ wiki-tools is one caller, not a special case.
 **Cost.** The CLI's output and syntax are recorded and checked (`status`), so a CLI update can stop the reader until it's reviewed.
 
 ## 8. Google: a reader on gws that accepts a broader sign-in
-*2026-12-03; scope rule changed 2026-12-04. Planned, not built: plan in `docs/plans/google-reader.md`.*
+*2026-12-03; scope rule changed 2026-12-04. Withdrawn 2026-12-20, never built.*
+
+**Withdrawn.** wiki-tools, the caller this reader was planned for, now uses Google's own remote MCP servers directly, so no reader is needed here. The rest of this entry is kept as history.
 
 **Decision.**
 - **One plugin,** `google`: a shared core with a module and a skill per service (Drive, Gmail), built on the `gws` CLI.
