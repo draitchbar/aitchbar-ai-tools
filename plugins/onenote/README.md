@@ -208,7 +208,7 @@ key `onenote`, whose tools are the reader's read commands:
 
 Tested live: the MCP gate in [docs/live-tests.md](../../docs/live-tests.md) (M1-M3: the server listed, `status`
 through MCP, a `PreToolUse` hook that sees the call's inputs) passed on Windows (Claude Code 2.1.346) and Linux (Claude
-Code 2.1.345), with Copilot CLI 1.0.117 and 1.0.125 on both, on both install routes. Copilot CLI is claimed on Linux only (the table at the top).
+Code 2.1.345), with Copilot CLI 1.0.117 and 1.0.125 on both, on both install routes. Which clients are claimed on which OS is in the table at the top.
 
 Walk rows, tested live on Windows (2026-12-13 and 14): 33 untouched pages in 3 sections of a work account, read a day
 apart, gave the same hash for every page, and `--walk` wrote those hashes. Linux is not checked yet.
