@@ -969,7 +969,7 @@ def test_mcp_config():
     s = cfg["mcpServers"]["onenote"]
     assert s["command"] == "uv"
     assert s["args"] == ["run", "--no-config", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/mcp_server.py"]
-    assert s["tools"] == ["*"] and "cwd" not in s
+    assert s["tools"] == ["*"] and s.get("deferTools") == "never" and "cwd" not in s
     assert "mcpServers" not in json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
 
 
