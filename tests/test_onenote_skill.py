@@ -155,28 +155,28 @@ def test_setup_links_the_session_header():
     assert "../README.md#session-header" in SETUP.read_text(encoding="utf-8")
 
 
-def test_readme_claims_copilot_on_linux_only():
-    """Copilot CLI, Linux, personal account: claimed after its live run (ADR 15); every other Copilot cell isn't."""
+def test_readme_claims_copilot_for_personal_accounts_only():
+    """Copilot CLI, personal account: claimed on Linux and Windows after their live runs (ADR 15); work accounts aren't."""
     text = README.read_text(encoding="utf-8")
     rows = {ln.split("|")[1].strip(): [c.strip() for c in ln.split("|")[2:-1]]
             for ln in text.splitlines() if ln.startswith("| Copilot CLI")}
-    assert rows["Copilot CLI, Linux"][0].startswith("Live run passed") and rows["Copilot CLI, Linux"][1] == "Not claimed yet"
-    assert all(c.startswith("Not claimed yet") for c in rows["Copilot CLI, Windows"])
+    assert sorted(rows) == ["Copilot CLI, Linux", "Copilot CLI, Windows"]
+    for personal, work in rows.values():
+        assert personal.startswith("Live run passed") and work == "Not claimed yet"
     for ln in text.splitlines():
         if "Copilot" in ln and re.search(r"verified|works with", ln, re.I):
             assert "not claimed" in ln.lower(), ln
 
 
-def test_readme_title_and_setup_intro_claim_copilot_on_linux_only():
-    """Copilot CLI is claimed on Linux only (ADR 15): the title claims no client beyond Claude Code, and the
-    setup intro names Copilot on Linux."""
+def test_readme_title_and_setup_intro_claims():
+    """The title claims no client beyond Claude Code; the setup intro names both clients on both OSes (ADR 15)."""
     title = README.read_text(encoding="utf-8").splitlines()[0]
     assert title.startswith("# ") and "Copilot" not in title
     text = SETUP.read_text(encoding="utf-8")
     for ln in text.splitlines():
         if "Copilot" in ln and re.search(r"verified|works with", ln, re.I):
             assert "not claimed" in ln.lower(), ln
-    assert "for Claude Code (and GitHub Copilot CLI on Linux) on Windows and Linux" in text.split("\n## ")[0]
+    assert "for Claude Code and GitHub Copilot CLI on Windows and Linux" in text.split("\n## ")[0]
 
 
 def test_skill_writes_command_words_bare():
