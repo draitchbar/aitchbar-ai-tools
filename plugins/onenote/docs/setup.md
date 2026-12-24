@@ -1,6 +1,6 @@
 # Setting up the onenote reader
 
-How to set up the `onenote` plugin for Claude Code (and GitHub Copilot CLI on Linux) on Windows and Linux, with a personal Microsoft account or a work (or school)
+How to set up the `onenote` plugin for Claude Code and GitHub Copilot CLI on Windows and Linux, with a personal Microsoft account or a work (or school)
 account. What the plugin does, and how it protects your sign-in, is in the [README](../README.md).
 
 ## Quick start

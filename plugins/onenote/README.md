@@ -1,7 +1,7 @@
 # onenote — read-only OneNote for Claude Code
 
 Gives Claude Code read-only access to OneNote through Microsoft Graph. The skill is `onenote:reader`. The agent uses it
-when you mention OneNote or your notebooks, and other tools can bind it as their OneNote reader. Both clients get a session header that tells the skill how to call the reader ([Session header](#session-header)). In GitHub Copilot CLI it is supported on Linux; on Windows it is not claimed yet.
+when you mention OneNote or your notebooks, and other tools can bind it as their OneNote reader. Both clients get a session header that tells the skill how to call the reader ([Session header](#session-header)). It is also supported in GitHub Copilot CLI, on Linux and Windows.
 
 What it can do: list notebooks, sections (including section groups) and pages, find pages by title, read a page or a
 whole section as text, and download a page's attachments and images. The same read commands are also offered as MCP
@@ -16,7 +16,9 @@ the reader only sends HTTP GET requests to `graph.microsoft.com`.
 | Windows 10/11 (Git Bash) | Verified live: browser sign-in, DPAPI-encrypted token, token refresh, all read commands incl. `section-export` and `files` | Not yet verified live (waiting for admin consent in the test tenant); the scope check's refusal of a broader token is verified |
 | macOS | Should work (same code path as Linux), not tested | Not tested |
 | Copilot CLI, Linux | Live run passed 2026-12-13, and the [MCP tools](#mcp-tools)' own live run after it | Not claimed yet |
-| Copilot CLI, Windows | Not claimed yet: the live run is pending | Not claimed yet |
+| Copilot CLI, Windows | Live run passed 2026-12-24, signed out: the skill's `status` call and the [MCP tools](#mcp-tools) | Not claimed yet |
+
+Scripted live run ([docs/live-tests.md](../../docs/live-tests.md), signed out): Claude Code and Copilot CLI, Windows, passed 2026-12-24.
 
 All of it is also covered by automated tests against a fake Graph, on Linux and Windows in CI. Not yet verified
 live: sections with more than 100 pages, and byte-identity of `page.txt` with the earlier reader on real pages (the
@@ -206,7 +208,7 @@ key `onenote`, whose tools are the reader's read commands:
 
 Tested live: the MCP gate in [docs/live-tests.md](../../docs/live-tests.md) (M1-M3: the server listed, `status`
 through MCP, a `PreToolUse` hook that sees the call's inputs) passed on Windows (Claude Code 2.1.346) and Linux (Claude
-Code 2.1.345), with Copilot CLI 1.0.117 and 1.0.125 on both, on both install routes. Copilot CLI is claimed on Linux only (the table at the top).
+Code 2.1.345), with Copilot CLI 1.0.117 and 1.0.125 on both, on both install routes. Which clients are claimed on which OS is in the table at the top.
 
 Walk rows, tested live on Windows (2026-12-13 and 14): 33 untouched pages in 3 sections of a work account, read a day
 apart, gave the same hash for every page, and `--walk` wrote those hashes. Linux is not checked yet.
