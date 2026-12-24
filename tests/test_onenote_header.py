@@ -441,6 +441,14 @@ def test_silent_fail_open(lines, shims, plugins, shell, case):
 
 # --- direct launch (T3), command words, onenote.sh frozen -----------------------------------
 
+@pytest.mark.skipif(not IS_WIN, reason="the Python install manager is Windows only")
+def test_python_manager_never_installs():
+    """conftest.py's guard is on before a test starts py with LOCALAPPDATA moved."""
+    with open(os.environ["PYTHON_MANAGER_CONFIG"], encoding="utf-8") as f:
+        assert json.load(f)["automatic_install"] is False
+    assert os.environ["PYTHON_MANAGER_AUTOMATIC_INSTALL"] == "false"
+
+
 def _direct(argv, tmp_path):
     st = tmp_path / "state"
     cwd = tmp_path / "elsewhere"

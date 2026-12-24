@@ -23,6 +23,7 @@ drive.py prints them back.
 
 import importlib.util
 import io
+import json
 import os
 import re
 import shutil
@@ -51,6 +52,33 @@ GUARD = PLUGIN_P + "/scripts/guard.sh"
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "checks(*names): the bash runner's check names this test replaces")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _python_manager(tmp_path_factory):
+    """Windows: the Python install manager (py, the python alias) looks for its
+    Pythons below LOCALAPPDATA. Started by a test that moves it, it finds none
+    and may install one, changing the user's registry and shortcuts. This
+    config file points it at the real ones and switches automatic installs
+    off; the variable alone loses to a user's own config."""
+    if not IS_WIN:
+        yield
+        return
+    config = {"automatic_install": False}
+    try:
+        r = subprocess.run(["py", "list", "--only-managed", "--one", "-f=json"], stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=60)
+        prefix = json.loads(r.stdout.splitlines()[-1])["versions"][0]["prefix"]
+        if r.returncode == 0 and os.path.isdir(prefix):
+            config["install_dir"] = os.path.dirname(prefix)
+    except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError):
+        pass  # no install manager, or none of its Pythons
+    f = tmp_path_factory.mktemp("pymanager") / "pymanager.json"
+    f.write_text(json.dumps(config), encoding="utf-8")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("PYTHON_MANAGER_CONFIG", str(f))
+        mp.setenv("PYTHON_MANAGER_AUTOMATIC_INSTALL", "false")
+        yield
 
 
 @pytest.fixture(autouse=True)
