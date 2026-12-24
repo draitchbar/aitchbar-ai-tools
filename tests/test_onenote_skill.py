@@ -132,6 +132,14 @@ def test_skill_has_caller_section():
     assert b.index("## The reader's call") < b.index(scope) < b.index("**Stop**")
 
 
+def test_skill_has_callers_look_up_deferred_tools():
+    """A client may defer MCP tools behind its tool search, so a caller looks them up there before it concludes
+    that the session has none. The skill's own route stays the header's call line, with its Stop rule."""
+    para = next(ln for ln in body().split("\n") if ln.startswith("**MCP tools:**"))
+    assert "Deferred tools count as in the list" in para and "tool search" in para
+    assert para.index("tool search") < para.index("This skill's own route is the header's call line below.")
+
+
 README = PLUGIN / "README.md"
 SETUP = PLUGIN / "docs" / "setup.md"
 

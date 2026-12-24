@@ -163,6 +163,9 @@ key `onenote`, whose tools are the reader's read commands:
 |---|---|---|
 | `status`, `notebooks`, `sections`, `pages`, `recent`, `search`, `page`, `section-export`, `files` | `mcp__plugin_onenote_onenote__<tool>`, e.g. `mcp__plugin_onenote_onenote__section-export` | `onenote-<tool>`, e.g. `onenote-section-export` |
 
+- **Always listed in Copilot CLI:** `deferTools: "never"` is meant to keep the tools out of Copilot's tool search, which
+  otherwise hides MCP tools in sessions with many tools (not live-checked). Claude Code accepts the key and may load the
+  tools through its own tool search.
 - **Never sign-in:** there is no `signin` or `signout` tool. Sign in yourself in a terminal ([setup step 3](docs/setup.md#3-sign-in)).
 - **Inputs** are the command's options in snake_case: `id`, `section`, `notebook`, `top`, `query`, `out_dir`, `walk`,
   `no_attachments`, `no_images` (`true` adds the flag). An unknown key or a wrong type is refused.
