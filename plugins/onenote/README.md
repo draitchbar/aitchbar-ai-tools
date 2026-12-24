@@ -18,6 +18,8 @@ the reader only sends HTTP GET requests to `graph.microsoft.com`.
 | Copilot CLI, Linux | Live run passed 2026-12-13, and the [MCP tools](#mcp-tools)' own live run after it | Not claimed yet |
 | Copilot CLI, Windows | Not claimed yet: the live run is pending | Not claimed yet |
 
+Scripted live run ([docs/live-tests.md](../../docs/live-tests.md), signed out): Claude Code, Windows, passed 2026-12-24.
+
 All of it is also covered by automated tests against a fake Graph, on Linux and Windows in CI. Not yet verified
 live: sections with more than 100 pages, and byte-identity of `page.txt` with the earlier reader on real pages (the
 format is pinned by tests).
