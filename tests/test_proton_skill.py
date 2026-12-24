@@ -69,6 +69,16 @@ def test_skill_falls_back_to_mcp_without_a_call_line():
     assert "proton MCP tools" in hook.header_text(True, "C:/x/proton", (3, 12)).split("\n")[-1]
 
 
+def test_skill_looks_up_deferred_tools_before_stopping():
+    """A client may defer MCP tools behind its tool search, so the skill has the reader look them up there
+    before the rule that stops without them."""
+    body = SKILL.read_bytes().decode("utf-8")
+    para = next(ln for ln in body.split("\n") if ln.startswith("**MCP tools:**"))
+    assert "Deferred tools count as in the list" in para and "tool search" in para
+    rule = next(ln for ln in body.split("\n") if ln.startswith("- **No call line:**"))
+    assert body.index(para) < body.index(rule) and "If that lookup finds none, stop" in rule
+
+
 def test_readme_claims_match_the_live_runs():
     """The README's status rows (ADR 15): Claude Code on both OSes and Copilot CLI on Windows, through the MCP
     tools, are claimed from their live runs; Copilot CLI on Linux is not."""

@@ -133,7 +133,7 @@ def test_mcp_config():
     cfg = json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))
     assert list(cfg) == ["mcpServers"] and list(cfg["mcpServers"]) == ["proton"]
     s = cfg["mcpServers"]["proton"]
-    assert s == {"type": "stdio", "command": "uv", "tools": ["*"],
+    assert s == {"type": "stdio", "command": "uv", "tools": ["*"], "deferTools": "never",
                  "args": ["run", "--no-config", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/mcp_server.py"]}
 
 
