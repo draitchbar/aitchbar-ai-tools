@@ -203,6 +203,8 @@ class Cell:
                       "XDG_STATE_HOME", "XDG_CACHE_HOME"):
                 self.env[k] = str(self.home / "userhome")
             (self.home / "userhome").mkdir()
+            # py finds the machine's Pythons all the same (PY_ENV) and never installs one in the cell.
+            self.env.update(PY_ENV, PYTHON_MANAGER_AUTOMATIC_INSTALL="false")
         elif plugin == "onenote":
             # The home and the reader's state folder are disposable ones and no token comes from the environment,
             # so its `status` shows signed out and no real account is reachable (as for proton: if Copilot can't
@@ -216,6 +218,7 @@ class Cell:
             (self.home / "readerstate").mkdir()
             # uv in a cell uses the machine's own cache and Pythons (found before the home moved): no download.
             self.env.update(UV_ENV)
+            self.env.update(PY_ENV, PYTHON_MANAGER_AUTOMATIC_INSTALL="false")  # as for proton
             rc, out, err = run(["uv", "--version"], self.env, str(self.work), 60)
             self.log("uv --version", out + err)
             self.capture = install_capture(self.home, client, self.home / "home")
@@ -388,6 +391,8 @@ def main(argv=None):
         clone = scratch / ("onenote clone" if a.plugin == "onenote" else "clone")
         if a.plugin == "onenote":
             UV_ENV.update(uv_dirs(dict(os.environ), str(scratch)))
+        if a.plugin in ("onenote", "proton") and os.name == "nt":
+            PY_ENV.update(py_config(dict(os.environ), scratch))
         subprocess.run(["git", "clone", "-q", "--no-checkout", str(REPO), str(clone)], check=True)
         subprocess.run(["git", "-C", str(clone), "checkout", "-q", sha], check=True)
         for client, version in clients:
@@ -1179,6 +1184,7 @@ def mcp_name(client, server, tool):
 
 
 UV_ENV = {}  # UV_CACHE_DIR, UV_PYTHON_INSTALL_DIR: main fills it for onenote
+PY_ENV = {}  # PYTHON_MANAGER_CONFIG: main fills it for onenote and proton, on Windows
 NO_UV = "fail: no uv on PATH"
 M2_PROMPT = "Use the onenote MCP tool `status` once and report `signedIn`. Use no other tool."
 M3_WANT = {"id": "0-abc!1-x", "out_dir": "~/.cache/onenote-lt/out", "walk": "~/.cache/onenote-lt/walk.tsv"}
@@ -1214,6 +1220,18 @@ def uv_dirs(env, cwd):
         if rc == 0 and text.strip():
             out[var] = text.strip().splitlines()[-1]
     return out
+
+
+def py_config(env, folder):
+    """{PYTHON_MANAGER_CONFIG: a config file written in folder} that points the Python install manager at the
+    machine's Pythons, which it otherwise looks for below LOCALAPPDATA; {} without the manager or its Pythons."""
+    rc, text, _ = run(["py", "list", "--only-managed", "--one", "-f=prefix"], env, str(folder), 60)
+    prefix = text.strip().splitlines()[-1] if rc == 0 and text.strip() else ""
+    if not os.path.isdir(prefix):
+        return {}
+    f = Path(folder) / "pymanager.json"
+    f.write_text(json.dumps({"install_dir": os.path.dirname(prefix), "automatic_install": False}), encoding="utf-8")
+    return {"PYTHON_MANAGER_CONFIG": str(f)}
 
 
 def has_uv(cell):
