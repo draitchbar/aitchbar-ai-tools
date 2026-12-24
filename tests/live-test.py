@@ -203,7 +203,7 @@ class Cell:
                       "XDG_STATE_HOME", "XDG_CACHE_HOME"):
                 self.env[k] = str(self.home / "userhome")
             (self.home / "userhome").mkdir()
-            # py finds the machine's Pythons all the same (PY_ENV) and never installs one in the cell.
+            # py finds the machine's Pythons all the same (PY_ENV); its automatic installs are off.
             self.env.update(PY_ENV, PYTHON_MANAGER_AUTOMATIC_INSTALL="false")
         elif plugin == "onenote":
             # The home and the reader's state folder are disposable ones and no token comes from the environment,
@@ -1225,9 +1225,12 @@ def uv_dirs(env, cwd):
 def py_config(env, folder):
     """{PYTHON_MANAGER_CONFIG: a config file written in folder} that points the Python install manager at the
     machine's Pythons, which it otherwise looks for below LOCALAPPDATA; {} without the manager or its Pythons."""
-    rc, text, _ = run(["py", "list", "--only-managed", "--one", "-f=prefix"], env, str(folder), 60)
-    prefix = text.strip().splitlines()[-1] if rc == 0 and text.strip() else ""
-    if not os.path.isdir(prefix):
+    rc, text, _ = run(["py", "list", "--only-managed", "--one", "-f=json"], env, str(folder), 60)
+    try:  # JSON, which py writes in ASCII: a plain path may not be UTF-8
+        prefix = json.loads(text.strip().splitlines()[-1])["versions"][0]["prefix"]
+        if rc != 0 or not os.path.isdir(prefix):
+            return {}
+    except (ValueError, LookupError, TypeError):
         return {}
     f = Path(folder) / "pymanager.json"
     f.write_text(json.dumps({"install_dir": os.path.dirname(prefix), "automatic_install": False}), encoding="utf-8")
