@@ -904,6 +904,48 @@ def test_uv_dirs_without_uv(tmp_path):
     assert lt.uv_dirs({"PATH": str(tmp_path)}, str(tmp_path)) == {}
 
 
+@pytest.mark.parametrize("user", ["example", "Bjørn"])
+def test_py_config_points_at_the_installed_pythons(tmp_path, monkeypatch, user):
+    prefix = tmp_path / user / "Python" / "pythoncore-3.13-64"
+    prefix.mkdir(parents=True)
+    seen, listed = [], json.dumps({"versions": [{"prefix": str(prefix)}, {"prefix": "other"}]})  # ASCII, as py's
+    monkeypatch.setattr(lt, "run", lambda cmd, env, cwd, timeout=lt.TIMEOUT:
+                        seen.append((cmd, env)) or (0, "a notice\r\n%s\r\n" % listed, ""))
+    out = lt.py_config({"PATH": "p"}, tmp_path)
+    assert seen == [(["py", "list", "--only-managed", "--one", "-f=json"], {"PATH": "p"})]
+    assert list(out) == ["PYTHON_MANAGER_CONFIG"] and lt.inside(out["PYTHON_MANAGER_CONFIG"], tmp_path)
+    with open(out["PYTHON_MANAGER_CONFIG"], encoding="utf-8") as f:
+        assert json.load(f) == {"install_dir": str(prefix.parent), "automatic_install": False}
+
+
+@pytest.mark.parametrize("rc, text", [
+    (127, '{"versions": [{"prefix": "."}]}'), (1, '{"versions": [{"prefix": "."}]}'), (0, ""), (0, "Python 3.13\n"),
+    (0, '{"versions": []}'), (0, "[1]"), (0, '{"versions": [{"prefix": null}]}'),
+    (0, '{"versions": [{"prefix": "no such folder"}]}'),
+], ids=["no-py", "legacy-launcher", "empty", "not-json", "no-versions", "other-json", "no-prefix", "not-a-folder"])
+def test_py_config_without_the_install_manager(tmp_path, monkeypatch, rc, text):
+    monkeypatch.setattr(lt, "run", lambda cmd, env, cwd, timeout=lt.TIMEOUT: (rc, text, ""))
+    assert lt.py_config({}, tmp_path) == {} and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("plugin, folder", [("proton", "userhome"), ("onenote", "readerstate")])
+def test_cell_finds_the_installed_pythons_with_its_folders_moved(tmp_path, monkeypatch, plugin, folder):
+    """The Python install manager's py works in a cell, with automatic installs switched off; LOCALAPPDATA stays
+    the scratch folder, and proton's MCP prompts keep the user's own environment."""
+    for k in ("PYTHON_MANAGER_CONFIG", "PYTHON_MANAGER_AUTOMATIC_INSTALL"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(lt, "PY_ENV", {"PYTHON_MANAGER_CONFIG": "pymanager.json"})
+    monkeypatch.setattr(lt, "run", lambda cmd, env, cwd, timeout=lt.TIMEOUT: (0, "", ""))  # onenote: uv --version
+    cell = lt.Cell("claude", "current", "clone", tmp_path, plugin, "0" * 40, "main", tmp_path / "clone")
+    assert cell.env["PYTHON_MANAGER_CONFIG"] == "pymanager.json"
+    assert cell.env["PYTHON_MANAGER_AUTOMATIC_INSTALL"] == "false"
+    assert cell.env["LOCALAPPDATA"] == str(cell.home / folder)
+    if plugin == "proton":
+        assert not [k for k in cell.mcp_env if k.startswith("PYTHON_MANAGER_")]
+    else:
+        assert cell.mcp_env is cell.env
+
+
 class McpCell:
     """A cell whose MCP prompts replay made-up event logs, each with the captures its hook would have written."""
 
