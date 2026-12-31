@@ -1,6 +1,6 @@
 # Plan: plugin documentation in wiki-tools' style
 
-Status: waiting for the owner's approval. Deleted when done (`docs/adr.md`, 11).
+Status: approved by the owner 2026-12-31. Deleted when done (`docs/adr.md`, 11).
 
 **TL;DR**
 - Each reader gets a short README (what it is, quick start, use it) and one step-by-step setup guide, `docs/setup.md`. Reference and developer detail move to pages of their own.
