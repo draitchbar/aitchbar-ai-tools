@@ -37,16 +37,20 @@ Changes go through pull requests; never push to `main`. Each PR gets:
 
 ## Layout
 
+How the parts work together: [docs/architecture.md](docs/architecture.md).
+
 ```
 .claude-plugin/marketplace.json   marketplace manifest (read by both clients)
 plugins/<name>/                   one folder per plugin
   .claude-plugin/plugin.json
   skills/<skill>/SKILL.md
-  hooks/hooks.json                (proton) the plugin's guard hook
-  scripts/
+  hooks/hooks.json                (readers) the session header; proton's guard hook
+  .mcp.json                       (readers) the MCP server
+  scripts/                        (readers)
   README.md                       install and usage guide
 scripts/check-commit-emails.sh    the noreply email check (pre-push hook and CI)
 AGENTS.md                         rules for coding agents (CLAUDE.md imports it)
+docs/architecture.md              how the plugins are built, and the rules that must hold
 docs/adr.md                       the decisions that shape the repo, numbered
 docs/plans/                       plans for work not yet done
 .claude/skills/                   this repo's agent skills, for both clients: /fix-issues-ai, /implement-feature-ai
