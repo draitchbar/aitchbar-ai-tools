@@ -13,9 +13,10 @@ on:
 permissions:
   contents: read
 
-# One run at a time, in order, so an older text can't report last. Nothing is
-# cancelled (queue: max keeps every waiting run): a cancelled run could leave
-# the required check "cancelled" on a commit that a later run passed.
+# One run at a time, normally oldest first (GitHub doesn't promise the order), so
+# that an older text doesn't report last. Nothing is cancelled (queue: max keeps
+# every waiting run): a cancelled run could leave the required check "cancelled"
+# on a commit that a later run passed.
 concurrency:
   group: emails-${{ github.event.pull_request.number }}
   cancel-in-progress: false

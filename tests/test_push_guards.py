@@ -130,6 +130,18 @@ def test_message(run, er, hit, text):
     assert_text(emails(run, er, "-1", sha), "commit " + sha[:4], hit)
 
 
+@pytest.mark.checks("message/cut-character")
+def test_message_ends_in_a_cut_character(run, er):
+    """In a UTF-8 locale bash's read joins it with the record's NUL: the commit
+    was skipped. Written raw, as commit-tree would repair the bytes."""
+    r, shas = er
+    tree = subprocess.run(["git", "-C", r, "rev-parse", shas["g1"] + "^{tree}"], check=True, stdout=subprocess.PIPE).stdout.strip()
+    raw = b"tree %s\nauthor t <%s> 0 +0000\ncommitter t <%s> 0 +0000\n\nx\xe9" % (tree, BAD.encode(), OK.encode())
+    sha = subprocess.run(["git", "-C", r, "hash-object", "-t", "commit", "-w", "--stdin"], input=raw,
+                         check=True, stdout=subprocess.PIPE).stdout.decode().strip()
+    assert run(["bash", CHECK, "-1", sha], cwd=r, env={"LC_ALL": "C.UTF-8"}).rc == 1
+
+
 @pytest.mark.checks("text/all-rules")
 def test_text_all_rules(run):
     text = "x@example.com y@example.com\nClaude-Session: %s\n" % SESSION

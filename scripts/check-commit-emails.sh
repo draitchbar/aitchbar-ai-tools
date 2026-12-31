@@ -16,6 +16,7 @@
 # Two git calls however many commits, and the checks in bash itself: every
 # process costs a fork, which is slow under Git Bash on Windows.
 
+export LC_ALL=C  # bytes: a cut-off UTF-8 character would swallow a record's NUL
 allowed='^(([0-9]+\+)?[A-Za-z0-9-]+@users\.noreply\.github\.com|noreply@(anthropic|github)\.com)$'
 email='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
 # Only at the start of a line, and only a link with an id: prose may name the rule.
