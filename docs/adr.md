@@ -5,13 +5,13 @@ The decisions that shape this repo, numbered. An entry is never renumbered or de
 Each entry: the decision, why, the alternatives turned down, and what it costs.
 
 ## 1. A plugin marketplace, installed from GitHub or a local clone
-*2026-11-07; last changed 2026-12-17.*
+*2026-11-07; last changed 2026-12-31.*
 
 **Decision.** The repo is a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`), one folder per plugin under `plugins/`. Every plugin must work installed either way, in both clients (13):
 - **from GitHub:** it then runs from the client's own copy;
 - **from a local clone.**
 
-A plugin never assumes where it is installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, scripts relative to themselves, and a reader skill through the session header (13). A plugin with MCP tools ships **one** `.mcp.json` at its root, which both clients read, with the plugin root in `args`, never in `command`. A plugin's README gives both routes.
+A plugin never assumes where it is installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, scripts relative to themselves, and a reader skill through the session header (13). A plugin with MCP tools ships **one** `.mcp.json` at its root, which both clients read, with the plugin root in `args`, never in `command`. READMEs give the GitHub route, `CONTRIBUTING.md` the clone's.
 
 **Why.** GitHub is the usual route. A clone lets a change be tried before it is merged, and wikis need it today: wiki-tools' guard refuses every command that names `.claude/plugins/`, where a GitHub install runs.
 
@@ -180,11 +180,11 @@ Live checks run through the readers on the owner's real accounts. The owner is n
 **Cost.** The skills name this repo's commands and files, so a change to CI, a plugin's layout or a safeguard may need a matching change in `agent-pr-flow.md`.
 
 ## 13. Copilot CLI is a target alongside Claude Code
-*2026-12-04; last changed 2026-12-16.*
+*2026-12-04; last changed 2026-12-31.*
 
 **Decision.** Plugins are written for Claude Code and GitHub Copilot CLI from one folder:
 - **Hooks** have a `powershell` line next to the `command` line and read both clients' tool names and fields. A guard denies with a JSON decision and fails closed with exit 2. No hook answers `allow`; Copilot asks per call.
-- **Reader skills** get their call line from the plugin's SessionStart header: one JSON object with the same text under both clients' keys and a call line per shell. Without a line they stop. Skill bodies don't name `${CLAUDE_PLUGIN_ROOT}`.
+- **Reader skills** get their call line from the plugin's SessionStart header: one JSON object with the same text under both clients' keys and a call line per shell. Without a line they use the MCP tools, where the skill says so, or stop. Skill bodies don't name `${CLAUDE_PLUGIN_ROOT}`.
 - **Without skill or header** a reader stays callable as `<py> -I -S -X utf8 <reader>.py` or through its launcher, as wiki-tools does (5).
 - **MCP:** a plugin's one server offers only the read commands, never sign-in. A caller that binds the reader uses those tools, not a script path; the header is for sessions without them.
 - **PowerShell 7.3 or later** with default argument passing is Copilot's baseline on Windows.
