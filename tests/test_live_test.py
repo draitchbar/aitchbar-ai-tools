@@ -1357,6 +1357,8 @@ class ProtonCell:
 
 @pytest.fixture
 def remote(monkeypatch):
+    # A made-up user name: a real one that stands in the payload (root, in its argument name) is redacted as a leak.
+    monkeypatch.setattr(lt, "user_names", lambda: {"Username"})
     monkeypatch.setitem(lt.PROTON_ARGS, "list_path", LIST_PATH)
     monkeypatch.setitem(lt.PROTON_ARGS, "walk_root", "/my-files/big")
 
