@@ -1,0 +1,53 @@
+name: Emails
+
+# The pre-push hook's check (scripts/check-commit-emails.sh), for pushes that
+# skipped the hook, and the same rule for the pull request's title and
+# description, which become the squash commit on main. A workflow of its own, so
+# that an edited description is checked without rerunning the test suite.
+# Re-running an old run checks the old text: edit the description instead.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+# One run at a time, in order, so an older text can't report last. Nothing is
+# cancelled (queue: max keeps every waiting run): a cancelled run could leave
+# the required check "cancelled" on a commit that a later run passed.
+concurrency:
+  group: emails-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  emails:
+    # Stable name: the main ruleset requires this check by name.
+    name: emails
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Commit emails are noreply, no session links
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/check-commit-emails.sh "$BASE..$HEAD"
+      - name: Title and description too
+        if: ${{ !cancelled() }}  # report both at once
+        # Read from the event file: GitHub prints env: values in the public log.
+        shell: bash  # with pipefail, so a failed read fails the job
+        run: |
+          rc=0
+          for field in title body; do
+            python3 -c '
+          import json, os, sys
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+              text = json.load(f)["pull_request"][sys.argv[1]]
+          sys.stdout.buffer.write((text or "").encode("utf-8"))  # an empty body is null
+          ' "$field" | bash scripts/check-commit-emails.sh --text "pull request $field" || rc=1
+          done
+          exit "$rc"
