@@ -11,9 +11,9 @@ Each entry: the decision, why, the alternatives turned down, and what it costs.
 - **from GitHub:** it then runs from the client's own copy;
 - **from a local clone.**
 
-A plugin never assumes where it is installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, scripts relative to themselves, and a reader skill through the session header (13). A plugin with MCP tools ships **one** `.mcp.json` at its root, which both clients read, with the plugin root in `args`, never in `command`. READMEs give the GitHub route, `CONTRIBUTING.md` the clone's.
+A plugin never assumes where it is installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, scripts relative to themselves, and a reader skill through the session header (13). A plugin with MCP tools ships **one** `.mcp.json` at its root, which both clients read, with the plugin root in `args`, never in `command`. A plugin's README gives both routes.
 
-**Why.** GitHub is the usual route. A clone lets a change be tried before it is merged, and wikis need it: wiki-tools' guard refuses every command that names `.claude/plugins/`, where a GitHub install runs.
+**Why.** GitHub is the usual route. A clone lets a change be tried before it is merged, and wikis need it today: wiki-tools' guard refuses every command that names `.claude/plugins/`, where a GitHub install runs.
 
 **Turned down.**
 - One route only: clone-only makes GitHub installs second-class, GitHub-only breaks callers that use a clone.
@@ -22,7 +22,7 @@ A plugin never assumes where it is installed. Hooks find its files through `${CL
 
 **Cost.**
 - The live run tests one route per client (15); CI tests neither.
-- A permission rule with a clone's absolute path doesn't match a GitHub install, so a README that gives such a rule covers both routes.
+- A permission rule with a clone's absolute path doesn't match a GitHub install, so a README that gives such a rule gives one for each route.
 - That Copilot reads `.mcp.json` and expands `${CLAUDE_PLUGIN_ROOT}` in it is live-checked, not documented: an update could break it, and the live run would show it.
 
 ## 2. Each plugin stands alone
@@ -47,7 +47,7 @@ A plugin never assumes where it is installed. Hooks find its files through `${CL
 
 **Why.** One clone serves both OSes. A cached interpreter path would be an unguarded file deciding what a pre-approved command runs. `uv` has one name on both OSes and finds a Python; `--no-config` ignores a nearby `uv.toml` or `pyproject.toml`.
 
-**Turned down.** PowerShell readers (6). A plugin `bin/` command: a bare name can be shadowed on `PATH`. A version gate in each reader. For the server: `python3` or `py -3` (no name fits both OSes), the launcher (it needs bash), the `mcp` SDK (a dependency).
+**Turned down.** PowerShell readers (6). A plugin `bin/` command: a bare name can be shadowed on `PATH`. A version gate in each reader: no write risk. For the server: `python3` or `py -3` (no name fits both OSes), the launcher (it needs bash), the `mcp` SDK (a dependency).
 
 **Cost.** CI runs only the latest Python, so nothing checks 3.9. A launcher start takes 0.1–0.3 s on Windows. The MCP tools need uv, whose first start may download a Python, and the server runs without `-I`.
 
@@ -79,14 +79,14 @@ A change that weakens any of these says so in its commit message. A repo whose o
 
 **How it changes:**
 - Within one version it only grows: new commands or fields. Renaming, removing or changing the meaning of anything is a new version.
-- A new version replaces the old one in the same pull request, with a **migration path for the repos that rely on it**, there and in the reader's README: what a caller changes, and how it can tell which version it has. That is an `"interface": N` field in `status`, added with a reader's first new version.
-- A golden file changes only with the interface, and is never regenerated to make a test pass.
+- A new version replaces the old one in the same pull request, with a **migration path for the repos that rely on it**, there and in the reader's README: what a caller changes, and how it can tell which version it has. That is an `"interface": N` field in `status`, from a reader's first new version.
+- A golden file (`mcp-tools.json` and `walk-rows.tsv` too) changes only with the interface, and is never regenerated to make a test pass.
 
 **Why.** A reader is useful to any repo, and callers can rely on it without coordinating every change.
 
 **Turned down.** A reader that reads a caller's own config: stronger, since a session can't choose its scope, but coupled to that caller; leaving out a root is a scope slip, not a write. MCP results of their own shape: a second interface to keep in step. A sign-in tool: sign-in stays in the user's own terminal.
 
-**Cost.** A change costs a design pass and a migration path, and callers have to make their side of it.
+**Cost.** A change costs a design pass and a migration path, and callers make their side.
 
 ## 6. OneNote: one reader in Python
 *2026-11-29; last changed 2026-12-14.*
@@ -184,8 +184,8 @@ Live checks run through the readers on the owner's real accounts. The owner is n
 
 **Decision.** Plugins are written for Claude Code and GitHub Copilot CLI from one folder:
 - **Hooks** have a `powershell` line next to the `command` line and read both clients' tool names and fields. A guard denies with a JSON decision and fails closed with exit 2. No hook answers `allow`; Copilot asks per call.
-- **Reader skills** get their call line from the plugin's SessionStart header: one JSON object with the same text under both clients' keys and a call line per shell. Without a line they stop, or use the MCP tools. Skill bodies don't name `${CLAUDE_PLUGIN_ROOT}`.
-- **Without skill or header** a reader stays callable by its path (3), as wiki-tools does.
+- **Reader skills** get their call line from the plugin's SessionStart header: one JSON object with the same text under both clients' keys and a call line per shell. Without a line they stop. Skill bodies don't name `${CLAUDE_PLUGIN_ROOT}`.
+- **Without skill or header** a reader stays callable as `<py> -I -S -X utf8 <reader>.py` or through its launcher, as wiki-tools does (5).
 - **MCP:** a plugin's one server offers only the read commands, never sign-in. A caller that binds the reader uses those tools, not a script path; the header is for sessions without them.
 - **PowerShell 7.3 or later** with default argument passing is Copilot's baseline on Windows.
 
@@ -232,9 +232,9 @@ The conventions are shared as documentation and tests, not code (2).
 ## 16. Long calls in an MCP server: cancel, progress and ping
 *2026-12-19.*
 
-**Decision.** A plugin's MCP server with calls that can run long (a walk) supports:
+**Decision.** A plugin's MCP server with calls that can run long (a walk, an export) must support:
 - **Cancel:** `notifications/cancelled` stops the call it names, running or waiting, without an answer. The end of stdin and SIGTERM do that to every call. A server that renews a token itself (`onenote`) never stops between redeeming the old one and saving the new one. On Windows only the end of stdin is a clean stop.
-- **Progress:** a long call made of steps it can count (`proton`'s `changed`, `onenote`'s `section-export`) sends `notifications/progress`, at most one a second, to a client that gave a `progressToken`. The result is the same without.
+- **Progress:** a long call made of steps it can count (`proton`'s `changed`, `onenote`'s `section-export`) sends `notifications/progress`, at most about one a second, to a client that gave a `progressToken`. The result is the same without.
 - **Ping:** everything that isn't a tool call is answered at once, also while a call runs.
 
 **Why.** A server that handles one message at a time keeps working on a call its client gave up on, and later calls wait behind it. Both clients cancel a call that passes their time limit; with progress, Copilot CLI lets it finish.
@@ -244,7 +244,7 @@ The conventions are shared as documentation and tests, not code (2).
 - MCP tasks or jobs to poll: new state for what the clients already handle.
 - Parallel tool calls: `onenote`'s server captures output process-wide, and one at a time is simpler to stop.
 
-**Cost.** Threads and signal handling in each server, each fix made twice (2). `onenote`'s stop waits for a request under way; `proton` kills its CLI processes. A script must keep stdin open until it has the answers.
+**Cost.** Threads and signal handling in each server, fixes made twice (2). `onenote`'s stop waits for a request under way; `proton` kills its CLI processes. A script must keep stdin open until it has the answers.
 
 ## 17. Engineering principles, checked by machine first
 *2026-12-30.*
