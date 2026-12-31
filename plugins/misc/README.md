@@ -45,4 +45,4 @@ In the spirit of Matt Pocock's "Be extremely concise. Sacrifice grammar for the 
 
 ## What was tested
 
-Claude Code and GitHub Copilot CLI, on Windows and Linux, installed from GitHub or from a clone ([docs/live-tests.md](../../docs/live-tests.md)).
+Claude Code and GitHub Copilot CLI, on Windows and Linux, installed from GitHub or from a clone (Copilot CLI 1.0.117 and 1.0.121: [docs/live-tests.md](../../docs/live-tests.md)).

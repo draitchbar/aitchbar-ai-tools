@@ -90,12 +90,12 @@ Whoever fixes an issue gets the brief in `agent-pr-flow.md`, "The brief", writte
 Before you pass a report on, read the pull request's diff yourself (`agent-pr-flow.md`, after "The brief").
 
 ## 5. Follow each pull request
-As in `agent-pr-flow.md`, "Following a pull request", each through the issue's subagent or yourself on its branch. Each fix's review (the Claude review on the pull request aside) runs as "Models" says: stronger than the fix's model.
+As in `agent-pr-flow.md`, "Following a pull request", each through the issue's subagent or yourself on its branch. Each fix's review (the Claude review on the pull request aside) runs on the model "Models" gives.
 - A fix that grows past the issue, two failed attempts, or two failed approaches: stop on that pull request and tell the user what blocks it. If the fix turned out to need a plan (the signs above), say so and propose the `needs-plan` label; don't close the pull request yourself.
 
 ## 6. Hand over
 When every pull request is ready, or blocked and reported, stop following and tell the user:
-- a table: issue, outcome (the pull request, closed as won't fix, or labelled `needs-plan` and still open), the model that fixed it, state;
+- a table: issue, outcome (the pull request, closed as won't fix, or labelled `needs-plan` and still open), the model that fixed it (and any unavailable model it replaced), state;
 - per pull request, what to look at before merging: open choices you decided, steps beyond the issue's text, behaviour that changes, an interface change and its migration path, wording you are unsure of;
 - what wasn't checked (a tool missing locally, a live check that needs the user).
 

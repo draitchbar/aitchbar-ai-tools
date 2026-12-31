@@ -2,10 +2,20 @@ name: CI
 
 on:
   pull_request:
+  # The ruleset lets a pull request merge without being up to date with main,
+  # so main is tested as merged.
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels its older run. Other runs group by
+# commit, so runs on main never cancel each other or a pull request's.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -22,20 +32,6 @@ jobs:
       - name: shellcheck
         run: shellcheck $(git ls-files '*.sh') tests/proton/fake-proton-drive .githooks/pre-push
 
-  emails:
-    # The pre-push hook's email check, for pushes that skipped the hook.
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Commit emails are noreply
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: bash scripts/check-commit-emails.sh "$BASE..$HEAD"
-
   test:
     # Stable name: the main ruleset requires these checks by name.
     name: test (${{ matrix.os }})
@@ -48,13 +44,16 @@ jobs:
           - os: windows-latest
             python: "3.x"  # Git Bash
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10  # a last stop for a hung test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
           check-latest: true
-      - run: python -m pip install pytest==8.4.2  # pinned; bump deliberately
+      # pinned; bump deliberately (docs/tests.md too: tests/test_dev_tools.py)
+      - run: python -m pip install pytest==8.4.2 pytest-xdist==3.8.0
       - name: Test suite
         # The slowest tests per OS in the log, to keep the suite fast on Windows.
-        run: python -m pytest tests --durations=25
+        # One worker per core; a file's tests stay on one, for its shared fixtures.
+        run: python -m pytest tests -n auto --dist loadfile --durations=25

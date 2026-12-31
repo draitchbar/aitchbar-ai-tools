@@ -70,6 +70,7 @@ Then restart the client.
 |---|---|
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Who can contribute, the workflow, loading the plugins from a clone |
 | [AGENTS.md](AGENTS.md) | The rules for changing the code |
+| [docs/architecture.md](docs/architecture.md) | How the plugins are built, and the rules that must hold |
 | [docs/tests.md](docs/tests.md), [docs/live-tests.md](docs/live-tests.md) | Running the tests, and the live runs behind each claim |
 | [docs/adr.md](docs/adr.md) | The decisions that shape the repo |
 
@@ -85,8 +86,9 @@ plugins/<name>/                   one folder per plugin
   skills/<skill>/SKILL.md
   hooks/hooks.json                (readers) session header; proton's guard
   scripts/
-scripts/check-commit-emails.sh    the noreply email check (pre-push hook and CI)
+scripts/check-commit-emails.sh    refuses personal emails and Claude session links (pre-push hook and CI)
 AGENTS.md                         rules for coding agents (CLAUDE.md imports it)
+docs/architecture.md              how the plugins are built, and the rules that must hold
 docs/adr.md                       the decisions that shape the repo, numbered
 docs/plans/                       plans for work not yet done
 .claude/skills/                   this repo's agent skills, for both clients: /fix-issues-ai, /implement-feature-ai

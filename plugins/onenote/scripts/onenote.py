@@ -356,7 +356,7 @@ class Config:
         return "%s/%s/oauth2/v2.0" % (LOGIN, self.tenant)
 
 
-def read_config():
+def read_config():  # noqa: C901 (docs/adr.md, 17)
     p = config_path()
     cfg = {}
     if os.path.exists(p):
@@ -702,7 +702,7 @@ class Graph:
         self._mem_token = resp["access_token"]
         self._mem_expires = time.time() + max(life - 120, life // 2)
 
-    def get(self, url, out_file=None):
+    def get(self, url, out_file=None):  # noqa: C901, PLR0912, PLR0915 (docs/adr.md, 17)
         """GET a Graph URL (absolute, or relative to v1.0): its JSON, or with
         OUT_FILE the body saved there (returns the byte count)."""
         if not re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", url):
@@ -1008,7 +1008,7 @@ def decode(s):
     return net_html_decode(s) if s else s
 
 
-def save_page_files(g, html_text, files_dir, attachments, images):
+def save_page_files(g, html_text, files_dir, attachments, images):  # noqa: C901 (docs/adr.md, 17)
     """Downloads the page's attachments and/or images, fresh, into an emptied
     files folder (left alone when neither is wanted). Returns the file list and
     the links to rewrite to local files."""
@@ -1079,7 +1079,7 @@ def page_meta(g, page_id):
     return g.get("me/onenote/pages/%s" % page_id + query([("$select", PAGE_SELECT + ",links"), ("$expand", PAGE_EXPAND)]))
 
 
-def export_page(g, page_id, base_dir, known=None, sec=None, attachments=True, images=True, files_only=False):
+def export_page(g, page_id, base_dir, known=None, sec=None, attachments=True, images=True, files_only=False):  # noqa: PLR0913 (docs/adr.md, 17)
     """Fetches a page fresh into <base_dir>/<title>_<id>/: page.txt, page.html,
     files/, metadata.json. files_only: only (re)download files/."""
     check_id(page_id, "page")
@@ -1180,7 +1180,7 @@ def open_browser(url):
         pass
 
 
-def browser_signin(cfg, timeout):
+def browser_signin(cfg, timeout):  # noqa: C901 (docs/adr.md, 17)
     """Authorization code with PKCE (S256) through a one-request listener on
     http://localhost:<free port>/. The verifier and state stay in memory."""
     verifier = b64url(secrets.token_bytes(32))
@@ -1191,7 +1191,7 @@ def browser_signin(cfg, timeout):
     class Handler(http.server.BaseHTTPRequestHandler):
         timeout = 10
 
-        def do_GET(self):  # noqa: N802 - http.server's name
+        def do_GET(self):  # http.server's name
             u = urllib.parse.urlsplit(self.path)
             q = dict(urllib.parse.parse_qsl(u.query, keep_blank_values=True))
             if result or u.path != "/" or not any(k in q for k in ("code", "error", "state")):

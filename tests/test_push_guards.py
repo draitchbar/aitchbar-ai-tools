@@ -83,6 +83,87 @@ def test_emails_message_count(run, er):
     assert r.rc == 1 and "an email in the message (2)" in err and "1 finding(s)" in err, err
 
 
+# The text rule, for a pull request's text and a commit message alike. Made-up
+# ids; the marker "example" stands in every text that must not be shown.
+SESSION = "https://claude.ai/code/session_example"
+TEXTS = [
+    ("clean", None, "good\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n"),
+    ("empty-body", None, "good\n"),
+    ("bad-email", "an email in the message (1)", "good\n\nask someone@example.com\n"),
+    ("trailer", "a Claude-Session: line", "good\n\nClaude-Session: example\n"),
+    ("trailer-first-line", "a Claude-Session: line", "Claude-Session: example\n"),
+    ("trailer-case", "a Claude-Session: line", "good\n\nclaude-session: example\n"),
+    ("link", "a link to a Claude session", "good\n\nmade in [a session](%s).\n" % SESSION),
+    ("link-case", "a link to a Claude session", "good\n\n%s\n" % SESSION.replace("claude.ai", "Claude.AI")),
+    ("prose", None, "good\n\nno `Claude-Session:` trailers, no Claude-Session: lines,\n"
+                    "no links (`claude.ai/code/session_…`, claude.ai/code/session_<id>)\n"),
+]
+
+
+def text_cases(kind):
+    return [case("%s/%s%s" % (kind, name, tag), hit, text.replace("\n", eol))
+            for name, hit, text in TEXTS for tag, eol in (("", "\n"), ("-crlf", "\r\n"))]
+
+
+def assert_text(r, name, hit):
+    err = r.err.decode()
+    assert r.rc == (1 if hit else 0), err
+    if hit:
+        assert name in err and hit in err and "1 finding(s)" in err, err
+        assert "example" not in err
+    else:
+        assert err == ""
+
+
+@pytest.mark.parametrize("hit,text", text_cases("text"))
+def test_text(run, hit, text):
+    assert_text(run(["bash", CHECK, "--text", "the label"], input=text), "the label", hit)
+
+
+@pytest.mark.parametrize("hit,text", text_cases("message"))
+def test_message(run, er, hit, text):
+    r, shas = er
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL=OK, GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL=OK)
+    sha = subprocess.run(["git", "-C", r, "commit-tree", shas["g1"] + "^{tree}"], input=text.encode("utf-8"),
+                         check=True, env=env, stdout=subprocess.PIPE).stdout.decode().strip()
+    assert_text(emails(run, er, "-1", sha), "commit " + sha[:4], hit)
+
+
+@pytest.mark.checks("message/cut-character")
+def test_message_ends_in_a_cut_character(run, er):
+    """In a UTF-8 locale bash's read joins it with the record's NUL: the commit
+    was skipped. Written raw, as commit-tree would repair the bytes."""
+    r, shas = er
+    tree = subprocess.run(["git", "-C", r, "rev-parse", shas["g1"] + "^{tree}"], check=True, stdout=subprocess.PIPE).stdout.strip()
+    raw = b"tree %s\nauthor t <%s> 0 +0000\ncommitter t <%s> 0 +0000\n\nx\xe9" % (tree, BAD.encode(), OK.encode())
+    sha = subprocess.run(["git", "-C", r, "hash-object", "-t", "commit", "-w", "--stdin"], input=raw,
+                         check=True, stdout=subprocess.PIPE).stdout.decode().strip()
+    assert run(["bash", CHECK, "-1", sha], cwd=r, env={"LC_ALL": "C.UTF-8"}).rc == 1
+
+
+@pytest.mark.checks("text/all-rules")
+def test_text_all_rules(run):
+    text = "x@example.com y@example.com\nClaude-Session: %s\n" % SESSION
+    r = run(["bash", CHECK, "--text", "the label"], input=text)
+    err = r.err.decode()
+    assert r.rc == 1 and "(2)" in err and "3 finding(s)" in err and "example" not in err, err
+
+
+@pytest.mark.parametrize("args", [
+    case("text/no-label", ["--text"]),
+    case("text/empty-label", ["--text", ""]),
+    case("text/extra-argument", ["--text", "a", "b"]),
+])
+def test_text_usage(run, args):
+    assert run(["bash", CHECK] + args, input="good").rc == 2
+
+
+@pytest.mark.checks("text/closed-stdin")
+def test_text_closed_stdin(run):
+    assert run(["bash", "-c", 'bash "$1" --text x <&-', "_", CHECK]).rc == 2
+
+
 def prepush(run, er, refs, remote="origin"):
     """git's argv (remote name, URL) and ref lines on stdin, in the scratch repo."""
     r, shas = er

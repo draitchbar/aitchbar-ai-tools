@@ -38,6 +38,8 @@ key `proton`, whose tools are the reader's read commands:
 - **Long calls:** `changed` walks every folder and can take minutes; a client may time out a long MCP call. Use smaller roots. `changed` reports its progress (folders walked and waiting) to a client that asks for it; Copilot CLI then doesn't time the call out while the walk goes on, Claude Code still does at its own limit (checked 2026-12-19 on Linux with a test server, Copilot CLI 1.0.121 and Claude Code 2.1.353). The server runs one call at a time. A call the client cancels (`notifications/cancelled`) is stopped, its CLI processes too, so the next call needn't wait for it, and closing the server stops every call; a client that gives up without saying so leaves the walk running.
 - **Approval:** Copilot CLI asks before it uses an MCP tool, unless the tool is allowed (not live-checked).
 
+Tested live: the MCP checks in [docs/live-tests.md](../../../docs/live-tests.md) passed on Linux (Claude Code 2.1.348, Copilot CLI 1.0.117 and 1.0.128) and on Windows (Claude Code 2.1.350, Copilot CLI 1.0.128, from two runs of the same plugin files), on both install routes. Which clients are claimed on which OS: [README](../README.md#what-was-tested).
+
 Callers that bind the reader use these tools, not a script path. A repository that guards every command naming `.claude/plugins/`, where an installed plugin runs, can't run the shell route from the installed copy; there, load the plugin from a clone ([CONTRIBUTING.md](../../../CONTRIBUTING.md#loading-plugins-from-a-clone)).
 
 ## The hook

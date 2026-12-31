@@ -16,7 +16,7 @@ import pytest
 from conftest import IS_WIN, REPO, posix
 
 sys.path.insert(0, str(REPO / "tests" / "onenote"))
-from fake_graph import FakeGraph  # noqa: E402
+from fake_graph import FakeGraph
 
 PLUGIN = REPO / "plugins" / "onenote"
 SCRIPTS = PLUGIN / "scripts"
@@ -235,6 +235,20 @@ def test_always_fresh(signed_in, cli, tmp_path):
 
 
 # --- files: resources only from Graph ---------------------------------------------------
+
+@pytest.mark.parametrize("path,ok", [
+    ("me/onenote/resources/1-abc!2/$value", True),
+    ("sites/x/onenote/resources/1-abc/content", True),
+    ("me/messages/x/$value", False),
+    ("me/drive/items/x/content", False),
+    ("me/onenote/pages/x/content", False),
+    ("me/onenote/resources/1-abc", False),
+    ("me/onenote/resources/1-abc/$value?x=1", False),
+])
+def test_resource_links(path, ok):
+    """On Graph too, only a OneNote resource link is downloaded: a page can hold any link."""
+    assert bool(on.RESOURCE_RE.match("https://graph.microsoft.com/v1.0/" + path)) is ok
+
 
 def test_files(signed_in, cli, tmp_path):
     out = tmp_path / "out"
