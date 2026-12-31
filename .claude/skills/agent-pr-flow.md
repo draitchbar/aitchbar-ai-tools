@@ -22,7 +22,7 @@ The user wants the run autonomous. Ask a question only when both hold; decide ev
 - **The ADR:** adding an entry to `docs/adr.md`, changing one, or marking one superseded. An entry is written only after the user's yes.
 - **A large increase in maintenance cost or complexity:** a new mechanism (a hook, launcher, cache, background process or config file); a helper shared between scripts, or a new interface between them; options or flags callers must choose between; a plugin's code growing by more than about 150 lines net, tests excluded (a change that shrinks it is the opposite of this); or code out of proportion to the need. Give the estimate and a leaner alternative.
 - **A reader's interface** changed other than by an addition: a new interface version (`docs/adr.md`, 5). It replaces the old one, which is not kept, and comes with a migration path for the repos that rely on it: what a caller changes, and how it can tell which version it has (an `"interface": N` field in the reader's `status`, added with the reader's first new version). Name no particular caller.
-- **A golden file** (`tests/proton/interface.golden`, `tests/onenote/*.golden`, `tests/proton/mcp-tools.json` and `tests/onenote/mcp-tools.json`): changed only with such an interface change, never regenerated to make a test pass.
+- **A golden file** (`tests/proton/interface.golden`, `tests/onenote/*.golden`, `tests/onenote/walk-rows.tsv`, `tests/proton/mcp-tools.json` and `tests/onenote/mcp-tools.json`): changed only with such an interface change, never regenerated to make a test pass.
 
 Ask one question at a time, with your recommended answer worded so "yes" accepts it, and only the context needed to answer.
 
@@ -37,7 +37,7 @@ No model is named here: models change, and the session may run any of them. Ever
   Between two kinds, take the stronger model: a failed attempt costs more than the model does.
 - **Reviews** (a design, a plan, a task, the whole build): on a **stronger model than the work under review**, at most the strongest. When both are the strongest: with fresh context, and on another model family where there is one.
 - **Research, design and plan drafting, triage:** your own model.
-- **A retry** after a failed attempt: the next stronger model.
+- **A retry** after a failed attempt: the next stronger model; with none available, stop and tell the user.
 - **A model that is unavailable** is replaced at once by the next most capable one; don't wait for it. The hand-over says so.
 
 **Claude Code:** your own model is a subagent with no `model` override; a smaller or stronger one is a `model` the session offers. **Copilot CLI:** a skill can't set a subagent's model. Say in the brief what it needs, and before a step that needs a stronger model than the session runs, say so, so the user can switch (`/model`). For reviews use rubber duck (`/rubber-duck`), which picks a different model family; you may invoke it only when "Proactive invocation" is on in `/subagents`, otherwise ask the user to run `/rubber-duck <prompt>` with your prompt.

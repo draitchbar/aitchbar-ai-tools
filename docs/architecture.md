@@ -24,6 +24,7 @@ flowchart LR
   header["SessionStart hook"] -->|"session header: the call line"| skill["Skill"]
   skill -->|"bash"| launcher["Launcher (.sh)"]
   skill -->|"PowerShell, onenote only"| reader["Reader (.py)"]
+  skill -->|"proton, without a call line"| tool
   launcher --> reader
   tool["MCP tool"] -->|"stdio"| server["MCP server"]
   server -->|"same process"| reader
@@ -82,14 +83,16 @@ Tests are in `tests/`, and CI runs them on Linux and Windows. "Review only": no 
 | Rule | Checked by |
 |---|---|
 | `proton` passes only read operations to the CLI (4) | `test_drive.py`: `test_refuse_write_ops`; the list of commands: `test_proton_mcp.py`: `test_tools_list_pinned` |
-| `proton` reads only below the given roots and downloads only below the cache folder | `test_drive.py`: `test_refuse_exit`, `test_refuse_to`, `test_refuse_symlink` |
-| `onenote` sends Graph only GET requests, and its token to no other host | `test_onenote.py`: `test_only_get_to_graph_and_post_to_login`, `test_graph_refuses_other_hosts`, `test_redirect_off_graph_not_followed` |
-| `onenote` downloads only from OneNote resource links | `test_onenote.py`: `test_files` |
+| `proton` reads only below the given roots (`download`: only when `--base` is given) and downloads only below the cache folder | `test_drive.py`: `test_refuse_exit`, `test_refuse_to`, `test_refuse_symlink` |
+| `onenote` sends Graph only GET requests, and its access token to no other host | `test_onenote.py`: `test_only_get_to_graph_and_post_to_login`, `test_graph_refuses_other_hosts`, `test_redirect_off_graph_not_followed` |
+| `onenote` downloads only from OneNote resource links | `test_onenote.py`: `test_resource_links`, `test_files` |
+| `onenote`'s MCP tools write only below `out_root` | `test_onenote_mcp.py`: `test_out_dir_outside_root_refused`, `test_walk_outside_refused` |
+| No `onenote` token is shown, but by `export-refresh`, which refuses inside a client; the token file is protected (6) | `test_onenote_refresh.py`: `test_token_never_shown`, `test_export_refused_inside_a_client`; `test_onenote.py`: `test_token_file_protection` |
 | `onenote` uses no token with more than `Notes.Read` | `test_onenote.py`: `test_signin_refuses_extra_scopes`, `test_stored_token_scope_checked_again`, `test_env_token_refused`; `test_onenote_refresh.py`: `test_write_scope_refused` |
 | The agent doesn't run the `proton-drive` CLI itself, but for its version and help | the PreToolUse hook; `test_proton_hook.py`: `test_guard_kept`, `test_spellings_denied` |
-| The guard fails closed, and no hook answers `allow` | `test_proton_e2e.py`: `test_failure_blocks`, `test_bad_stdout_blocks`, `test_hooks_json`; `test_onenote_header.py`: `test_hooks_json` |
+| The guard fails closed, but for a timeout in Copilot CLI (13), and no hook answers `allow` | `test_proton_e2e.py`: `test_failure_blocks`, `test_bad_stdout_blocks`, `test_hooks_json`; `test_onenote_header.py`: `test_hooks_json` |
 | No MCP tool signs in | `test_onenote_mcp.py`, `test_proton_mcp.py`: `test_tools_list_pinned` |
-| The interface doesn't change unnoticed (5) | the golden files: `test_contract.py`: `test_golden`; `test_onenote.py`: `test_text_golden`; `test_onenote_walk.py`: `test_normalisation_pinned`, `test_rows_pinned`; `test_tools_list_pinned` in both MCP tests |
+| The interface doesn't change unnoticed (5) | the golden files and tests: `test_contract.py`: `test_golden`; `test_onenote.py`: `test_text_golden`, `test_status`, `test_sections_paths`; `test_onenote_walk.py`: `test_normalisation_pinned`, `test_rows_pinned`; `test_tools_list_pinned` in both MCP tests |
 | A golden file changes only with the interface, and is never regenerated to pass | review only |
 | A command gives the same result through MCP | `test_onenote_mcp.py`: `test_same_output_as_cli`; `test_proton_mcp.py`: `test_same_output_as_drive_sh` |
 | A cancelled call stops, and so does every call when the server is closed (16) | `test_onenote_mcp.py`: `test_cancelled_export`, `test_closing_stops_every_call_but_saves_a_new_token`; `test_proton_mcp.py`: `test_cancelled_calls`, `test_closing_stops_every_call`. Not met by `proton` when a second SIGTERM follows at once: [#63](https://github.com/draitchbar/aitchbar-ai-tools/issues/63) |
