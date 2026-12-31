@@ -43,7 +43,8 @@ The files are the same in both clients (13). What differs:
 | MCP tool name | `mcp__plugin_<plugin>_<server>__<tool>` | `<server>-<tool>` |
 | A guard that times out | the call is refused | the call runs |
 
-- **The direct line.** On Windows `onenote`'s header also offers `py -3 -I -S -X utf8 '<root>/scripts/onenote.py'` for PowerShell. It has no launcher, so no version check.
+- **The session header** has a call line per shell, or says why no command is offered. Without a line for its shell a skill never guesses: `onenote`'s stops, `proton`'s uses the MCP tools and stops when there are none. `misc` calls no script, so it has no header.
+- **The direct line.** On Windows `onenote`'s header also offers `py -3 -I -S -X utf8 '<root>/scripts/onenote.py'` for PowerShell. It has no launcher, so no version check: a Python older than 3.9 may stop with a raw error.
 - **The MCP server** is started by the client, as `uv run --no-config --script <root>/scripts/mcp_server.py` (3). uv passes no `-I -S -X utf8`, so the server sets up binary UTF-8 stdio and puts its own folder first on `sys.path`; `PYTHONPATH` still applies, and the user site may.
 - **`.mcp.json`** passes the plugin root in `args`, never in `command`. Its `"tools": ["*"]` is for Copilot CLI, which requires the key.
 
@@ -64,7 +65,7 @@ A caller's words go through the same layers on every route:
 
 ## The readers' interface
 
-What callers may rely on. How it may change: decision [5](adr.md#5-readers-are-general-with-a-versioned-public-interface).
+What callers may rely on. How it may change: decision [5](adr.md#5-readers-are-general-with-a-versioned-public-interface). Everything below is still each reader's first version, so neither `status` has an `interface` field.
 
 - **Commands and arguments,** output fields and format, exit codes and `status` fields. The `.sh` launcher is the public entry (3).
 - **What the golden files pin:** `tests/proton/interface.golden` (a transcript) and `tests/onenote/*.golden` (`page.txt`).
@@ -101,4 +102,5 @@ Tests are in `tests/`, and CI runs them on Linux and Windows. "Review only": no 
 | Commits and pull request texts hold no personal email and no Claude session link (10) | `.githooks/pre-push` (commits) and CI's `emails` job; `test_push_guards.py` |
 | `main` changes only through a pull request | the `main` ruleset on GitHub; `.githooks/pre-push`, `test_push_guards.py`: `test_prepush` |
 | A README claims only a client and OS whose live run passed (15) | the claims are pinned by `test_proton_skill.py`: `test_readme_claims_match_the_live_runs` and `test_onenote_skill.py`: `test_readme_claims_copilot_for_personal_accounts_only`; that the run passed: review only |
+| A decision has at most 250 words (11) | `test_agent_skills.py`: `test_adr_entries_are_short` |
 | A script or hook change has a test, and a weakened safeguard is named in the commit message (4, 9) | review only |
