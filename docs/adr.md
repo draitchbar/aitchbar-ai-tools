@@ -1,62 +1,55 @@
 # Architecture decisions
 
-The decisions that shape this repo, numbered. An entry is never renumbered or deleted: a replaced decision is marked "Superseded by N", and a change to one is written into it with its date. Decisions inside a single pull request stay in its description (the squash commit on `main`); only decisions that shape the repo come here. Plans live in `docs/plans/` until their work is done.
+The decisions that shape this repo, numbered. An entry is never renumbered or deleted: a replaced decision is marked "Superseded by N", a withdrawn one says why. An entry says what holds now, in at most 250 words, heading and date line not counted; the date line gives the first date and the latest change, and earlier wording is in git. Decisions inside a single pull request stay in its description (the squash commit on `main`); only decisions that shape the repo come here. Plans live in `docs/plans/` until their work is done. How the plugins are built is in `docs/architecture.md`.
 
 Each entry: the decision, why, the alternatives turned down, and what it costs.
 
 ## 1. A plugin marketplace, installed from GitHub or a local clone
-*2026-11-07; both install routes required since 2026-12-05; Copilot CLI routes since 2026-12-06; session header in both clients since 2026-12-08; one MCP config for both clients since 2026-12-13; `proton`'s MCP server since 2026-12-16.*
+*2026-11-07; last changed 2026-12-31.*
 
-**Decision.** The repo is a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`), one folder per plugin under `plugins/`. Every plugin must work when installed either way:
-- **From GitHub:** `/plugin marketplace add draitchbar/aitchbar-ai-tools`, then `/plugin install <plugin>@aitchbar-ai-tools`. The plugin then runs from Claude Code's plugin cache.
-- **From a local clone:** the clone added as a directory marketplace, updated with `git pull`.
-- **In Copilot CLI:** from GitHub, `copilot plugin marketplace add draitchbar/aitchbar-ai-tools`, then `copilot plugin install <plugin>@aitchbar-ai-tools` (installed under `~/.copilot/installed-plugins/`); from a clone, `copilot plugin marketplace add <clone path>`, which loads the plugin live from the clone.
+**Decision.** The repo is a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`), one folder per plugin under `plugins/`. Every plugin must work installed either way, in both clients (13):
+- **from GitHub:** it then runs from the client's own copy;
+- **from a local clone.**
 
-A plugin therefore never assumes where it's installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, and scripts relative to themselves; a reader skill gets its call line from the plugin's own SessionStart header, in both clients (entry 13). Its README gives both routes. Since 2026-12-13, a plugin that offers MCP tools ships **one** `.mcp.json` at its root, which both clients read, with the plugin root passed in `args` through `${CLAUDE_PLUGIN_ROOT}`, never in `command`; `onenote` and `proton` ship one (entry 13).
+A plugin never assumes where it is installed. Hooks find its files through `${CLAUDE_PLUGIN_ROOT}`, which both clients set, scripts relative to themselves, and a reader skill through the session header (13). A plugin with MCP tools ships **one** `.mcp.json` at its root, which both clients read, with the plugin root in `args`, never in `command`. READMEs give the GitHub route, `CONTRIBUTING.md` the clone's.
 
-**Why.**
-- **GitHub:** the usual route for anyone, and no clone to keep.
-- **A clone:** lets a change be tried on every machine before it's merged. It's also what wikis need today: wiki-tools' guard refuses every command that names `.claude/plugins/`, so a reader installed from GitHub can't be called from inside a wiki until wiki-tools allows it.
-- **One MCP config (2026-12-13):** one file to change. The live gate showed both clients start the server from it on both install routes (Windows and Linux): Copilot CLI reads `.mcp.json` for a plugin without its Agent Plugins schema and expands `${CLAUDE_PLUGIN_ROOT}` in its `args`. Its `"tools": ["*"]` is for Copilot, which requires the key; Claude Code doesn't need it and starts the server with it.
+**Why.** GitHub is the usual route. A clone lets a change be tried before it is merged, and wikis need it today: wiki-tools' guard refuses every command that names `.claude/plugins/`, where a GitHub install runs.
 
-**Turned down.** Supporting one route only: clone-only made GitHub installs second-class, and GitHub-only would break callers that use a clone today. A config file per client (2026-12-13): not needed once one file worked, and Copilot's Agent Plugins format, whose `mcp.json` is the documented one, would change how Copilot reads the whole plugin.
+**Turned down.**
+- One route only: clone-only makes GitHub installs second-class, GitHub-only breaks callers that use a clone.
+- An MCP config per client: one file works in both.
+- Copilot's Agent Plugins format: it changes how Copilot reads the whole plugin.
 
 **Cost.**
-- The owner's live run (`tests/live-test.py`, entry 15) tests one route per client, GitHub's by default (2026-12-17; before, both); CI tests neither.
-- A permission rule written with a clone's absolute path doesn't match a GitHub install, so a README that gives such a rule gives one for each route.
-- Copilot CLI reading a plugin's `.mcp.json` and expanding `${CLAUDE_PLUGIN_ROOT}` in it isn't documented, only live-checked (2026-12-13), so a Copilot update could break the MCP route; the live run catches that.
+- The live run tests one route per client (15); CI tests neither.
+- A permission rule with a clone's absolute path doesn't match a GitHub install, so a README that gives such a rule gives one for each route.
+- That Copilot reads `.mcp.json` and expands `${CLAUDE_PLUGIN_ROOT}` in it is live-checked, not documented: an update could break it, and the live run would show it.
 
 ## 2. Each plugin stands alone
-*2026-11-07.*
+*2026-11-07; last changed 2026-12-30.*
 
-**Decision.** A plugin shares no file, script or helper with another plugin, and doesn't depend on one. Something two plugins need, such as the Python launcher, is copied, not shared. Tests are per plugin, with fakes in `tests/<plugin>/`.
+**Decision.** A plugin shares no file, script or helper with another plugin, and doesn't depend on one. Something two plugins need, such as the Python launcher, is copied, not shared. Tests are per plugin, with fakes in `tests/<plugin>/`, but for one that compares the copies (`tests/test_plugin_copies.py`): a deliberate change to one plugin's copy needs the other changed too, or the test's list of differences extended.
 
 **Why.** A plugin can't reliably find another plugin's folder. Coupled plugins can no longer be read, tested or changed alone.
 
 **Turned down.** A shared helper library. A dependency from wiki-tools' `wiki` plugin on a reader here: it would need cross-marketplace dependencies and would couple the two repos.
 
-**Cost.** Copies can drift, and a fix in one copy has to be carried to the others by hand.
+**Cost.** A fix in one copy has to be carried to the others by hand. Copies can drift: the test compares the launchers and MCP servers of `onenote` and `proton` and lists the intended differences.
 
 ## 3. Bash and standard-library Python, on Linux and Windows
-*2026-11-07; Python everywhere since 2026-11-29 (entry 6); CI amended 2026-12-05; direct launch from PowerShell since 2026-12-09; MCP server started by uv since 2026-12-13.*
+*2026-11-07; last changed 2026-12-16.*
 
 **Decision.**
-- Shell scripts are POSIX-style bash that runs under Linux bash and Git Bash on Windows, without `jq` or GNU-only flags.
-- Python is standard library only, 3.9 or later, started through a launcher that fails closed: it looks for a suitable interpreter on every call and refuses to run without one.
-- **From PowerShell on Windows, readers are launched directly**, as `py -3 -I -S -X utf8 '<root>/scripts/<reader>.py'` in PowerShell 7.3 or later (Copilot CLI's shell, Claude Code's PowerShell tool); from bash they go through their `.sh` launcher. The direct launch has no version check and **doesn't fail closed on an old Python**: it may stop with a raw error. Readers are read-only, so that can't write; Python 3.9+ is a documented prerequisite. The `.sh` launchers stay unchanged and remain the readers' public entry (entry 5). So far `onenote` offers this line; `proton`'s reader doesn't yet.
-- **An MCP server is started with uv** (2026-12-13): the client starts a reader's server (`onenote`'s, and since 2026-12-16 `proton`'s) as `uv run --no-config --script <root>/scripts/mcp_server.py`. uv is a prerequisite for the server only. The server stays standard-library Python 3.9+ (its inline script block lists no dependencies); since uv passes it no `-I -S -X utf8`, it sets up binary UTF-8 stdio and puts its own folder first on `sys.path` itself. The launcher rule above is unchanged for the CLI and the skill.
-- Files use LF line endings, because Windows machines load the plugins straight from their clone.
+- Shell scripts are POSIX-style bash for Linux bash and Git Bash on Windows, without `jq` or GNU-only flags. Files use LF: Windows machines load the plugins from their clone.
+- Python is standard library only, 3.9 or later, started through a `.sh` launcher that looks for a suitable interpreter on every call and fails closed. The launchers are the readers' public entry (5).
+- From PowerShell 7.3 or later on Windows a reader is launched directly: `py -3 -I -S -X utf8 '<root>/scripts/<reader>.py'`. This has no version check and doesn't fail closed, but a reader can't write. `onenote` offers the line, `proton` not yet.
+- An MCP server is started with uv: `uv run --no-config --script <root>/scripts/mcp_server.py`. Its script block lists no dependencies.
 
-**Why.** The same clone serves Linux and Windows. A standard-library-only plugin has nothing to install. The launcher doesn't cache the interpreter it found, because a cache file outside the plugin folder would be an unguarded file deciding what a pre-approved command runs. An MCP server is started by one command in one config file for both OSes: `uv` is the same name on Linux and Windows, where `python3` and `py` are not, and it finds a suitable Python itself; `--no-config` keeps a `uv.toml` or `pyproject.toml` near the working folder from changing how the server starts.
+**Why.** One clone serves both OSes. A cached interpreter path would be an unguarded file deciding what a pre-approved command runs. `uv` has one name on both OSes and finds a Python; `--no-config` ignores a nearby `uv.toml` or `pyproject.toml`.
 
-**Turned down.**
-- PowerShell readers: the OneNote reader was rewritten from PowerShell (entry 6).
-- Caching the interpreter path.
-- A plugin `bin/` command: a bare name can be shadowed on `PATH`.
-- A version gate inside each reader for the direct launch: a refusal outside the supported interface, for no write risk.
-- For the MCP server (2026-12-13): `python3` or `py -3` as its command (no one name for both OSes in one config); the `.sh` launcher (it needs bash, which Copilot CLI on Windows doesn't assume); the `mcp` SDK (a dependency).
+**Turned down.** PowerShell readers (6). A plugin `bin/` command: a bare name can be shadowed on `PATH`. A version gate in each reader: no write risk. For the server: `python3` or `py -3` (no name fits both OSes), the launcher (it needs bash), the `mcp` SDK (a dependency).
 
-**Cost.** CI runs the latest Python 3 only, plus PowerShell 7 on Windows (since 2026-12-05), so nothing checks the stated 3.9 minimum; that was accepted. Starting the launcher costs about 0.1–0.3 s per call on Windows. The MCP tools need uv, one more prerequisite, and its first start may download a Python (network, a slow first start). Under uv the server runs without `-I`, so `PYTHONPATH` applies to it and the user site may.
+**Cost.** CI runs only the latest Python, so nothing checks 3.9. A launcher start takes 0.1–0.3 s on Windows. The MCP tools need uv, whose first start may download a Python, and the server runs without `-I`.
 
 ## 4. Readers are read-only through guardrails, not a security boundary
 *2026-11-07 (Proton), 2026-11-29 (OneNote); the planned Google reader removed 2026-12-20 (entry 8).*
@@ -78,45 +71,37 @@ A change that weakens any of these says so in its commit message. A repo whose o
 **Cost.** These are guardrails: text matching misses a quoted or renamed command, a variable or a copied binary. The Proton hook matches its CLI name anywhere in a call, which brings false positives in repos that discuss the CLI.
 
 ## 5. Readers are general, with a versioned public interface
-*2026-11-07; reworded 2026-12-05: the repo depends on no caller; MCP tools and walk rows added 2026-12-13; `proton`'s MCP tools and the stderr notes added 2026-12-16.*
+*2026-11-07; last changed 2026-12-16.*
 
-**Decision.** The readers know nothing of their callers. A caller passes the scope (Proton's `--root`, the folder or label to read) and gets task-level commands with fixed output.
+**Decision.** The readers know nothing of their callers; wiki-tools is one caller, not a special case. A caller passes the scope (such as `proton`'s `--root`) and gets task-level commands with fixed output.
 
-**The interface** is a reader's:
-- commands and arguments;
-- output fields and format;
-- exit codes and `status` fields;
-- the formats its golden files pin: `tests/proton/interface.golden` and `tests/onenote/*.golden`;
-- its MCP tools, where it offers them (2026-12-13 `onenote`, 2026-12-16 `proton`): the server key (the plugin's name), the tool names (the command words), their inputs (the options in snake_case) and results. A result's first text item is the CLI's stdout; a refusal is an `isError` result with the CLI's message. `proton` adds a second text item with the reader's notes from stderr, when there are any (2026-12-16). `onenote`'s `status` adds `signinCommand`, the one field a server adds; `proton`'s adds none, since its refusal names the sign-in command. Pinned by `tests/onenote/mcp-tools.json` and `tests/proton/mcp-tools.json`;
-- `onenote`'s walk-row format (`--walk`, 2026-12-13), pinned by `tests/onenote/walk-rows.tsv`.
+**The interface** (commands, output, exit codes, MCP tools, walk rows) is listed in full in `docs/architecture.md`, "The readers' interface".
 
 **How it changes:**
-- Within one interface version it only grows: new commands or fields.
-- Renaming, removing or changing the meaning of anything is a new interface version.
-- A new version replaces the old one in the same pull request; old interfaces are not kept. It always comes with a **migration path for the repos that rely on it**: what a caller changes, and how it can tell which version it has: an `"interface": N` field in the reader's `status`. No reader has it yet; one gets it with its first new interface version. The path goes in the pull request and in the reader's README.
-- A golden file changes only with such a change, and is never regenerated to make a test pass. The same holds for both plugins' `mcp-tools.json` and `walk-rows.tsv`.
-- The MCP tools and walk rows (2026-12-13), `proton`'s MCP tools and its stderr notes (2026-12-16) were additions: no new version, no `interface` field.
+- Within one version it only grows: new commands or fields. Renaming, removing or changing the meaning of anything is a new version.
+- A new version replaces the old one in the same pull request, with a **migration path for the repos that rely on it**, there and in the reader's README: what a caller changes, and how it can tell which version it has. That is an `"interface": N` field in `status`, from a reader's first new version.
+- A golden file (`mcp-tools.json` and `walk-rows.tsv` too) changes only with the interface, and is never regenerated to make a test pass.
 
-wiki-tools is one caller, not a special case.
+**Why.** A reader is useful to any repo, and callers can rely on it without coordinating every change.
 
-**Why.** A reader is useful in any session and to any repo. Keeping callers out of the reader puts a change in a CLI in one place, and an interface that only grows within a version lets callers rely on it without coordinating every change. MCP tools named by the command words, with the CLI's output as their results, keep one interface rather than two (2026-12-13). The stderr notes (2026-12-16) keep a walk's "skipped" note, which a caller needs to know the walk wasn't complete, without changing the first item.
+**Turned down.** A reader that reads a caller's own config: stronger, since a session can't choose its scope, but coupled to that caller; leaving out a root is a scope slip, not a write. MCP results of their own shape: a second interface to keep in step. A sign-in tool: sign-in stays in the user's own terminal.
 
-**Turned down.** A reader that reads a caller's own files, such as a caller's own config file. That is stronger, because a session can't choose its own scope, but it couples the reader to that caller. Passing the scope as an argument was accepted as weaker: leaving a root out is a scope slip, not a write. MCP tools with results of their own shape, or a sign-in tool (2026-12-13): a second interface to keep in step, and sign-in stays in the user's own terminal.
-
-**Cost.** An interface change costs a design pass and a migration path. Callers still have to make their side of it. Since 2026-12-13 the tool list and the walk-row format count too: renaming a tool or changing the hash rule is a new interface version.
+**Cost.** A change costs a design pass and a migration path, and callers make their side.
 
 ## 6. OneNote: one reader in Python
-*2026-11-29.*
+*2026-11-29; last changed 2026-12-14.*
 
-**Decision.** One read-only OneNote reader, `plugins/onenote`, in standard-library Python. It replaced the earlier PowerShell reader here and a personal Graph-SDK reader.
-- **Format:** `page.txt` keeps the earlier reader's format byte for byte. The goldens were rendered by that reader and are never regenerated from `onenote.py`.
+**Decision.** One read-only OneNote reader, `plugins/onenote`, in standard-library Python.
+- **Format:** `page.txt` keeps the earlier PowerShell reader's format byte for byte. That reader rendered the goldens; they are never regenerated from `onenote.py`.
 - **Accounts:** one per machine, a personal one or a work one through the user's own app registration.
-- **Tokens:** encrypted with DPAPI on Windows, a `600` file in a `700` folder on Linux. *Since 2026-12-14:* in a cloud environment with no token file, `ONENOTE_REFRESH_TOKEN` selects a refresh mode: `network-secret` lets the environment's secret proxy supply the refresh token, any other value is the token. The access token is kept in memory only and nothing is written. `export-refresh`, refused inside Claude Code and Copilot and never an MCP tool, is the one command that prints a token, for the user to paste into that secret.
-- **Requests:** GET-only to `graph.microsoft.com`, with a check on every hop; attachments only from Graph's OneNote resource links.
+- **Tokens:** encrypted with DPAPI on Windows, a `600` file in a `700` folder on Linux.
+- **Cloud environments:** with no token file, `ONENOTE_REFRESH_TOKEN` selects a refresh mode. `network-secret` lets the environment's secret proxy supply the refresh token; any other value is the token. The access token stays in memory and nothing is written.
+- **`export-refresh`** is the one command that prints a token, for the user to paste into that secret. It is refused inside Claude Code and Copilot CLI and never an MCP tool.
+- **Requests:** GET-only to `graph.microsoft.com`, checked on every hop; attachments only from Graph's OneNote resource links.
 
-**Why.** It was two readers for one job, with PowerShell tying them to Windows.
+**Why.** There were two readers for one job, one here and a personal one, and PowerShell tied this one to Windows.
 
-**Cost.** Reproducing .NET's text rules in Python, pinned by the goldens. On Linux the token is unencrypted and relies on disk encryption. *Since 2026-12-14:* a refresh token is usable inside that environment for up to 90 days (less with federated sign-in; a password change ends it), and any process there can redeem it. Revoking it: a work account, by signing out of all sessions (the user's revokeSignInSessions; minutes); a personal account, by removing the app at account.live.com/consent/Manage or Sign out everywhere (up to 24 hours). An access token already issued lasts about an hour more.
+**Cost.** .NET's text rules are reproduced in Python, pinned by the goldens. On Linux the token is unencrypted and relies on disk encryption. In a cloud environment any process can redeem the refresh token, for up to 90 days; how to revoke it, and how long that takes, is in the plugin's README.
 
 ## 7. Proton: the official CLI behind the reader
 *2026-11-07, replacing a 2026-11-01 choice of a third-party MCP server; its own MCP server since 2026-12-16.*
@@ -132,21 +117,9 @@ wiki-tools is one caller, not a special case.
 **Cost.** The CLI's output and syntax are recorded and checked (`status`), so a CLI update can stop the reader until it's reviewed.
 
 ## 8. Google: a reader on gws that accepts a broader sign-in
-*2026-12-03; scope rule changed 2026-12-04. Withdrawn 2026-12-20, never built.*
+*2026-12-03; withdrawn 2026-12-20, never built.*
 
-**Withdrawn.** wiki-tools, the caller this reader was planned for, now uses Google's own remote MCP servers directly, so no reader is needed here. The rest of this entry is kept as history.
-
-**Decision.**
-- **One plugin,** `google`: a shared core with a module and a skill per service (Drive, Gmail), built on the `gws` CLI.
-- **The gate:** the sign-in isn't narrowed to read-only. A command runs when its service has a read scope, and `status` reports the write-capable scopes under `"writable"`.
-- **Read-only** then rests on the reader's fixed GET-only method table and the plugin's hook (entry 4).
-- **Not named `gws`:** the hook and wiki-tools' guard refuse that word.
-
-**Why.** The owner keeps the existing sign-in for other uses of `gws`. One shared sign-in serves every service, and the runner, gate and hook can't be shared across plugins (entry 2).
-
-**Turned down.** An exact allowlist of read-only scopes, which would have required a read-only re-sign-in. A plugin per service.
-
-**Cost.** The token can write, send and delete. Getting past the hook, or a bug in the reader, could change Drive or send mail.
+**Withdrawn.** wiki-tools, the caller this reader was planned for, uses Google's own remote MCP servers directly, so no reader is needed here.
 
 ## 9. Tests use fakes; live tests are the owner's
 *2026-11-07.*
@@ -158,13 +131,13 @@ wiki-tools is one caller, not a special case.
 **Cost.** A fake can drift from the real service. Recorded behaviour, `status` checks and live tests catch that.
 
 ## 10. A public repo with a fresh history and anonymous commits
-*2026-11-28; the Claude push hook removed 2026-12-05 (entry 14).*
+*2026-11-28; last changed 2026-12-30.*
 
 **Decision.**
 - **History:** the repo went public from one cleaned commit. The old history stays in a private archive repo.
-- **Commit emails:** every author, committer and trailer email is a GitHub noreply address. `scripts/check-commit-emails.sh` checks this in the pre-push hook and as a required CI job.
-- **`main`:** protected by a ruleset. It requires a pull request and the `lint`, `emails` and `test` checks, and only squash merges are allowed. `.githooks/pre-push` catches a push to `main` locally; the Claude hook that also did was removed on 2026-12-05 (entry 14).
-- **Review:** Claude reviews each pull request, with comments only.
+- **Commit emails:** every author, committer and message email is a GitHub noreply address, and no message links to a Claude session. `scripts/check-commit-emails.sh` checks this in the pre-push hook and as a required CI job, which also checks the pull request's title and description: they become the commit on `main`.
+- **`main`:** protected by a ruleset. It requires a pull request and the `lint`, `emails` and `test` checks, and only squash merges are allowed. `.githooks/pre-push` catches a push to `main` locally.
+- **Review:** Claude reviews each pull request, with comments only. It mentions personal data it happens to see, as advice.
 - **Contributors:** issues and pull requests are limited to collaborators.
 
 **Why.** Earlier commits carried personal names and addresses, and GitHub keeps old commits reachable after a force push.
@@ -172,20 +145,20 @@ wiki-tools is one caller, not a special case.
 **Turned down.**
 - Rewriting the history.
 - A personal-data scan like wiki-tools': anonymous emails were enough here.
-- Checking emails in the Claude review: it reads only the diff (2026-11-28, #3).
+- Checking emails in the Claude review: it read only the diff (2026-11-28, #3).
 - A `SECURITY.md` with private vulnerability reporting: there is one contributor.
 
 **Cost.** The repo's earlier history and its design notes aren't public.
 
 ## 11. Plans, decisions and work that needs a plan
-*2026-12-05.*
+*2026-12-05; last changed 2026-12-30.*
 
 **Decision.**
 - **Plans** go in `docs/plans/<slug>.md` and are deleted when their work is done.
-- **Decisions that shape the repo** go in this file, written with the last task of the work that made them. Smaller decisions stay in the pull request description.
+- **Decisions that shape the repo** go in this file, written with the last task of the work that made them. An entry says what holds now, in at most 250 words; its history is in git. Smaller decisions stay in the pull request description.
 - **Too big to fix:** an issue that is worth doing but needs a plan first gets the `needs-plan` label and a comment saying why, and stays open. There is no roadmap file.
 
-**Why.** One place for each: plans while work is open, decisions afterwards. A label is lighter than a roadmap file edited by pull request.
+**Why.** One place for each: plans while work is open, decisions afterwards. A label is lighter than a roadmap file edited by pull request. Short entries get read.
 
 **Turned down.** Plans inside plugin folders (the Google plan moves to `docs/plans/`). A `docs/roadmap.md`, as in wiki-tools. One file per decision under `docs/adr/`.
 
@@ -207,23 +180,22 @@ Live checks run through the readers on the owner's real accounts. The owner is n
 **Cost.** The skills name this repo's commands and files, so a change to CI, a plugin's layout or a safeguard may need a matching change in `agent-pr-flow.md`.
 
 ## 13. Copilot CLI is a target alongside Claude Code
-*2026-12-04; one session header for both clients since 2026-12-08; readers through MCP in both clients since 2026-12-13.*
+*2026-12-04; last changed 2026-12-31.*
 
-**Decision.** New and existing plugins are written for Claude Code and GitHub Copilot CLI from one folder:
-- hooks have a `powershell` line next to the `command` line and read both clients' tool names and fields; a guard denies with a JSON decision and fails closed with exit 2;
-- skills that call a plugin script (the readers) get their call line, in both clients, from the plugin's SessionStart header: one JSON object with the same text under Copilot's key and Claude's, with a call line per shell (the `.sh` launcher for bash; `py -3` direct for PowerShell, on Windows), and stop when there is none. Skill bodies don't name `${CLAUDE_PLUGIN_ROOT}`. A skill that calls no script (e.g. `misc`) needs neither. (The same context shape as wiki-tools' entry 23, with a call line per shell.)
-- readers stay callable without any skill or header, as `<py> -I -S -X utf8 <reader>.py` or through their `.sh` launcher, which is how wiki-tools runs them (entry 5);
-- readers also reach both clients through MCP (2026-12-13 `onenote`, 2026-12-16 `proton`): the plugin's one MCP server (entries 1 and 3) offers only the read commands, never sign-in, under each client's name for it (`mcp__plugin_<plugin>_<server>__<tool>` in Claude Code, `<server>-<tool>` in Copilot CLI). A caller that binds the reader uses those tools, not a script path; the header route stays for sessions without them;
-- no hook answers `allow`; Copilot asks per call;
-- PowerShell 7.3+ with default argument passing is the Windows baseline for Copilot.
+**Decision.** Plugins are written for Claude Code and GitHub Copilot CLI from one folder:
+- **Hooks** have a `powershell` line next to the `command` line and read both clients' tool names and fields. A guard denies with a JSON decision and fails closed with exit 2. No hook answers `allow`; Copilot asks per call.
+- **Reader skills** get their call line from the plugin's SessionStart header: one JSON object with the same text under both clients' keys and a call line per shell. Without a line they stop, or use the MCP tools. Skill bodies don't name `${CLAUDE_PLUGIN_ROOT}`.
+- **Without skill or header** a reader stays callable as `<py> -I -S -X utf8 <reader>.py` or through its launcher, as wiki-tools does (5).
+- **MCP:** a plugin's one server offers only the read commands, never sign-in. A caller that binds the reader uses those tools, not a script path; the header is for sessions without them.
+- **PowerShell 7.3 or later** with default argument passing is Copilot's baseline on Windows.
 
-The conventions are shared as documentation and tests, not code (entry 2).
+The conventions are shared as documentation and tests, not code (2).
 
-**Why.** The owner uses both. MCP (2026-12-13) gives a caller and a model the same named tools in both clients and on both OSes, with no shell call into a plugin folder and no quoting rule, and each client's `PreToolUse` hook sees a call's inputs.
+**Why.** The owner uses both clients. MCP gives the same tools in both, with no quoting rule, and each client's `PreToolUse` hook sees a call's inputs.
 
-**Turned down.** (2026-12-13) MCP as the only route: it would make uv a prerequisite for every use and drop the skill's route that works today.
+**Turned down.** MCP as the only route: every use would need uv.
 
-**Cost.** Copilot lets a call through when a hook times out, so a guard must stay fast. Not met yet: `proton`'s reader has no PowerShell line on Windows (its guard and session header run on both OSes). `proton` is claimed in Copilot on Windows since 2026-12-17, with its reader through MCP only; `onenote` on Linux since 2026-12-17 and on Windows since 2026-12-24. `misc` meets this since 2026-12-06, live-checked on Copilot 1.0.117 and 1.0.121 (Windows, Linux), both routes. The MCP route (2026-12-13) needs uv (entry 3); its live gate passed on Windows (Claude Code 2.1.346) and Linux (Claude Code 2.1.345), with Copilot 1.0.117 and 1.0.125 on both, both routes. `proton`'s MCP route (2026-12-16) passed its live gate on Linux (Claude Code 2.1.348, Copilot 1.0.117 and 1.0.128, both routes) and on Windows (Claude Code 2.1.350, Copilot 1.0.128, both routes, from two runs of the same plugin bytes); the CLI must be on the `PATH` the client starts with.
+**Cost.** Copilot lets a call through when a hook times out, so a guard must stay fast. `proton` has no PowerShell line yet, so on Windows Copilot reaches it only through MCP.
 
 ## 14. Two coding agents, one set of rules
 *2026-12-05.*
@@ -261,17 +233,26 @@ The conventions are shared as documentation and tests, not code (entry 2).
 *2026-12-19.*
 
 **Decision.** A plugin's MCP server with calls that can run long (a walk, an export) must support:
-- **Cancel:** `notifications/cancelled` stops the call it names, running or waiting, and it gets no answer. So do the end of stdin and SIGTERM, for every call. A server that renews a token itself (`onenote`) never stops between redeeming the old one and saving the new one. On Windows SIGTERM can't be handled; there the end of stdin is the clean stop.
-- **Progress:** a long call made of steps it can count (`proton`'s `changed`, `onenote`'s `section-export`) sends `notifications/progress`, at most about one a second, to a client that gave a `progressToken`.
+- **Cancel:** `notifications/cancelled` stops the call it names, running or waiting, without an answer. The end of stdin and SIGTERM do that to every call. A server that renews a token itself (`onenote`) never stops between redeeming the old one and saving the new one. On Windows only the end of stdin is a clean stop.
+- **Progress:** a long call made of steps it can count (`proton`'s `changed`, `onenote`'s `section-export`) sends `notifications/progress`, at most about one a second, to a client that gave a `progressToken`. The result is the same without.
 - **Ping:** everything that isn't a tool call is answered at once, also while a call runs.
 
-A call's result is the same with or without progress. Each server has its own copy of the code (entry 2): `proton` and `onenote` since 2026-12-19.
-
-**Why.** A server that handles one message at a time keeps working on a call its client gave up on, and every later call waits behind it. Measured 2026-12-19 on Linux with a test server, one run each: when a call passed the client's time limit, Claude Code 2.1.353 and Copilot CLI 1.0.121 both sent `notifications/cancelled`; with progress arriving, Copilot CLI let the call finish, while Claude Code still ended it at its limit.
+**Why.** A server that handles one message at a time keeps working on a call its client gave up on, and later calls wait behind it. Both clients cancel a call that passes their time limit; with progress, Copilot CLI lets it finish.
 
 **Turned down.**
-- Only advising callers to make smaller calls: it doesn't free a server that is already stuck.
-- MCP tasks or background jobs the caller polls: new tools and state for something the two clients already handle.
-- Running tool calls in parallel: `onenote`'s server captures a call's output process-wide, and one at a time is simpler to stop safely.
+- Only advising smaller calls: a stuck server stays stuck.
+- MCP tasks or jobs to poll: new state for what the clients already handle.
+- Parallel tool calls: `onenote`'s server captures output process-wide, and one at a time is simpler to stop.
 
-**Cost.** Threads and signal handling in each server, and the same fix made twice. `onenote` waits for a request already under way, so a stop can take as long as that request; `proton` kills its CLI processes instead. A script that pipes requests in must keep stdin open until it has the answers.
+**Cost.** Threads and signal handling in each server, fixes made twice (2). `onenote`'s stop waits for a request under way; `proton` kills its CLI processes. A script must keep stdin open until it has the answers.
+
+## 17. Engineering principles, checked by machine first
+*2026-12-30.*
+
+**Decision.** Gather what changes for the same reason and separate what doesn't. Keep the logic in functions that take values and return values, with input, output and the clock at the edges. One home for each piece of knowledge inside a plugin; between plugins, copies that a test compares (2). A name comes before a comment; a comment is for what a name can't carry. ruff's complexity limits hold for new code; an older function over one carries a `noqa` naming this entry. Refactor what you touch; the rest becomes an issue labelled `refactor`. What a machine can check blocks the pull request, the rest is review.
+
+**Why.** Rules kept only in prose are applied unevenly, and a check costs no attention.
+
+**Turned down.** Strict typing, a cap on module size, and splitting the readers into model and view modules: large changes to sign-in and guard code for no bug found.
+
+**Cost.** 17 `noqa` lines, which only go away when a function is changed.

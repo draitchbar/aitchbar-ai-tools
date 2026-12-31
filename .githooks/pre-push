@@ -4,7 +4,8 @@
 # It refuses a push that
 #   - updates or deletes main (work on a branch and open a PR);
 #   - carries a commit whose author, committer or message emails aren't
-#     noreply addresses (scripts/check-commit-emails.sh).
+#     noreply addresses, or whose message links to a Claude session
+#     (scripts/check-commit-emails.sh).
 # A guardrail against accidents, not enforcement: git push --no-verify skips
 # it, so CI runs the email check too. Never use --no-verify.
 # git passes the remote's name and URL as arguments and one line per ref on stdin:

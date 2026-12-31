@@ -19,7 +19,7 @@ import pytest
 from conftest import IS_WIN, REPO, posix
 
 sys.path.insert(0, str(REPO / "tests" / "onenote"))
-from fake_graph import FakeGraph  # noqa: E402
+from fake_graph import FakeGraph
 
 PLUGIN = REPO / "plugins" / "onenote"
 SCRIPTS = PLUGIN / "scripts"

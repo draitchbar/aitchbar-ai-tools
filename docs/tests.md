@@ -7,7 +7,7 @@ Prerequisites:
 From the repo root, as CI runs them (CI uses the latest Python 3; put that version after `--python`):
 
 ```
-uv run --no-project --python 3.15 --with pytest==8.4.2 python -m pytest tests -q
+uv run --no-project --python 3.15 --with pytest==8.4.2 --with pytest-xdist==3.8.0 python -m pytest tests -q -n auto --dist loadfile
 uvx ruff@0.16.9 check .
 uvx --from shellcheck-py==0.11.0.1 shellcheck $(git ls-files '*.sh') tests/proton/fake-proton-drive .githooks/pre-push
 ```

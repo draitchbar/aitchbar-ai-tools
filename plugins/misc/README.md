@@ -5,7 +5,7 @@ Small skills that don't need a plugin of their own. No scripts, hooks or prerequ
 Install: see the [root README](../../README.md#install).
 
 **Clients:** Claude Code, and GitHub Copilot CLI, on Windows and Linux, installed from GitHub or
-from a clone (live-tested: [docs/live-tests.md](../../docs/live-tests.md)).
+from a clone (live-tested, Copilot CLI with 1.0.117 and 1.0.121: [docs/live-tests.md](../../docs/live-tests.md)).
 
 ## Skills
 

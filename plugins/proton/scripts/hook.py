@@ -194,7 +194,7 @@ def _target(t):
     return t
 
 
-def patch_targets(p):
+def patch_targets(p):  # noqa: C901, PLR0912 (docs/adr.md, 17)
     """Every Add, Update and Delete path and every Move destination of a
     patch, which must follow the grammar exactly."""
     ended = p.endswith("\n")
@@ -303,7 +303,7 @@ def _one(obj, names):
     return obj[present[0]]
 
 
-def check(data):
+def check(data):  # noqa: C901, PLR0912 (docs/adr.md, 17)
     """Raise Deny, or return for a pass."""
     obj = parse(data)
     name = _one(obj, ("tool_name", "toolName"))
@@ -413,7 +413,7 @@ def main(argv):
     else:
         try:
             sys.stdin.buffer.read()
-        except Exception:  # the payload isn't needed
+        except Exception:  # noqa: BLE001 - the payload isn't needed
             pass
         out = header_line(header_text(os.name == "nt", plugin_root(__file__), sys.version_info))
     if out:

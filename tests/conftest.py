@@ -1,4 +1,4 @@
-"""Shared pytest setup for the repo's tests: python -m pytest tests (pytest 8.4.2, as CI)
+"""Shared pytest setup for the repo's tests: python -m pytest tests (pinned tools: docs/tests.md)
 
 Everything under test runs as it does for a user, as a subprocess: the proton
 reader (drive.sh, its launcher and drive.py) against a fake proton-drive CLI

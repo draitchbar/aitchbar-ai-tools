@@ -3,7 +3,7 @@ and 12): no scripts, so their structure is checked. The skills are
 manual-only with the guard line Copilot CLI needs; every section of
 agent-pr-flow.md a skill cites exists; every `docs/adr.md`, N citation names
 an entry that exists; the ADR's entries are numbered 1, 2, 3, ... with none
-skipped or repeated; LF endings."""
+skipped or repeated, and each short; LF endings."""
 
 import re
 
@@ -73,6 +73,15 @@ def adr_numbers():
 def test_adr_numbering():
     numbers = adr_numbers()
     assert numbers == list(range(1, len(numbers) + 1))
+
+
+def test_adr_entries_are_short():
+    """An entry has at most 250 words, its heading and date line (the italic line below it) not counted (entry 11)."""
+    entries = re.split(r"^## (?=\d+\. )", ADR.read_text(encoding="utf-8"), flags=re.M)[1:]
+    assert len(entries) == len(adr_numbers())
+    counts = {e.split(".")[0]: len(re.sub(r"\A.*\n+(\*[^*\n].*\*\n)?", "", e).split()) for e in entries}
+    long = ["entry %s has %d words" % (n, c) for n, c in counts.items() if c > 250]
+    assert not long, "%s; at most 250 (docs/adr.md, 11)" % ", ".join(long)
 
 
 @pytest.mark.parametrize("path", CITING, ids=lambda p: p.name if p.name != "SKILL.md" else p.parent.name)
