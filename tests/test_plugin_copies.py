@@ -2,7 +2,8 @@
 
 The files are only read, never imported: the two launchers are compared as
 text, the two MCP servers as syntax trees. A difference that is meant is
-listed here, with its reason."""
+listed here, with its reason. Not compared: module constants, and what differs
+inside a listed function."""
 
 import ast
 import difflib
@@ -24,21 +25,23 @@ SERVERS = ("plugins/onenote/scripts/mcp_server.py", "plugins/proton/scripts/mcp_
 # Top-level functions and classes of both servers: the same, docstrings aside.
 SAME = ("Bad", "_error", "_p", "_tool", "answer", "cancel")
 
-# In both servers and different on purpose.
+# In both servers and different: by design, or an accident named as one.
 DIFFERS = {
     "Job": "onenote sets a call's stop event only if unset, as a signal inside an earlier set() can leave its lock "
            "held; proton lacks that signal handling (issue #63)",
     "serve": "onenote ignores further signals while it stops and waits for the worker so that no signal cuts it "
-             "short (a new refresh token gets saved); proton does not yet (issue #63)",
+             "short (a new refresh token gets saved), and lets Ctrl-C end it once the client is gone; proton does "
+             "neither yet (issue #63)",
     "handle": "each server names itself in serverInfo",
-    "main": "onenote handles SIGTERM with terminate(); proton exports the MSYS variables drive.sh does, for the CLI",
+    "main": "onenote handles SIGTERM with terminate(), proton doesn't yet (issue #63); proton exports the MSYS variables drive.sh does, for the CLI",
     "reporter": "onenote reports pages done of a known total; proton reports folders walked and waiting, no total",
     "reader": "each imports its own reader",
     "_result": "proton builds its text items with _text(), as a result can hold a second one",
     "call_tool": "onenote captures sys.stdout and sys.stderr, confines output paths and adds signinCommand to status; "
-                 "proton swaps drive's OUT and ERR and returns stderr as well",
+                 "proton swaps drive's OUT and ERR and returns stderr as well, on failure with stdout",
     "argv_for": "onenote checks integers and booleans and passes --name=value; proton checks arrays and NUL "
-                "characters and passes positionals and --name value pairs",
+                "characters and passes positionals and --name value pairs. An accident: for a tool without inputs, proton's error says "
+                "\"none\", onenote's nothing",
 }
 
 
