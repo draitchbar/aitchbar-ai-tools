@@ -102,5 +102,6 @@ Tests are in `tests/`, and CI runs them on Linux and Windows. "Review only": no 
 | Commits and pull request texts hold no personal email and no Claude session link (10) | `.githooks/pre-push` (commits) and CI's `emails` job; `test_push_guards.py` |
 | `main` changes only through a pull request | the `main` ruleset on GitHub; `.githooks/pre-push`, `test_push_guards.py`: `test_prepush` |
 | A README claims only a client and OS whose live run passed (15) | the claims are pinned by `test_proton_skill.py`: `test_readme_claims_match_the_live_runs` and `test_onenote_skill.py`: `test_readme_claims_copilot_for_personal_accounts_only`; that the run passed: review only |
+| New code keeps ruff's complexity limits (17) | CI's `lint` job (`ruff.toml`); that a new `noqa` has a reason: review only |
 | A decision has at most 250 words (11) | `test_agent_skills.py`: `test_adr_entries_are_short` |
 | A script or hook change has a test, and a weakened safeguard is named in the commit message (4, 9) | review only |

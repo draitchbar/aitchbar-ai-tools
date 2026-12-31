@@ -245,3 +245,14 @@ The conventions are shared as documentation and tests, not code (2).
 - Parallel tool calls: `onenote`'s server captures output process-wide, and one at a time is simpler to stop.
 
 **Cost.** Threads and signal handling in each server, each fix made twice (2). `onenote`'s stop waits for a request under way; `proton` kills its CLI processes. A script must keep stdin open until it has the answers.
+
+## 17. Engineering principles, checked by machine first
+*2026-12-30.*
+
+**Decision.** Gather what changes for the same reason and separate what doesn't. Keep the logic in functions that take values and return values, with input, output and the clock at the edges. One home for each piece of knowledge inside a plugin; between plugins, copies that a test compares (2). A name comes before a comment; a comment is for what a name can't carry. ruff's complexity limits hold for new code; an older function over one carries a `noqa` naming this entry. Refactor what you touch; the rest becomes an issue labelled `refactor`. What a machine can check blocks the pull request, the rest is review.
+
+**Why.** Rules kept only in prose are applied unevenly, and a check costs no attention.
+
+**Turned down.** Strict typing, a cap on module size, and splitting the readers into model and view modules: large changes to sign-in and guard code for no bug found.
+
+**Cost.** 17 `noqa` lines, which only go away when a function is changed.

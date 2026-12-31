@@ -34,11 +34,11 @@ No model is named here: models change, and the session may run any of them. Ever
   - a contained change in one script or skill, with a known cause and a clear fix, plus its test: a smaller model than yours, or your own;
   - anything harder (a read-only safeguard; sign-in or token code; a reader's interface or a golden file; the pre-push hook or the email check; Windows or Git Bash behaviour; an open choice decided; a cause not yet found; a change across several scripts): your own model.
 
-  Between two kinds, take the stronger model: a failed attempt costs more than the model does. Never put an implementer on the strongest model available, so that its reviewer can be stronger.
-- **Implementation reviews** (a task, the whole build): always on a **stronger model than the implementer's**.
-- **Design reviews:** on a model **at least as strong as yours**; a stronger one where available.
+  Between two kinds, take the stronger model: a failed attempt costs more than the model does.
+- **Reviews** (a design, a plan, a task, the whole build): on a **stronger model than the work under review**, at most the strongest. When both are the strongest: with fresh context, and on another model family where there is one.
 - **Research, design and plan drafting, triage:** your own model.
-- **A retry** after a failed attempt: the next stronger model, still below its reviewer's.
+- **A retry** after a failed attempt: the next stronger model.
+- **A model that is unavailable** is replaced at once by the next most capable one; don't wait for it. The hand-over says so.
 
 **Claude Code:** your own model is a subagent with no `model` override; a smaller or stronger one is a `model` the session offers. **Copilot CLI:** a skill can't set a subagent's model. Say in the brief what it needs, and before a step that needs a stronger model than the session runs, say so, so the user can switch (`/model`). For reviews use rubber duck (`/rubber-duck`), which picks a different model family; you may invoke it only when "Proactive invocation" is on in `/subagents`, otherwise ask the user to run `/rubber-duck <prompt>` with your prompt.
 
@@ -62,7 +62,7 @@ An implementer knows nothing but its brief (subagents don't see the conversation
 Before passing a report on, the coordinator reads the diff itself: it does what the report says, stays inside the task, weakens no safeguard unsaid, and adds no coupling between plugins.
 
 ## The pull request text
-The repo squash-merges, with the pull request's title and description as the commit on `main`. So the description: nothing personal, no session links, no model name, nothing that only means something during review; kept current after every fix; ends with the agent's attribution lines. It gives the decisions taken along the way and how to overrule each, any interface change with its migration path, and how it was checked: the commands and their results as they came out, and what wasn't run. A change to `.github/workflows/`, `.githooks/` or `scripts/` is flagged for the owner's review (`CONTRIBUTING.md`, "Trust").
+The repo squash-merges, with the pull request's title and description as the commit on `main`. So the description: nothing personal, no session link (the `emails` check refuses it), no model name, nothing that only means something during review; kept current after every fix; ends with the agent's attribution lines, less any session link. It gives the decisions taken along the way and how to overrule each, any interface change with its migration path, and how it was checked: the commands and their results as they came out, and what wasn't run. A change to `.github/workflows/`, `.githooks/` or `scripts/` is flagged for the owner's review (`CONTRIBUTING.md`, "Trust").
 
 ## Live tests
 What only a real account shows (a reader against OneNote or Proton Drive), run it: through the reader's own commands (`bash "<clone>/plugins/<plugin>/scripts/<launcher>.sh" …`), on the user's real accounts and instances, never the service's CLI or a sign-in command directly (the plugins' hooks refuse them). Report what was run and what it showed, without names, addresses or content from the account. Ask the user only for what you can't do: signing in, or a run on a machine this session can't reach (give one command to paste).
@@ -73,7 +73,7 @@ Until it has green CI on its head (`lint`, `emails`, `test` on Linux and on Wind
 - **CI red:** find the cause and fix it, through the implementer (send it the failure) or yourself on that branch. Never skip or disable a test, push an empty commit, or re-run more than once.
 - **Review findings:** check each against the code. Fix what is real and in proportion; answer the others on the pull request with what you found. A finding about security or a weakened safeguard goes to the user.
 - **Conflict** (another pull request merged first): merge `origin/main` into the branch; no rebase or force-push.
-- **A failed attempt** (the work was wrong, not a slip in the brief): retry once on the next stronger model ("Models"), with what went wrong in the brief. When no stronger model is left below its reviewer's: stop and tell the user.
+- **A failed attempt** (the work was wrong, not a slip in the brief): retry once on the next stronger model ("Models"), with what went wrong in the brief. When it already ran on the strongest: stop and tell the user.
 - **Experiments:** after two approaches to the same problem have failed, stop and report what was tried; don't pile up attempts on the branch.
 
 Merging is the user's: never merge, approve, or delete the pull request's branch.
