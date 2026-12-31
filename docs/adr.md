@@ -184,7 +184,7 @@ Live checks run through the readers on the owner's real accounts. The owner is n
 
 **Decision.** Plugins are written for Claude Code and GitHub Copilot CLI from one folder:
 - **Hooks** have a `powershell` line next to the `command` line and read both clients' tool names and fields. A guard denies with a JSON decision and fails closed with exit 2. No hook answers `allow`; Copilot asks per call.
-- **Reader skills** get their call line from the plugin's SessionStart header: one JSON object with the same text under both clients' keys and a call line per shell. Without a line they use the MCP tools, where the skill says so, or stop. Skill bodies don't name `${CLAUDE_PLUGIN_ROOT}`.
+- **Reader skills** get their call line from the plugin's SessionStart header: one JSON object with the same text under both clients' keys and a call line per shell. Without a line they stop, or use the MCP tools. Skill bodies don't name `${CLAUDE_PLUGIN_ROOT}`.
 - **Without skill or header** a reader stays callable as `<py> -I -S -X utf8 <reader>.py` or through its launcher, as wiki-tools does (5).
 - **MCP:** a plugin's one server offers only the read commands, never sign-in. A caller that binds the reader uses those tools, not a script path; the header is for sessions without them.
 - **PowerShell 7.3 or later** with default argument passing is Copilot's baseline on Windows.
