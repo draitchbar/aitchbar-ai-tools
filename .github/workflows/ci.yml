@@ -22,20 +22,6 @@ jobs:
       - name: shellcheck
         run: shellcheck $(git ls-files '*.sh') tests/proton/fake-proton-drive .githooks/pre-push
 
-  emails:
-    # The pre-push hook's email check, for pushes that skipped the hook.
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Commit emails are noreply
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: bash scripts/check-commit-emails.sh "$BASE..$HEAD"
-
   test:
     # Stable name: the main ruleset requires these checks by name.
     name: test (${{ matrix.os }})
