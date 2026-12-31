@@ -186,7 +186,7 @@ def is_link(p):
 
 # --- The CLI ---------------------------------------------------------------
 
-def find_cli():
+def find_cli():  # noqa: C901 (docs/adr.md, 17)
     """The CLI's command line prefix: [path] or [bash, path], or None."""
     for d in os.environ.get("PATH", "").split(os.pathsep):
         if not d:
@@ -417,7 +417,7 @@ def op_changed(cli, since, roots):
     return 0
 
 
-def walk(queue, submit, since, roots):
+def walk(queue, submit, since, roots):  # noqa: C901, PLR0912 (docs/adr.md, 17)
     for r in roots:
         submit(r or "/", bool(r))
     found = []
@@ -460,7 +460,7 @@ def walk(queue, submit, since, roots):
     return found, walked
 
 
-def op_download(cli, remote, matched_root, to, cache):
+def op_download(cli, remote, matched_root, to, cache):  # noqa: C901, PLR0912 (docs/adr.md, 17)
     # matched_root: the normalized --base, or None without one.
     # Single files only: info reports one top-level "type" ("file" or
     # "folder").
@@ -539,7 +539,7 @@ def download_to(download, dest_dir, dest):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def main(argv):
+def main(argv):  # noqa: C901, PLR0912, PLR0915 (docs/adr.md, 17)
     if not argv:
         die(USAGE)
     op, args = argv[0], argv[1:]
