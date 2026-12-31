@@ -112,7 +112,7 @@ def reader():
     return drive
 
 
-def argv_for(name, args):
+def argv_for(name, args):  # noqa: C901, PLR0912 (docs/adr.md, 17)
     """drive.py's argv for a tool call, after checking args against its schema."""
     if not isinstance(args, dict):
         raise Bad("arguments must be an object.")
@@ -191,7 +191,7 @@ def _error(mid, code, message):
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
 
 
-def handle(msg, stop=None, send=None):
+def handle(msg, stop=None, send=None):  # noqa: PLR0911 (docs/adr.md, 17)
     """The response to one message, or None (notifications, stray responses)."""
     if not isinstance(msg, dict):
         return _error(None, -32600, "Invalid Request")
@@ -275,7 +275,7 @@ def cancel(msg, jobs):
             job.cancel()
 
 
-def serve(inp, out):
+def serve(inp, out):  # noqa: C901, PLR0912, PLR0915 (docs/adr.md, 17)
     """Answers newline-delimited JSON-RPC from inp (binary) on out (binary) until EOF."""
     todo = queue.Queue()
     jobs = []           # waiting or running, oldest first

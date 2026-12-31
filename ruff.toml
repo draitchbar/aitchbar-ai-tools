@@ -3,5 +3,10 @@ target-version = "py39"
 line-length = 150
 
 [lint]
-select = ["E", "F", "W", "B", "UP"]
+# C901, PLR09xx: complexity limits, ruff's defaults (docs/adr.md, 17)
+# BLE001 (blind except), N802 (function names); RUF100: a noqa no longer needed
+select = ["E", "F", "W", "B", "UP", "C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "BLE001", "N802", "RUF100"]
 ignore = ["UP031"]  # %-formatting is the house style
+
+[lint.per-file-ignores]
+"tests/**" = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915"]

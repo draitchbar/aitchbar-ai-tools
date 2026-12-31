@@ -17,7 +17,7 @@ import pytest
 from conftest import REPO
 
 sys.path.insert(0, str(REPO / "tests" / "onenote"))
-from fake_graph import FakeGraph, build_data  # noqa: E402
+from fake_graph import FakeGraph, build_data
 
 SCRIPTS = REPO / "plugins" / "onenote" / "scripts"
 FIX = REPO / "tests" / "onenote"
