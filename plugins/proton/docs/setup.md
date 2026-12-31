@@ -24,41 +24,14 @@ How to set up the `proton` plugin, step by step: for Claude Code on Linux and Wi
 
 ## 1. Install the proton-drive CLI
 
-Proton's download page, with a checksum for each file: <https://proton.me/download/drive/cli/index.html>.
-
-**Linux**
-
-1. On the download page, copy the URL for your machine: `linux/x64` for most, `linux/arm64` for ARM.
-2. Download it to `~/.local/bin`, with that URL in place of the placeholder:
-   ```bash
-   mkdir -p ~/.local/bin
-   curl -fL -o ~/.local/bin/proton-drive '<URL>'
-   ```
-3. Compare its checksum with the one on the page:
-   ```bash
-   sha512sum ~/.local/bin/proton-drive
-   ```
-4. Make it executable, and check it in a new terminal:
-   ```bash
-   chmod +x ~/.local/bin/proton-drive
-   proton-drive version
-   ```
-
-**Windows**
-
-1. On the download page, download `proton-drive.exe` for your machine: `windows/x64` for most, `windows/arm64` for ARM.
-2. Compare its checksum with the one on the page, in PowerShell:
-   ```powershell
-   Get-FileHash -Algorithm SHA512 "$HOME\Downloads\proton-drive.exe"
-   ```
-3. Move it to a folder of its own, for example `C:\Users\<you>\bin`. Keep the name `proton-drive.exe`: the reader refuses a `.bat` or `.cmd` wrapper.
-4. Put that folder on your PATH: Start → "Edit environment variables for your account" → `Path` → **Edit** → **New**, and enter the folder.
-5. Check it in a new terminal, in Git Bash for Claude Code:
+1. Download the file for your system from **[Proton's download page](https://proton.me/download/drive/cli/index.html)**.
+2. Put it in a folder on your PATH, for example `~/.local/bin` on Linux. Keep its name: `proton-drive`, or `proton-drive.exe` on Windows (the reader refuses a `.bat` or `.cmd` wrapper).
+3. **Linux:** make it executable, with `chmod +x <file>`.
+4. Check it in a new terminal, on Windows in Git Bash if you use Claude Code:
    ```bash
    proton-drive version
    ```
-
-**You should see** a version such as `Proton Drive CLI cli-drive@0.9.0+75612299`. "Command not found" means that the folder isn't on your PATH yet: open a new terminal, or check the folder.
+   **You should see** a version such as `Proton Drive CLI cli-drive@0.9.0+75612299`. "Command not found" means that the folder isn't on your PATH.
 
 ## 2. Sign in
 
@@ -143,7 +116,7 @@ copilot plugin update proton@aitchbar-ai-tools
 
 Then restart the client.
 
-**The CLI:** repeat [step 1](#1-install-the-proton-drive-cli). The reader checks the CLI's syntax on every call and refuses if a new version changed it. Then update the plugin; if it still refuses, the reader has to be reviewed first ([recorded-syntax.md](recorded-syntax.md)).
+**The CLI:** repeat [step 1](#1-install-the-proton-drive-cli). The reader checks the CLI's syntax on every call and refuses if a new version changed it. Then update the plugin; if it still refuses, the reader has to be reviewed first ([Recorded syntax](../README.md#recorded-syntax)).
 
 ## Remove
 
@@ -184,5 +157,5 @@ proton-drive auth logout
 
 The live runs are listed under [What was tested](../README.md#what-was-tested). Beyond those, on 2026-12-31:
 
-- **Tried on Linux (x64):** step 1, with CLI 0.9.0, its checksum included; installing and updating the plugin with Claude Code 2.1.358 (it was already the latest version). Without a keyring, the reader gave the "libsecret not available" message.
+- **Tried on Linux (x64):** step 1, with CLI 0.9.0; installing and updating the plugin with Claude Code 2.1.358 (it was already the latest version). Without a keyring, the reader gave the "libsecret not available" message.
 - **Not tried:** step 1 on Windows; which keyring packages a Linux system needs; `proton-drive auth logout`, which is from the CLI's help; removing the plugin; updating and removing it in Copilot CLI.

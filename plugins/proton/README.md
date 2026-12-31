@@ -116,7 +116,9 @@ If the hook refuses every call (it can't run, or the plugin is broken), disable 
 
 ## Recorded syntax
 
-The reader checks on every call that the CLI's help still shows the syntax it was written for, and refuses if it doesn't. As a user, [update the plugin](docs/setup.md#update). To review the reader against a new CLI version: [docs/recorded-syntax.md](docs/recorded-syntax.md).
+The reader checks on every call that the CLI's help still shows the syntax it was written for, and refuses if it doesn't. As a user, [update the plugin](docs/setup.md#update).
+
+To review the reader against a new CLI version: compare the CLI's own `--help` with the help text recorded in `tests/proton/fake-proton-drive`, update that file and `check_syntax` in `scripts/drive.py`, and run the tests.
 
 ## What was tested
 
@@ -133,4 +135,3 @@ The reader checks on every call that the CLI's help still shows the syntax it wa
 |---|---|
 | [docs/setup.md](docs/setup.md) | Installing, signing in, permissions, updating, removing, and what to do when it fails |
 | [docs/reference.md](docs/reference.md) | Commands, MCP tools, the hook and its gaps |
-| [docs/recorded-syntax.md](docs/recorded-syntax.md) | Changing the reader after a CLI update |
