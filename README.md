@@ -31,22 +31,26 @@ Developing with Claude Code or GitHub Copilot CLI, including loading the plugins
 
 Changes go through pull requests; never push to `main`. Each PR gets:
 
-- CI: `python -m pytest tests` on Linux and Windows (Git Bash), the latest Python 3 (and PowerShell 7 on Windows), `ruff`, `shellcheck`, and the
-  noreply email check on its commits.
+- CI: `python -m pytest tests` on Linux and Windows (Git Bash), the latest Python 3 (and PowerShell 7 on Windows), `ruff`, `shellcheck`, and a
+  check that its commits, title and description hold only noreply emails and no Claude session link.
 - A review by Claude, posted as PR comments (needs the repo secret `CLAUDE_CODE_OAUTH_TOKEN`).
 
 ## Layout
+
+How the parts work together: [docs/architecture.md](docs/architecture.md).
 
 ```
 .claude-plugin/marketplace.json   marketplace manifest (read by both clients)
 plugins/<name>/                   one folder per plugin
   .claude-plugin/plugin.json
   skills/<skill>/SKILL.md
-  hooks/hooks.json                (proton) the plugin's guard hook
-  scripts/
+  hooks/hooks.json                (readers) the session header; proton's guard hook
+  .mcp.json                       (readers) the MCP server
+  scripts/                        (readers)
   README.md                       install and usage guide
-scripts/check-commit-emails.sh    the noreply email check (pre-push hook and CI)
+scripts/check-commit-emails.sh    refuses personal emails and Claude session links (pre-push hook and CI)
 AGENTS.md                         rules for coding agents (CLAUDE.md imports it)
+docs/architecture.md              how the plugins are built, and the rules that must hold
 docs/adr.md                       the decisions that shape the repo, numbered
 docs/plans/                       plans for work not yet done
 .claude/skills/                   this repo's agent skills, for both clients: /fix-issues-ai, /implement-feature-ai
