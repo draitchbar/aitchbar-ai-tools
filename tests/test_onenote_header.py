@@ -71,6 +71,7 @@ def win_py():
 def test_header_linux():
     assert ss.header_text(False, LINUX_ROOT, OK) == "\n".join([
         "OneNote reader (onenote plugin):",
+        "Load the onenote:reader skill before the first reader call; it says how to use the lines below.",
         "Run the reader from bash as: bash '%s/scripts/onenote.sh'" % LINUX_ROOT,
         "The skill writes this call as {onenote}.",
         "Quoting: bash; write the command word and --option names bare, put every value in single quotes, and write a ' "
@@ -82,6 +83,7 @@ def test_header_linux():
 def test_header_windows():
     assert ss.header_text(True, WIN_ROOT, OK) == "\n".join([
         "OneNote reader (onenote plugin):",
+        "Load the onenote:reader skill before the first reader call; it says how to use the lines below.",
         "Run the reader from bash as: bash '%s/scripts/onenote.sh'" % WIN_ROOT,
         "That line is for a bash tool (Claude Code's Bash tool, Git Bash); never run it from PowerShell.",
         "The skill writes this call as {onenote}.",

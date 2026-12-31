@@ -49,7 +49,7 @@ Every command and its options: [docs/reference.md](docs/reference.md).
 
 ## Session header
 
-At the start of every session, in both clients, the plugin adds a short header to the context. It starts `OneNote reader (onenote plugin):` and says how to run the reader from each shell. It isn't shown to you; to see it, ask *"quote the OneNote reader session header"*. The skill never guesses a path, so without this header it stops.
+At the start of every session, in both clients, the plugin adds a short header to the context. It starts `OneNote reader (onenote plugin):`, names the `onenote:reader` skill to load before the first reader call and says how to run the reader from each shell. It isn't shown to you; to see it, ask *"quote the OneNote reader session header"*. The skill never guesses a path, so without this header it stops.
 
 **The header says "no command offered":**
 

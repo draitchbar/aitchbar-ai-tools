@@ -58,7 +58,7 @@ It matches text, so a deliberately disguised command gets through. Known gaps:
 
 ## The session header's lines
 
-The skill writes the reader's call `{drive}` and finds it only in the [session header](../README.md#session-header): Copilot CLI doesn't fill in the plugin's path in the skill text, so one header serves both clients. Its label names neither client.
+The skill writes the reader's call `{drive}` and finds it only in the [session header](../README.md#session-header): Copilot CLI doesn't fill in the plugin's path in the skill text, so one header serves both clients. Its label names neither client. Before its call lines it says to load the `proton:drive` skill first.
 
 | Where | Call lines in the header |
 |---|---|
