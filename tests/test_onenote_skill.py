@@ -10,6 +10,7 @@ and the README section name verbatim, and carries the PowerShell check and
 the launcher-name mapping."""
 
 import importlib.util
+import json
 import re
 
 import pytest
@@ -74,6 +75,15 @@ def test_bash_line_matches_every_item(root, windows):
         tail = " %s *)" % command
         assert item.startswith("Bash(") and item.endswith(tail)
         assert item[len("Bash("):-len(tail)].replace(ROOT, root) == lines[0]
+
+
+def test_header_names_this_skill():
+    """The header says which skill to load: <plugin name>:<skill name>."""
+    manifest = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_bytes().decode("utf-8"))
+    front = text().split("\n---\n", 1)[0]
+    (skill,) = re.findall(r"^name: (\S+)$", front, re.M)
+    header = ss.header_text(False, "/home/u/plugin", (3, 12))
+    assert re.findall(r"Load the (\S+) skill", header) == ["%s:%s" % (manifest["name"], skill)]
 
 
 def test_skill_quotes_the_header():

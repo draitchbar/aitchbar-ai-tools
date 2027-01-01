@@ -384,7 +384,8 @@ def header_text(windows, root, version):
     elif windows and not re.match("[A-Za-z]:/", root):
         reason = "the plugin's folder isn't on a drive-letter path"
     else:
-        lines = [LABEL, "Run the reader from bash as: bash '%s/scripts/drive.sh'" % root]
+        lines = [LABEL, "Load the proton:drive skill before the first reader call; it says how to use the lines below.",
+                 "Run the reader from bash as: bash '%s/scripts/drive.sh'" % root]
         if windows:
             lines.append("That line is for a bash tool (Claude Code's Bash tool, Git Bash); never run it from PowerShell.")
         lines += ["The skill writes this call as {drive}.",

@@ -83,7 +83,7 @@ A repository that discusses the CLI should disable the plugin in its own `.claud
 
 ## Session header
 
-At the start of every session, in both clients, the plugin adds a short header to the context. It starts `Proton Drive reader (proton plugin):` and says how to run the reader from each shell. It isn't shown to you; to see it, ask *"quote the Proton Drive reader session header"*. The skill never guesses a path: without a command in the header it uses the MCP tools when the session has them, and otherwise stops.
+At the start of every session, in both clients, the plugin adds a short header to the context. It starts `Proton Drive reader (proton plugin):`, names the `proton:drive` skill to load before the first reader call and says how to run the reader from each shell. It isn't shown to you; to see it, ask *"quote the Proton Drive reader session header"*. The skill never guesses a path: without a command in the header it uses the MCP tools when the session has them, and otherwise stops.
 
 **The header says "no command offered":**
 

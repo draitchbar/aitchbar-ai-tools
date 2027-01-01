@@ -4,6 +4,7 @@ call, written as hook.py writes it for the loaded plugin folder, matches the
 item with `${CLAUDE_PLUGIN_ROOT}` replaced by that folder."""
 
 import importlib.util
+import json
 import re
 
 import pytest
@@ -88,3 +89,12 @@ def test_readme_claims_match_the_live_runs():
     assert set(rows) == {"Claude Code, Linux", "Claude Code, Windows (Git Bash)", "Copilot CLI, Windows", "Copilot CLI, Linux"}
     assert all(rows[k].startswith("Live run passed") for k in rows if k != "Copilot CLI, Linux")
     assert "MCP tools" in rows["Copilot CLI, Windows"] and rows["Copilot CLI, Linux"] == "Not claimed yet"
+
+
+def test_header_names_this_skill():
+    """The header says which skill to load: <plugin name>:<skill name>."""
+    manifest = json.loads((REPO / "plugins" / "proton" / ".claude-plugin" / "plugin.json").read_bytes().decode("utf-8"))
+    front = SKILL.read_bytes().decode("utf-8").split("\n---\n", 1)[0]
+    (skill,) = re.findall(r"^name: (\S+)$", front, re.M)
+    header = hook.header_text(False, "/home/u/plugin", (3, 12))
+    assert re.findall(r"Load the (\S+) skill", header) == ["%s:%s" % (manifest["name"], skill)]

@@ -130,7 +130,7 @@ apart, gave the same hash for every page, and `--walk` wrote those hashes. Linux
 
 ## The session header's lines
 
-One SessionStart hook (`scripts/session_start.py`) writes the [session header](../README.md#session-header). It is fail-open: if it can't run, it prints nothing and the session goes on, but then there is no header and the skill stops. The skill writes the reader's call `{onenote}` and finds it only in this header: Copilot CLI doesn't fill in the plugin's path in the skill text, so one header serves both clients.
+One SessionStart hook (`scripts/session_start.py`) writes the [session header](../README.md#session-header). It is fail-open: if it can't run, it prints nothing and the session goes on, but then there is no header and the skill stops. The skill writes the reader's call `{onenote}` and finds it only in this header: Copilot CLI doesn't fill in the plugin's path in the skill text, so one header serves both clients. Before its call lines it says to load the `onenote:reader` skill first.
 
 | Where | Call lines in the header |
 |---|---|

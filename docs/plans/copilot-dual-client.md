@@ -331,6 +331,7 @@ As built in proton PR 1b (A1.3). One header for both clients.
 - **Contents** (call lines by shell, not by client; the skill uses the line for the shell tool it is about to use):
   ```
   <label>
+  Load the <plugin>:<skill> skill before the first reader call; it says how to use the lines below.
   Run the reader from bash as: bash '<root>/scripts/<launcher>.sh'   (written {<placeholder>} in the skill)
   [Windows only: That line is for a bash tool (Claude Code's Bash tool, Git Bash); never run it from PowerShell.]
   The skill writes this call as {<placeholder>}.

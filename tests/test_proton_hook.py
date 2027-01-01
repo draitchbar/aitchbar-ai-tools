@@ -598,6 +598,7 @@ def header(windows, root, version=(3, 12, 0)):
 def test_header_linux():
     assert header(False, LIN_ROOT) == (
         LABEL + "\n"
+        "Load the proton:drive skill before the first reader call; it says how to use the lines below.\n"
         "Run the reader from bash as: bash '" + LIN_ROOT + "/scripts/drive.sh'\n"
         "The skill writes this call as {drive}.\n"
         "Quoting: bash; put every argument in single quotes, and write a ' inside one as '\\''.")
@@ -608,6 +609,7 @@ def test_header_windows():
     until the reader runs from PowerShell (proton PR 2)."""
     assert header(True, WIN_ROOT) == (
         LABEL + "\n"
+        "Load the proton:drive skill before the first reader call; it says how to use the lines below.\n"
         "Run the reader from bash as: bash '" + WIN_ROOT + "/scripts/drive.sh'\n"
         "That line is for a bash tool (Claude Code's Bash tool, Git Bash); never run it from PowerShell.\n"
         "The skill writes this call as {drive}.\n"
