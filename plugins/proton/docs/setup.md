@@ -1,11 +1,10 @@
 # Setting up the proton reader
 
-How to set up the `proton` plugin, step by step: for Claude Code on Linux and Windows, and for GitHub Copilot CLI on Windows. Do it once per machine.
+How to set up the `proton` plugin, step by step: for Claude Code and GitHub Copilot CLI on Linux and Windows. Do it once per machine.
 
 **TL;DR**
 - Install Proton's CLI and sign in to it yourself (steps 1 and 2), then install the plugin (step 3).
 - **Install Python first.** Without it the plugin's hook refuses every shell and file-edit call.
-- Copilot CLI on Linux isn't claimed yet.
 - The agent can't sign in for you. Never allow it to run `proton-drive` itself.
 - Something fails: [If it fails](#if-it-fails).
 
@@ -14,7 +13,7 @@ How to set up the `proton` plugin, step by step: for Claude Code on Linux and Wi
 | Tool | Needed for | Linux | Windows |
 |---|---|---|---|
 | Python 3.9 or later | everything | `python3`, from your distribution | [python.org](https://www.python.org/downloads/windows/), with its `py` launcher |
-| bash | Claude Code | already there | Git Bash, part of [Git for Windows](https://git-scm.com/downloads/win) |
+| bash | Claude Code; Copilot CLI on Linux | already there | Git Bash, part of [Git for Windows](https://git-scm.com/downloads/win) |
 | PowerShell 7 | Copilot CLI on Windows | not needed | [PowerShell](https://github.com/PowerShell/PowerShell#get-powershell). Windows PowerShell 5.1 isn't supported |
 | libsecret, with a running keyring (such as GNOME Keyring) | the CLI, to store its sign-in | your distribution's package, often already there on a desktop | not needed |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | the [MCP tools](reference.md#mcp-tools): required for Copilot CLI, and for other tools that bind the reader | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | `winget install --id=astral-sh.uv -e` |
@@ -54,7 +53,7 @@ claude plugin install proton@aitchbar-ai-tools
 ```
 This installs it for your user, so the reader and the hook are on in every project.
 
-**Copilot CLI, on Windows**
+**Copilot CLI**
 ```bash
 copilot plugin marketplace add draitchbar/aitchbar-ai-tools
 copilot plugin install proton@aitchbar-ai-tools

@@ -1301,7 +1301,7 @@ def test_proton_m4_prompt_and_date():
 @pytest.mark.parametrize("list_path, walk_root, why", [
     (None, None, ""),
     (LIST_PATH, "/my-files/big", ""),
-    ("/my-files/a b", None, "--proton-list-path must hold a space and a ' (M3 checks that they arrive verbatim)"),
+    ("/my-files/plain", None, ""),  # any folder will do
     ("my-files/a b's", None, "--proton-list-path takes a remote path from / (e.g. /my-files/...)"),
     (None, "big", "--proton-walk-root takes a remote path from / (e.g. /my-files/...)"),
 ])
@@ -1311,14 +1311,14 @@ def test_remote_args(list_path, walk_root, why):
 
 def test_main_refuses_a_bad_list_path_before_running(capsys, monkeypatch):
     with pytest.raises(SystemExit) as e:
-        lt.main(["proton", "--proton-list-path", "/no-quote here"])
-    assert e.value.code == 2 and "must hold a space" in capsys.readouterr().err
+        lt.main(["proton", "--proton-list-path", "no-slash"])
+    assert e.value.code == 2 and "takes a remote path from /" in capsys.readouterr().err
 
     def stop(*args):
         raise RuntimeError("ran")
     monkeypatch.setattr(lt, "git", stop)
     with pytest.raises(RuntimeError):  # another plugin ignores proton's options
-        lt.main(["onenote", "--proton-list-path", "/no-quote here"])
+        lt.main(["onenote", "--proton-list-path", "no-slash"])
     assert lt.PROTON_ARGS == {"list_path": None, "walk_root": None}
 
 

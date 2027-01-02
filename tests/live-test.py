@@ -363,7 +363,7 @@ def main(argv=None):
     ap.add_argument("--no-claude", action="store_true")
     ap.add_argument("--keep", action="store_true", help="keep the scratch folder and its logs")
     ap.add_argument("--proton-list-path", default=os.environ.get("PROTON_LT_LIST_PATH"),
-                    help="proton M3: a remote folder whose path holds a space and ' (env PROTON_LT_LIST_PATH)")
+                    help="proton M3: any remote folder (env PROTON_LT_LIST_PATH)")
     ap.add_argument("--proton-walk-root", default=os.environ.get("PROTON_LT_WALK_ROOT"),
                     help="proton M4: a remote folder of about 50 folders (env PROTON_LT_WALK_ROOT)")
     a = ap.parse_args(argv)
@@ -1688,12 +1688,10 @@ TIMED_OUT = re.compile(r"MCP error -32001|Request timed out", re.I)  # the clien
 
 
 def remote_args_error(list_path, walk_root):
-    """'' or why the M3 and M4 paths can't be used: remote paths from /; M3's holds a space and a '."""
+    """'' or why the M3 and M4 paths can't be used: both are remote paths from /."""
     for opt, v in (("--proton-list-path", list_path), ("--proton-walk-root", walk_root)):
         if v is not None and not v.startswith("/"):
             return "%s takes a remote path from / (e.g. /my-files/...)" % opt
-    if list_path is not None and not (" " in list_path and "'" in list_path):
-        return "--proton-list-path must hold a space and a ' (M3 checks that they arrive verbatim)"
     return ""
 
 
@@ -1873,7 +1871,7 @@ def proton_m2(cell, loaded):
 
 
 def proton_m3(cell, loaded):
-    """One list call through MCP whose path, holding a space and a ', arrives verbatim in path and root: judged
+    """One list call through MCP whose path arrives verbatim in path and root: judged
     from the PreToolUse capture, as onenote's M3, with the capture hooks in the profile for this check only."""
     if not has_uv(cell):
         return NO_UV

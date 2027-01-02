@@ -2,7 +2,7 @@
 
 Lets your coding agent, Claude Code or GitHub Copilot CLI, read your Proton Drive through Proton's official `proton-drive` CLI, and keeps it from changing anything there. The skill is `proton:drive`; the agent uses it when you mention Proton Drive.
 
-In Copilot CLI it is supported on Windows, through its [MCP tools](docs/reference.md#mcp-tools) only. On Linux it is not claimed yet.
+In Copilot CLI it is supported on Windows and Linux, through its [MCP tools](docs/reference.md#mcp-tools) only.
 
 ## What you get
 
@@ -16,8 +16,8 @@ In Copilot CLI it is supported on Windows, through its [MCP tools](docs/referenc
 ## Prerequisites
 
 - **Python 3.9 or later**, for the reader and the hook. **Without it the hook refuses every shell and file-edit call** ([Recovery](#recovery)). On Windows, install it from python.org: Copilot CLI needs its `py` launcher.
-- **bash** for Claude Code (Git Bash on Windows), **PowerShell 7** for Copilot CLI on Windows.
-- **uv**, for the MCP tools only. Copilot CLI on Windows needs them.
+- **bash** for Claude Code (Git Bash on Windows) and for Copilot CLI on Linux, **PowerShell 7** for Copilot CLI on Windows.
+- **uv**, for the MCP tools only. Copilot CLI needs them.
 
 Where to get each: [setup guide](docs/setup.md#prerequisites).
 
@@ -40,7 +40,7 @@ The full guide, with what you should see at each step: **[docs/setup.md](docs/se
    claude plugin install proton@aitchbar-ai-tools
    ```
    ```bash
-   # Copilot CLI (Windows)
+   # Copilot CLI
    copilot plugin marketplace add draitchbar/aitchbar-ai-tools
    copilot plugin install proton@aitchbar-ai-tools
    ```
@@ -55,7 +55,7 @@ Ask in your own words:
 - *"List /my-files/Receipts on Proton Drive."*
 - *"Download the budget spreadsheet from my Proton folder Projects and summarise it."*
 
-In Copilot CLI on Windows, ask for the proton MCP tools by name, for example *"use the proton MCP tools to list /my-files/Receipts"*.
+In Copilot CLI, ask for the proton MCP tools by name, for example *"use the proton MCP tools to list /my-files/Receipts"*.
 
 Good to know:
 - **Give a folder.** The reader only reads below the folders it is given, and finding changes walks every one of them, which can take minutes on a large drive.
@@ -124,10 +124,10 @@ To review the reader against a new CLI version: compare the CLI's own `--help` w
 
 | | Status |
 |---|---|
-| Claude Code, Linux | Live run passed 2026-12-16 |
+| Claude Code, Linux | Live run passed 2027-01-02 |
 | Claude Code, Windows (Git Bash) | Live run passed 2026-12-16 |
 | Copilot CLI, Windows | Live run passed 2026-12-16: the hook, and the reader through the [MCP tools](docs/reference.md#mcp-tools) (needs uv). The `proton:drive` skill has no PowerShell command there ([Session header](#session-header)), so ask for the proton MCP tools by name |
-| Copilot CLI, Linux | Not claimed yet |
+| Copilot CLI, Linux | Live run passed 2027-01-02: the hook, and the reader through the [MCP tools](docs/reference.md#mcp-tools) (needs uv). The `proton:drive` skill wasn't part of the run, so ask for the proton MCP tools by name |
 
 ## Documentation
 
