@@ -100,10 +100,10 @@ To run the reader where nothing is signed in, such as a cloud environment, put a
 | Linux | Verified live: browser and device-code sign-in, `status`, `sections`, `pages` | Not yet verified live |
 | Windows 10/11 (Git Bash) | Verified live: browser sign-in, DPAPI-encrypted token, token refresh, all read commands incl. `section-export` and `files` | Not yet verified live (waiting for admin consent in the test tenant); the scope check's refusal of a broader token is verified |
 | macOS | Should work (same code path as Linux), not tested | Not tested |
-| Copilot CLI, Linux | Live run passed 2026-12-13, and the [MCP tools](docs/reference.md#mcp-tools)' own live run after it | Not claimed yet |
+| Copilot CLI, Linux | Live run passed 2027-01-01, signed out: the skill's `status` call and the [MCP tools](docs/reference.md#mcp-tools) | Not claimed yet |
 | Copilot CLI, Windows | Live run passed 2026-12-24, signed out: the skill's `status` call and the [MCP tools](docs/reference.md#mcp-tools) | Not claimed yet |
 
-- **Scripted live run** ([docs/live-tests.md](../../docs/live-tests.md), signed out): Claude Code and Copilot CLI, Windows, passed 2026-12-24.
+- **Scripted live run** ([docs/live-tests.md](../../docs/live-tests.md), signed out): Claude Code and Copilot CLI, Windows, passed 2026-12-24; Linux, passed 2027-01-02 (Copilot CLI 2027-01-01).
 - **Automated tests** cover all of it against a fake Graph, on Linux and Windows.
 - **Not yet verified live:** sections with more than 100 pages, and byte-identity of `page.txt` with the earlier reader on real pages (the format is pinned by tests).
 

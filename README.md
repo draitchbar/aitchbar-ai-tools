@@ -7,7 +7,7 @@ A plugin marketplace for [Claude Code](https://claude.com/claude-code) and [GitH
 | Plugin | Skill | What it does | Clients |
 |---|---|---|---|
 | [`onenote`](plugins/onenote/README.md) | `onenote:reader` | Read-only access to OneNote: a personal Microsoft account, or one work account through your own app registration | Claude Code; Copilot CLI (Windows, Linux) |
-| [`proton`](plugins/proton/README.md) | `proton:drive` | Read-only access to Proton Drive through the official `proton-drive` CLI; its hook keeps the agent from running the CLI directly | Claude Code; Copilot CLI (Windows, through its MCP tools) |
+| [`proton`](plugins/proton/README.md) | `proton:drive` | Read-only access to Proton Drive through the official `proton-drive` CLI; its hook keeps the agent from running the CLI directly | Claude Code; Copilot CLI (Windows, Linux; through its MCP tools) |
 | [`misc`](plugins/misc/README.md) | `misc:tldr` | Small everyday helpers. `tldr`: an extremely concise, scannable TL;DR of a response, pasted text or a file | Claude Code; Copilot CLI (Windows, Linux) |
 
 - **Platforms:** Linux and Windows. The readers need Python 3.9 or later, and Git Bash for Claude Code on Windows.
